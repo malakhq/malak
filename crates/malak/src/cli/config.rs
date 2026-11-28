@@ -36,6 +36,8 @@ pub(super) struct Board {
     pub sync: bool,
     #[serde(default)]
     pub calls: super::org::calls::settings::Options,
+    #[serde(default)]
+    pub mailbox: super::mailbox::reader::Options,
 }
 
 #[derive(Deserialize)]
@@ -187,6 +189,7 @@ impl Board {
 
     fn validate(&self) -> Result<(), Error> {
         self.calls.validate()?;
+        self.mailbox.validate()?;
         for (actual, supported) in [(&self.transport, "unix-socket"), (&self.mechanism, "key")] {
             if actual.as_deref().is_some_and(|value| value != supported) {
                 return Err(Error::not_supported("configured layer is unavailable"));

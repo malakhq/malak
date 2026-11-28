@@ -204,7 +204,10 @@ arguments. Board-aware commands and recipes accept `--board NAME` or
 `--config PATH`. Use one selector. The board name is `[board].name` when set,
 otherwise the config folder name, with `default` for the default config. Malak
 looks in the board list, under `~/.malak/*/board.toml`, and at the default
-config. It refuses unknown and ambiguous names. Pass a question,
+config. A board ID is its pinned handshake public key as 64 lowercase hex
+digits. `--board` also accepts a full ID or a unique prefix of at least
+eight digits. Unknown or ambiguous selectors are refused; ambiguity errors
+include the matching IDs. Pass a question,
 answer, or order body through standard input. Recipe usage errors return status 2.
 `worker-start` and `wrapper` return the wrapped command's exit status after
 a successful setup, and `demo` returns an early lead failure's status.
@@ -323,17 +326,133 @@ participant count including the lead, and the messages waiting in
 puts the board at the top level with a warning. A cycle is marked and
 each board in it appears once.
 
-On the same machine, the top owner can watch any running board read-only
-with `malak mailbox --config ~/.malak/review/board.toml`. Add `--plain`
-for a stream of events. Watching boards in other zones requires the
-milestone 3 export.
+### The owner's mailbox
 
-Run `malak mailbox` in a terminal to see local boards together. Select
-**All boards** for the combined tabs when two or more boards are available.
-Press Tab to focus the board list. Select a board and press Enter or Right to
-show its participants and archive, or Left to close it. The header counts
-open owner questions across the boards and names the board with the newest
-question.
+Run `env -u MALAK_HANDOVER malak mailbox` in a terminal to watch local boards
+as their owner. The opening view shows Calls at their effective delivery:
+red ticks and orange listed items. Press `d` for the blue digest, `2` for
+Pulse, `3` for Briefs or `4` for Rail. Calls also keeps a Pulse summary in
+view. Global call and pulse counts stay visible while you select a board,
+read a linked message or open a trace. `NO_COLOR=1` keeps the text labels
+without colour.
+
+With two or more boards, **All boards** combines their details. Tab focuses
+the board list; Enter or Right expands a board's participants and archive,
+and Left closes it. Up and Down move the selection. Enter opens a card's
+qualified message link; `o` accepts an exact JSON
+`[board ID, channel, creation, position]` link. A unique board name is also
+accepted. Esc returns, `?` shows help,
+and `q` quits. Raw agent traffic appears only when you open a link. Trace
+views list matching Calls, Questions, Briefs and Rail entries.
+
+An explicit `--board` or `--config` selects one board and creates no owner
+reader elsewhere. Its header warns that other boards' calls are not shown.
+Boards with the same name both remain visible, with the first eight ID
+digits beside each label. Calls, Pulse and facts use full IDs internally.
+Existing stored links keep their bytes: unique names resolve to IDs for
+projection, while ambiguous name-only links show the matching IDs and
+contribute no guessed authority. Use the suffix to select a board:
+
+```sh
+printf 'Board ID suffix shown beside the name: '
+IFS= read -r board_id
+env -u MALAK_HANDOVER malak --board "$board_id" mailbox
+```
+Use `malak mailbox` without a selector for the combined view. For example:
+
+```sh
+env -u MALAK_HANDOVER malak --board review mailbox
+env -u MALAK_HANDOVER malak mailbox
+```
+
+`--plain` streams Calls and Pulse for the selected/default board. Owner
+`--questions` uses the same read-only reader. For raw orders, open their
+qualified links; an agent with its own handover can still use `--orders`.
+Watching boards in other zones requires the milestone 3 export.
+
+Each owner viewer has its own per-board identity, bound to its exact PID
+and process start time. It has GET on message links and READ only on
+`calls`, `questions`, `briefs` and `rail`; it cannot send, acknowledge or
+create a channel. It never opens the lead's or another agent's handover.
+An inherited `MALAK_HANDOVER` keeps the separate agent view and reads only
+through that agent's own matching seat.
+
+### Owner mailbox settings
+
+These optional settings live in the selected board's config. Their defaults
+allow four simultaneous owner viewers per board:
+
+```toml
+[board.mailbox]
+reader_name_prefix = "owner-reader"
+reader_slots = 4
+```
+
+Names are the prefix followed by `-1` through `-4`. The prefix and each full
+name must be at most 24 lowercase ASCII letters, digits or hyphens, start
+with a letter, and have neither double nor trailing hyphens. `reader_slots`
+must be positive. For example, after stopping an example board, append both
+settings and reopen it:
+
+```sh
+malak --board review board stop
+cat >> "${MALAK_BOARD_HOME:-$HOME/.malak}/review/board.toml" <<'EOF'
+
+[board.mailbox]
+reader_name_prefix = "review-reader"
+reader_slots = 2
+EOF
+malak --board review board start --detach
+env -u MALAK_HANDOVER malak --board review mailbox
+```
+
+The board state stores private reader records and handovers under
+`mailbox/readers/`. Files are mode 0600 and directories mode 0700. Each slot
+has an exclusive OS lock. A free recorded slot is rekeyed by its saved ID;
+an occupied or unrecorded identity is never adopted. Closing a viewer
+releases its own claim. A crash frees its lock so the next viewer can reuse
+the same ID. Changing the prefix affects newly created slots; it does not
+rename recorded ones. Do not delete live reader records.
+
+When all slots are held, close another mailbox or increase `reader_slots`.
+A refused reader claim stops retrying and gives one reason; reopen the
+mailbox after correcting it. No claim-backoff settings are needed because
+the owner mailbox never attempts another participant's claim.
+
+### Private board inventories
+
+`MALAK_BOARD_HOME` overrides the board inventory and discovery directory;
+its default is `~/.malak`. The value must be an absolute path without `..`
+components. Board starts write `boards.jsonl` there. The mailbox, board
+list, name resolution, named-board creation, `board stop --all` and board
+cleanup use the same directory. With an override, the ordinary default
+config is included automatically only when it is inside that root.
+Explicitly registered config paths may be outside it. Explicit `--config`
+commands still select their given board.
+
+Tests can keep their inventory separate while native agent clients retain
+their normal `HOME` for sign-in. Pass the override to every subprocess,
+including the agent and any commands it launches. The override does not
+change `HOME`, `XDG_CONFIG_HOME`, or an explicitly selected config.
+
+```sh
+private=$(mktemp -d "$HOME/malak-private.XXXXXX")
+export MALAK_BOARD_HOME="$private"
+cat > "$private/board.toml" <<EOF
+[board]
+name = "claim-private"
+state = "$private/state"
+socket_folder = "$private/sockets"
+EOF
+malak --config "$private/board.toml" board start --detach
+malak board list --json
+malak --board claim-private board stop
+```
+
+Use a separate shell without this override to view the shared boards. The
+private board never enters that shell's inventory. Rust fixtures can use
+`malak_testkit::unix_socket::isolate_board_inventory` to set the override
+from their private test home.
 
 ## Message another board's lead
 
@@ -376,7 +495,10 @@ a guest enrolled with `lead:send` only. The guest keeps its ID and handover and
 can read replies already in its inbox. When access is no longer needed, run
 `malak --board review revoke team-to-review`.
 
-The full view opens with a boxed board-wide summary and keeps keyboard
+### The agent's mailbox
+
+With the agent's own `MALAK_HANDOVER`, the full view opens with a boxed
+board-wide summary and keeps keyboard
 shortcuts in a footer below the double rule. The plain stream opens
 with a text summary of the same channels.
 Inbox counts follow each recipient's last acknowledgement. The summary skips

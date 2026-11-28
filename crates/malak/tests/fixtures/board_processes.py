@@ -98,6 +98,9 @@ def stop_boards(root):
 @contextmanager
 def start_test_board(command, *, env, timeout=15, cwd=None):
     """Start a foreground board and reap its process group on exit."""
+    env = dict(env)
+    if home := env.get("HOME"):
+        env.setdefault("MALAK_BOARD_HOME", str(Path(home) / ".malak"))
     with tempfile.TemporaryFile() as errors, subprocess.Popen(
         command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=errors, start_new_session=True,

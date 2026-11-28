@@ -171,3 +171,27 @@ with no observed store, it can look back through at most 200 positions per
 channel. That lookup uses the participant handover and considers channels
 the listed participant can send to and the viewer can get. Missing or
 inaccessible times appear as a dash.
+
+## CLI reader registration
+
+The stock org/guest/candidate and owner-reader registration code passes the
+hidden CLI flag `enrol --reader-seat`. The CLI stores the resulting participant
+ID in owner-only `state/reader-seats.json`; classification survives a restart
+and REKEY of that ID, with no flag or other action required on REKEY. Revocation
+retains the classification for audit.
+
+An initial reader enrolment must fit a reader grant template. A later CLI
+`grant` for a classified reader must fit one complete owner-reader, T3, T4, or
+candidate template; it cannot combine candidate and T4 send permissions.
+The owner reader gets read/get on calls, questions, briefs and rail, get-only
+elsewhere; T3 is read/get-only; T4 and candidate sends/ACKs are restricted to
+their complete templates. T4 sends on `lead`, `questions` and `top/leads`;
+candidates send on `lead`, `questions` and `top/ramp`. T4 may ACK
+`top/leads` and `top/ramp` (or legacy `cos/ramp`); both may ACK their own
+inbox. Candidates cannot send on `top/leads` or ACK ramp channels.
+A grant outside these templates revokes the seat and fails. Reader seats never
+carry send on a sub's inbox or create permission.
+
+This is local CLI policy for configurable active limits, not new wire authority.
+Raw owner-wire clients bypass CLI classification; all underlying grants,
+provenance and session checks still apply.

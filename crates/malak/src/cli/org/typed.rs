@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub(in crate::cli) fn text(record: &Value) -> String {
+    if let Some(text) = record["body"].as_str() {
+        return text.to_owned();
+    }
     record["body"]
         .as_array()
         .map(|bytes| {
@@ -14,6 +17,21 @@ pub(in crate::cli) fn text(record: &Value) -> String {
             String::from_utf8_lossy(&bytes).into_owned()
         })
         .unwrap_or_default()
+}
+
+/// Decode wire JSON bytes or the owner's compact in-memory text.
+pub(in crate::cli) fn bytes(record: &Value) -> Result<Vec<u8>, malak::Error> {
+    if let Some(text) = record["body"].as_str() {
+        return Ok(text.as_bytes().to_vec());
+    }
+    record["body"]
+        .as_array()
+        .and_then(|body| {
+            body.iter()
+                .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+                .collect()
+        })
+        .ok_or_else(|| malak::Error::unavailable("invalid message body bytes"))
 }
 
 pub(in crate::cli) fn fields(

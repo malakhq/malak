@@ -290,6 +290,30 @@ fn retry_rate_limit<T>(mut call: impl FnMut() -> Result<T, Error>) -> Result<T, 
     }
 }
 
+pub(super) fn preview_json(record: &Value) -> Result<Preview, Error> {
+    let label = record
+        .as_object()
+        .ok_or_else(|| Error::unavailable("invalid message JSON"))?
+        .clone();
+    let body = crate::cli::org::typed::bytes(record)?;
+    let address = Address {
+        channel: record["channel"]
+            .as_str()
+            .ok_or_else(|| Error::unavailable("missing channel"))?
+            .into(),
+        creation: record["creation"]
+            .as_str()
+            .ok_or_else(|| Error::unavailable("missing creation"))?
+            .into(),
+        position: record["position"]
+            .as_u64()
+            .ok_or_else(|| Error::unavailable("missing position"))?,
+    };
+    let mut preview = preview_record(ParticipantRecord::new(label, &body, true), &address)?;
+    preview.body = Some(message_body(body));
+    Ok(preview)
+}
+
 fn preview_record(record: ParticipantRecord, address: &Address) -> Result<Preview, Error> {
     let label = record.label;
     let field = || Error::unavailable("invalid participant message label");

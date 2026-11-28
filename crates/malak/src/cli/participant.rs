@@ -1,5 +1,5 @@
 use super::{
-    client_transport::{ClientTransport, link_failed, link_io_error, reconnect},
+    client_transport::{ClientTransport, LINK_DROPPED, link_failed, link_io_error, reconnect},
     config::{Config, START_HINT, io_error},
     examples,
     guest_inbox::{self, GuestInbox},
@@ -603,7 +603,7 @@ impl GuestRecord {
 }
 
 impl ParticipantRecord {
-    fn new(label: Map<String, Value>, body: &[u8], include_text: bool) -> Self {
+    pub(super) fn new(label: Map<String, Value>, body: &[u8], include_text: bool) -> Self {
         let mut record = Self {
             label,
             preview: None,
@@ -627,6 +627,7 @@ pub(super) struct Session {
     check_board: bool,
     launcher_report: bool,
     client: Option<LocalClient<ClientTransport>>,
+    can_reopen: bool,
 }
 
 impl Session {
@@ -640,6 +641,7 @@ impl Session {
             config,
             launcher_report: false,
             client: None,
+            can_reopen: true,
         }
     }
 
@@ -657,6 +659,7 @@ impl Session {
         })?;
         let mut session = Self::new(None);
         session.client = Some(client);
+        session.can_reopen = false;
         Ok(session)
     }
 
@@ -692,6 +695,9 @@ impl Session {
         remaining: Option<Duration>,
     ) -> Result<&mut LocalClient<ClientTransport>, Error> {
         if self.client.is_none() {
+            if !self.can_reopen {
+                return Err(Error::unavailable(LINK_DROPPED));
+            }
             let path = handover_path(self.config.clone())?;
             let board = self
                 .check_board
@@ -981,6 +987,7 @@ impl Session {
     }
 
     pub(super) fn open_preview(config: Option<PathBuf>) -> Option<(Self, ParticipantId)> {
+        std::env::var_os("MALAK_HANDOVER")?;
         let handover = preview_handover(config.clone()).ok()?;
         let id = handover.id().clone();
         let client = attach_preview(handover).ok()?;
@@ -990,24 +997,31 @@ impl Session {
                 check_board: true,
                 launcher_report: false,
                 client: Some(client),
+                can_reopen: true,
             },
             id,
         ))
     }
 
+    pub(super) fn open_mailbox_reader(
+        config: PathBuf,
+        handover: HandoverFile,
+    ) -> Result<Self, Error> {
+        let mechanism = mechanism(&handover)?;
+        let (client, _, _) = ClientTransport::connect_quiet(|transport| {
+            LocalClient::participant(transport, handover, mechanism)
+        })?;
+        let mut session = Self::new(Some(config));
+        session.client = Some(client);
+        session.check_board = true;
+        session.can_reopen = false;
+        Ok(session)
+    }
+
     /// Open previews for a board in the owner's multi-board mailbox.
     pub(super) fn open_mailbox_preview(config: PathBuf) -> Option<(Self, ParticipantId)> {
-        let board = Config::read(Some(config.clone())).ok()?.board;
-        // The environment can name a participant of one board only. Use
-        // that identity where it matches and each other board's own lead.
-        let handover = if let Ok(handover) = preview_handover(Some(config.clone())) {
-            handover
-        } else {
-            let path = board.lead_handover();
-            let handover = HandoverFile::read(&path).ok()?;
-            board.check_handover(&path, &handover).ok()?;
-            handover
-        };
+        std::env::var_os("MALAK_HANDOVER")?;
+        let handover = preview_handover(Some(config.clone())).ok()?;
         let id = handover.id().clone();
         let mechanism = mechanism(&handover).ok()?;
         let (client, _, _) = ClientTransport::connect_quiet(|transport| {
@@ -1020,6 +1034,7 @@ impl Session {
                 check_board: true,
                 launcher_report: false,
                 client: Some(client),
+                can_reopen: true,
             },
             id,
         ))

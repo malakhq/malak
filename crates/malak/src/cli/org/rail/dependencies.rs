@@ -4,7 +4,7 @@ use super::{Reader, project_with_peers, typed};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-pub(super) type Peers = HashMap<String, Option<Vec<Value>>>;
+pub(in crate::cli) type Peers = HashMap<String, Option<Vec<Value>>>;
 
 pub(super) fn valid(link: &Value) -> bool {
     link.as_array().is_some_and(|link| link.len() == 4)

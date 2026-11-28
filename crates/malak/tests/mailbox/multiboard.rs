@@ -104,6 +104,15 @@ fn board(name: &str) -> Board {
     Board::start_with(&format!("name = {name:?}"))
 }
 
+fn board_id(board: &Board) -> String {
+    malak_core::OwnerCredential::read(board.root.path().join("st"))
+        .unwrap()
+        .board_key()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 fn stop(board: &mut Board) {
     board.run(&["board", "stop"]);
     assert!(board.process.wait().unwrap().success());
@@ -125,6 +134,22 @@ fn implicit_live_mailbox_discovers_the_list_home_folders_and_default() {
     for board in ["default ●", "folder ●", "listed ●"] {
         terminal.wait_for(board);
     }
+}
+
+#[test]
+fn a_shared_mailbox_does_not_discover_a_privately_started_board() {
+    let shared = Home::new();
+    let private = board("claim-private");
+    run(
+        command(private.root.path(), &["board", "start", "--detach"])
+            .env("HOME", shared.0.path())
+            .env("MALAK_BOARD_HOME", private.root.path().join("inventory")),
+    );
+
+    let (_mailbox, mut screen) = shared.terminal(120);
+
+    screen.wait_for("No boards");
+    assert!(!screen.text().contains("claim-private"));
 }
 
 #[test]
@@ -170,9 +195,9 @@ fn a_slow_owner_handshake_does_not_delay_another_boards_live_events() {
     let _held_connection = connected.recv_timeout(WATCHDOG).unwrap();
     terminal.wait_for("active ●");
     active.send(
-        "lead",
-        "report",
-        "active while the other owner handshake waits",
+        "questions",
+        "note",
+        "active while the other owner handshake waits\nFor: owner\nLevel: red",
     );
 
     terminal.wait_for("active while the other owner handshake waits");
@@ -243,8 +268,115 @@ fn all_boards_names_the_upgrade_notice_sender_owner() {
     first.post_upgrade_notice();
 
     let (_mailbox, mut terminal) = home.terminal(120);
-
+    terminal.wait_for("first ●");
+    assert!(!terminal.text().contains("@owner → @lead"));
+    let record: serde_json::Value =
+        serde_json::from_str(&first.run(&["get", "--json", "lead", "1"])).unwrap();
+    let link = serde_json::json!(["first", "lead", record["creation"], 1]);
+    terminal.press(format!("o{link}\r").as_bytes());
     terminal.wait_for("@owner → @lead · note #1 · [BOARD: FIRST]");
+}
+
+#[test]
+fn owner_global_counts_survive_board_selection_and_link_reading() {
+    let home = Home::new();
+    let first = board("first");
+    let second = board("second");
+    home.register(&first);
+    home.register(&second);
+    first.send(
+        "questions",
+        "note",
+        "First red call\nFor: owner\nLevel: red",
+    );
+    second.send(
+        "questions",
+        "note",
+        "Second red call\nFor: owner\nLevel: red",
+    );
+    let (_mailbox, mut screen) = home.terminal(120);
+    screen.wait_for("Calls: red 2");
+    screen.press(b"\t\x1b[B");
+    screen.wait_for("› first");
+    assert!(screen.text().contains("Calls: red 2"));
+    assert!(screen.text().contains("Pulse: red 2"));
+    assert!(!screen.text().contains("Second red call"));
+    screen.press(b"\t\r");
+    screen.wait_for("[BOARD: FIRST]");
+    assert!(screen.text().contains("Calls: red 2"));
+    assert!(screen.text().contains("Pulse: red 2"));
+}
+
+#[test]
+fn the_owner_opens_blue_calls_only_in_the_digest() {
+    let home = Home::new();
+    let board = board("digest");
+    home.register(&board);
+    board.send(
+        "questions",
+        "note",
+        "Blue digest marker\nFor: owner\nLevel: blue",
+    );
+    let (_mailbox, mut screen) = home.terminal(120);
+    screen.wait_for("digest 1");
+    assert!(!screen.text().contains("Blue digest marker"));
+    screen.press(b"d");
+    screen.wait_for("Blue digest marker");
+}
+
+#[test]
+fn duplicate_names_keep_both_boards_and_attribute_the_red_call_by_id() {
+    let home = Home::new();
+    let first = board("duplicate");
+    let second = board("duplicate");
+    home.register(&first);
+    home.register(&second);
+    first.send(
+        "questions",
+        "note",
+        "Correct board red call\nFor: owner\nLevel: red",
+    );
+    let (_mailbox, mut screen) = home.terminal(240);
+    let first_id = board_id(&first);
+    let second_id = board_id(&second);
+    screen.wait_for(&format!("duplicate ({}) ●", &first_id[..8]));
+    screen.wait_for(&format!("duplicate ({}) ●", &second_id[..8]));
+    screen.wait_for("Calls: red 1");
+    screen.wait_for(&format!(
+        "[BOARD: DUPLICATE ({})]",
+        first_id[..8].to_uppercase()
+    ));
+    screen.wait_for(&first_id);
+    assert!(!screen.text().contains(&format!(
+        "[BOARD: DUPLICATE ({})]",
+        second_id[..8].to_uppercase()
+    )));
+}
+
+#[test]
+fn an_ambiguous_stored_name_link_shows_ids_without_changing_a_call() {
+    let home = Home::new();
+    let first = board("duplicate");
+    let second = board("duplicate");
+    home.register(&first);
+    home.register(&second);
+    let question = first.send("questions", "note", "Keep this red\nFor: owner\nLevel: red");
+    let link = serde_json::json!([
+        "duplicate",
+        "questions",
+        question.creation,
+        question.position.parse::<u64>().unwrap()
+    ]);
+    first.send(
+        "calls",
+        "note",
+        &format!("Type: call-level\nLink: {link}\nLevel: orange"),
+    );
+    let (_mailbox, mut screen) = home.terminal(240);
+    screen.wait_for("ambiguous board");
+    screen.wait_for(&board_id(&first));
+    screen.wait_for(&board_id(&second));
+    screen.wait_for("Calls: red 1 · orange 0");
 }
 
 #[test]
@@ -256,17 +388,17 @@ fn the_combined_activity_feed_opens_a_trace_on_the_selected_board() {
     home.register(&second);
     first.run(&[
         "send",
-        "lead",
+        "questions",
         "--trace",
         TRACE,
-        "First board matching trace",
+        "First board matching trace\nFor: owner\nLevel: red",
     ]);
     second.run(&[
         "send",
-        "lead",
+        "questions",
         "--trace",
         TRACE,
-        "Second board matching trace",
+        "Second board matching trace\nFor: owner\nLevel: red",
     ]);
 
     let (_mailbox, mut terminal) = home.terminal(120);
@@ -303,7 +435,7 @@ fn an_open_board_has_participants_and_archive_at_80_columns() {
 }
 
 #[test]
-fn an_inherited_handover_does_not_hide_other_boards_previews() {
+fn an_inherited_handover_never_borrows_other_board_seats() {
     let home = Home::new();
     let active = board("active");
     let other = board("other");
@@ -316,25 +448,38 @@ fn an_inherited_handover_does_not_hide_other_boards_previews() {
     command.env("MALAK_HANDOVER", inherited);
     let (_mailbox, mut screen) = terminal(command, 80);
 
-    screen.wait_for("Second board retained report");
+    screen.wait_for("other ●");
+    let status: serde_json::Value =
+        serde_json::from_str(&other.run(&["board", "status", "--json"])).unwrap();
+    assert_eq!(
+        status["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|person| person["id"] == "lead")
+            .unwrap()["connections"],
+        0
+    );
+    assert!(!screen.text().contains("Second board retained report"));
 }
 
 #[test]
-fn all_boards_previews_reopen_after_the_other_lead_is_rekeyed() {
+fn owner_calls_continue_after_the_lead_is_rekeyed() {
     let home = Home::new();
     let first = board("first");
     let second = board("second");
     home.register(&first);
     home.register(&second);
-    let (_, inherited) = first.enrol("worker");
     let initial = "Second board before rekey";
     let after = "Second board after rekey";
-    let mut command = home.mailbox(&[]);
-    command.env("MALAK_HANDOVER", inherited);
-    let (_mailbox, mut screen) = terminal(command, 120);
+    let (_mailbox, mut screen) = home.terminal(120);
     screen.wait_for("All boards");
     screen.wait_for("second ●");
-    second.send("lead", "report", initial);
+    second.send(
+        "questions",
+        "note",
+        &format!("{initial}\nFor: owner\nLevel: red"),
+    );
     screen.wait_for(initial);
 
     second.run(&[
@@ -348,13 +493,17 @@ fn all_boards_previews_reopen_after_the_other_lead_is_rekeyed() {
             .to_str()
             .unwrap(),
     ]);
-    second.send("lead", "report", after);
+    second.send(
+        "questions",
+        "note",
+        &format!("{after}\nFor: owner\nLevel: red"),
+    );
 
     screen.wait_for(after);
 }
 
 #[test]
-fn all_boards_previews_do_not_report_the_lead_reading() {
+fn owner_link_reads_do_not_report_the_lead_reading() {
     let home = Home::new();
     let first = board("first");
     let second = board("second");
@@ -363,6 +512,19 @@ fn all_boards_previews_do_not_report_the_lead_reading() {
     let (_watcher, lines) = second.plain();
     let (_mailbox, mut screen) = home.terminal(120);
     let message = second.send("lead", "report", "Preview from the second board");
+    second.send(
+        "questions",
+        "note",
+        "Open a report link\nFor: owner\nLevel: red",
+    );
+    screen.wait_for("Open a report link");
+    let link = serde_json::json!([
+        "second",
+        "lead",
+        message.creation,
+        message.position.parse::<u64>().unwrap()
+    ]);
+    screen.press(format!("o{link}\r").as_bytes());
     screen.wait_for("Preview from the second board");
 
     second.run(&["read", "lead"]);
@@ -397,8 +559,16 @@ fn plain_activity_uses_only_the_default_board() {
     let home = Home::new();
     home.copy_config(&default, ".config/malak/board.toml");
     home.register(&other);
-    other.send("lead", "note", "Other board retained message");
-    default.send("lead", "note", "Default board retained marker");
+    other.send(
+        "questions",
+        "note",
+        "Other board retained message\nFor: owner\nLevel: red",
+    );
+    default.send(
+        "questions",
+        "note",
+        "Default board retained marker\nFor: owner\nLevel: red",
+    );
 
     let (_mailbox, lines) = launch_plain(home.mailbox(&["--plain"]));
 
@@ -418,17 +588,41 @@ fn an_explicit_board_name_opens_the_single_board_view() {
     let picked = Board::start();
     home.register(&active);
     home.copy_config(&picked, ".malak/picked/board.toml");
-    active.send("lead", "report", "Other board activity");
-    picked.send("lead", "report", "Selected board activity");
+    active.send(
+        "questions",
+        "note",
+        "Other board activity\nFor: owner\nLevel: red",
+    );
+    picked.send(
+        "questions",
+        "note",
+        "Selected board activity\nFor: owner\nLevel: red",
+    );
 
     let (_mailbox, mut screen) = home.terminal_with(120, &["--board", "picked"]);
     screen.wait_for("Malak · picked");
     screen.wait_for("Selected board activity");
 
     let text = screen.text();
-    assert!(text.contains("PARTICIPANTS"), "{text}");
+    assert!(text.contains("Calls") && text.contains("Pulse"), "{text}");
     assert!(!text.contains("Other board activity"), "{text}");
     assert!(!text.contains("[BOARD:"), "{text}");
+    assert!(text.contains("other boards' calls are not shown"), "{text}");
+    assert!(text.contains("Use malak mailbox for all boards"), "{text}");
+    let status: serde_json::Value =
+        serde_json::from_str(&active.run(&["board", "status", "--json"])).unwrap();
+    assert!(
+        status["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|person| {
+                !person["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("owner-reader-")
+            })
+    );
 }
 
 #[test]
@@ -437,7 +631,11 @@ fn two_configs_for_one_board_show_one_activity_feed() {
     let board = Board::start();
     home.copy_config(&board, ".config/malak/board.toml");
     home.copy_config(&board, ".malak/lanes/board.toml");
-    board.send("lead", "report", "One retained report");
+    board.send(
+        "questions",
+        "note",
+        "One retained report\nFor: owner\nLevel: red",
+    );
 
     let (_mailbox, mut screen) = home.terminal(120);
     screen.wait_for("One retained report");

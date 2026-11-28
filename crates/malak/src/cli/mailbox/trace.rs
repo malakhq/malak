@@ -41,6 +41,9 @@ pub(in crate::cli) fn run(
     plain: bool,
     json: bool,
 ) -> Result<(), Error> {
+    if std::env::var_os("MALAK_HANDOVER").is_none() {
+        return super::owner_view::trace(config, trace, plain, json);
+    }
     check_preview_board(config.clone())?;
     if !plain && !json && output::Format::stdout().interactive() {
         return super::watch(config, None, false, false, Some(trace));

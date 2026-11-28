@@ -107,6 +107,7 @@ fn a_newer_board_warns_once_without_changing_json_or_exit_status() {
     let waiting = || {
         board
             .without_handover(&["mailbox", "--waiting", "--json"])
+            .env("MALAK_HANDOVER", board.lead())
             .output()
             .unwrap()
     };

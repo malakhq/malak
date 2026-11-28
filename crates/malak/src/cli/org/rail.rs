@@ -30,7 +30,7 @@ pub(in crate::cli) fn project(
     project_with_peers(board, messages, resolve, &HashMap::new())
 }
 
-fn project_with_peers(
+pub(in crate::cli) fn project_with_peers(
     board: &str,
     messages: &[Value],
     mut resolve: impl FnMut(&Value) -> Option<Value>,

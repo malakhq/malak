@@ -16,6 +16,15 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 /// The environment variable that names the check run owning a test's short homes.
 const RUN_VARIABLE: &str = "MALAK_CHECK_RUN";
 
+/// Keep a CLI subprocess's board inventory in its private test home.
+///
+/// This overrides an inherited inventory location without changing the
+/// subprocess's account or agent configuration. Use an owned, private home;
+/// the CLI checks the directory when registering or discovering boards.
+pub fn isolate_board_inventory(command: &mut Command, home: &Path) {
+    command.env("MALAK_BOARD_HOME", home.join(".malak"));
+}
+
 // The fixture's stdin closes even when its test process cannot run Drop.
 const REMOVE_HOME: &str = r#"
     IFS= read -r unused

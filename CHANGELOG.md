@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Give each owner mailbox its own session-bound read-only reader. The owner
+  view opens Calls and Pulse, with Briefs, Rail and qualified message links
+  on demand, and never borrows another participant's seat. Reader slots are
+  private, bounded and reused after exit; refused claims stop retrying.
+  `[board.mailbox]` configures `reader_name_prefix` and `reader_slots`.
+  Explicit board selectors warn that other boards' calls are not shown.
+  Owner projections use board IDs, with short ID suffixes on clashing
+  names. `--board` accepts full IDs and unique prefixes of at least eight
+  hex digits; ambiguous legacy links show the candidate IDs.
+
+- `MALAK_BOARD_HOME` selects a private board inventory and discovery root
+  (default `~/.malak`) for test harnesses and isolated sessions. Registration,
+  mailbox discovery, board names, lists and cleanup share that root. An
+  unregistered default config outside an explicit root is not discovered.
+  Test board fixtures and private native-agent harnesses use the override.
+
 - The board resolves inbox addresses by participant name or ID for all four
   verbs and reply headers, before checking ID grants. Unknown inboxes are
   refused without creating channels; nearby matches respect the caller's

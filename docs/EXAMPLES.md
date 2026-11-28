@@ -11,7 +11,7 @@ isolated shell:
 scratch=$(mktemp -d "$HOME/malak-example.XXXXXX") &&
 (
     unset MALAK_HANDOVER MALAK_TASK_INBOX MALAK_TASK_CREATION MALAK_TASK_POSITION MALAK_TASK_TRACE
-    cd "$scratch" && HOME="$scratch" XDG_CONFIG_HOME="$scratch/.config" TMPDIR="$scratch" sh
+    cd "$scratch" && HOME="$scratch" MALAK_BOARD_HOME="$scratch/.malak" XDG_CONFIG_HOME="$scratch/.config" TMPDIR="$scratch" sh
 )
 ```
 
@@ -97,8 +97,14 @@ malak board list --json
 
 ```sh
 # Start a disposable board in the background and wait until it is ready.
+export MALAK_BOARD_HOME="${MALAK_BOARD_HOME:-$HOME/.malak}"
 malak board start --detach
 ```
+
+`MALAK_BOARD_HOME` defaults to `~/.malak`. Set it to an absolute private
+directory to keep test boards out of the shared inventory, and keep it set
+for later board commands. It selects the inventory, not the configuration;
+use `--config` or a private `XDG_CONFIG_HOME` for the test's config.
 
 ## `malak board status`
 
@@ -294,29 +300,43 @@ malak mcp </dev/null
 ## `malak mailbox`
 
 ```sh
-# Open the live mailbox to see participants and activity.
-# Press a to show or hide archived participants and q to quit.
-malak mailbox
+# Open Calls and Pulse as the owner. Press d for the blue digest,
+# 3 for Briefs, 4 for Rail, o for a qualified message link, and q to quit.
+export MALAK_BOARD_HOME="${MALAK_BOARD_HOME:-$HOME/.malak}"
+env -u MALAK_HANDOVER malak mailbox
 ```
+
+The live mailbox discovers boards only in the selected inventory and its
+immediate board folders. With an explicit `MALAK_BOARD_HOME`, the usual
+default config is discovered automatically only when it is inside that
+root. A config explicitly registered by `board start` can live elsewhere.
+Global Calls and Pulse counts remain visible when you select a board.
+Clashing board names show an eight-digit ID suffix. Qualified links use
+the full board ID; unique name-only links remain supported. `--board` also
+accepts a full ID or a unique prefix of at least eight hex digits.
+An explicit `--board` or `--config` opens only that board, warns that other
+boards' calls are not shown, and creates no readers on them.
 
 ## `malak mailbox --plain`
 
 ```sh
-# Stream activity as text. Send a note to lead in a second terminal. Press Ctrl-C to exit.
-malak mailbox --plain
+# Stream the default board's Calls and Pulse. Press Ctrl-C to exit.
+env -u MALAK_HANDOVER malak mailbox --plain
 ```
 
 ## `malak mailbox --next`
 
 ```sh
 # Wait one second for a lead event, or show waiting mail immediately.
+setup=$(malak recipe lead-up) && eval "$setup"
 malak mailbox --plain --for lead --next --timeout 1
 ```
 
 ## `malak mailbox --for`
 
 ```sh
-# Open the mailbox filtered to Alice. Press q to quit.
+# Watch Alice as the board's own lead. Press q to quit.
+setup=$(malak recipe lead-up) && eval "$setup"
 malak enrol alice --out alice.key
 malak mailbox --for alice
 ```
@@ -333,14 +353,16 @@ malak mailbox --who
 
 ```sh
 # Post a question and list it while it is still open.
+setup=$(malak recipe lead-up) && eval "$setup"
 malak send questions "Which build should ship?"
-malak mailbox --questions
+env -u MALAK_HANDOVER malak mailbox --questions
 ```
 
 ## `malak mailbox --orders`
 
 ```sh
 # Give the lead permission for one hour and show the order in force.
+setup=$(malak recipe lead-up) && eval "$setup"
 printf '%s\n' 'The lead may choose the test order.' | malak recipe order --for 1h
 malak mailbox --orders
 ```
@@ -349,8 +371,8 @@ malak mailbox --orders
 
 ```sh
 # Send Alice a task and show that her inbox is waiting for acknowledgement.
-id=$(malak enrol alice --out alice.key --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
-malak send --kind task "to/$id" "Review the build."
+setup=$(malak recipe lead-up) && eval "$setup"
+malak enrol alice --out alice.key && malak send --kind task to/alice "Review the build."
 malak mailbox --waiting
 ```
 
@@ -358,6 +380,7 @@ malak mailbox --waiting
 
 ```sh
 # Follow the history of a known trace. Press Ctrl-C to exit.
+setup=$(malak recipe lead-up) && eval "$setup"
 malak send --kind task --trace 0123456789abcdef0123456789abcdef lead "Run the checks."
 malak mailbox --trace 0123456789abcdef0123456789abcdef --plain
 ```

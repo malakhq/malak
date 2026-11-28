@@ -703,14 +703,27 @@ def post_order(config, until="", duration=""):
     out.receipt(f"Order posted to {ORDERS_CHANNEL} #{receipt['position']}.", receipt, (("Ends", expiry),))
 
 
+def order_ends_ms(order):
+    """Match the mailbox's expiry rule using the already fetched order."""
+    text = bytes(order["body"]).decode(errors="replace")
+    until = next((line[7:].strip() for line in text.splitlines() if line.startswith("Until: ")), "")
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", until):
+        try:
+            end = datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if end.year >= 1970:
+                return int(end.timestamp()) * 1000
+        except ValueError:
+            pass
+    seconds, nanos = order["sent_at"]
+    return seconds * 1000 + nanos // 1_000_000 + ORDER_HOURS * 60 * 60 * 1000
+
+
 def order_mark(config, position):
     use_board(config)
     order = get_message(ORDERS_CHANNEL, position)
-    listed = malak("mailbox", "--orders", "--plain").stdout.splitlines()
-    state = next((line.split("  ")[1] for line in listed if line.startswith(f"order #{position}  ")), None)
-    if state is None:
+    if order["sender"] != "lead" or order.get("grade") != "proven":
         raise RecipeError(f"no order at {ORDERS_CHANNEL} #{position}")
-    if state != "in force":
+    if order_ends_ms(order) <= time.time_ns() // 1_000_000:
         raise RecipeError(f"order #{position} has ended; leave the question open for the owner")
     return f"Under order: {order['creation']} {position}"
 

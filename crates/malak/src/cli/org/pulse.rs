@@ -12,6 +12,21 @@ pub(in crate::cli) struct Timing {
     pub midnight_ms: u64,
 }
 
+pub(in crate::cli) fn timing(
+    roster: Option<&super::seats::Roster>,
+    now: u64,
+) -> Result<Timing, Error> {
+    Ok(Timing {
+        silent_ms: roster
+            .map_or(60, |r| r.lead_silent_minutes)
+            .saturating_mul(60_000),
+        stale_ms: roster
+            .map_or(30, |r| r.work_stale_minutes)
+            .saturating_mul(60_000),
+        midnight_ms: midnight_ms(now, |at| UtcOffset::local_offset_at(at).ok())?,
+    })
+}
+
 /// Calls is a projection hook supplied with validated open calls.
 #[expect(
     clippy::too_many_arguments,
@@ -131,12 +146,7 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
         .roster
         .as_ref()
         .ok_or_else(|| Error::refused("no organisation roster"))?;
-    let midnight = midnight_ms(now, |at| UtcOffset::local_offset_at(at).ok())?;
-    let timing = Timing {
-        silent_ms: roster.lead_silent_minutes.saturating_mul(60_000),
-        stale_ms: roster.work_stale_minutes.saturating_mul(60_000),
-        midnight_ms: midnight,
-    };
+    let timing = timing(Some(roster), now)?;
     let mut top = reader.open_board(None)?;
     let ramp = records::retained(&top.config, &mut top.session, &["top/ramp", "cos/ramp"])?;
     let (seated, ready) = ramp_status(

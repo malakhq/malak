@@ -6,7 +6,7 @@ pub(in crate::cli) mod settings;
 #[cfg(test)]
 mod tests;
 mod write;
-pub(in crate::cli) use model::{Link, Projection};
+pub(in crate::cli) use model::{Link, Projection, project_with_settings};
 #[cfg(feature = "mcp")]
 pub(in crate::cli) use write::record;
 pub(in crate::cli) use write::{Action, recipe, record_recipe, write};

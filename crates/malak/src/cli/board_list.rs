@@ -99,6 +99,19 @@ pub(super) fn show(json: bool) -> Result<(), Error> {
 }
 
 pub(super) fn directory() -> Result<PathBuf, malak::Error> {
+    if let Some(root) = std::env::var_os("MALAK_BOARD_HOME") {
+        let root = PathBuf::from(root);
+        if !root.is_absolute()
+            || root
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(Error::refused(
+                "MALAK_BOARD_HOME must be an absolute path without '..' components",
+            ));
+        }
+        return Ok(root);
+    }
     std::env::home_dir()
         .filter(|path| path.is_absolute())
         .map(|path| path.join(".malak"))
@@ -163,7 +176,9 @@ fn discover_with(
     {
         add(path);
     }
-    if let Ok(default) = config::default_path() {
+    if let Ok(default) = config::default_path()
+        && (std::env::var_os("MALAK_BOARD_HOME").is_none() || inside(root, &default))
+    {
         add(default);
     }
     match config::open_owned_directory(root, false) {
@@ -198,6 +213,14 @@ fn discover_with(
         Err(error) => report(root, &error),
     }
     paths
+}
+
+fn inside(root: &Path, path: &Path) -> bool {
+    // Compare resolved locations when possible so an alias cannot bring the
+    // shared default into a deliberately isolated inventory.
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    path.starts_with(root)
 }
 
 fn list_error(path: &Path, error: &io::Error) {

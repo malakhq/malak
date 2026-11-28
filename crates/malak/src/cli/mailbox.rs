@@ -25,9 +25,11 @@ mod model;
 mod multiboard;
 mod next;
 mod orders;
+mod owner_view;
 mod plain;
 pub(in crate::cli) use plain::{LEAD_TICK, TickMark};
 mod questions;
+pub(in crate::cli) mod reader;
 mod render;
 mod screen;
 mod sender;
@@ -111,6 +113,29 @@ pub(super) fn run(
     json: bool,
     review_orders: bool,
 ) -> Result<(), Error> {
+    if std::env::var_os("MALAK_HANDOVER").is_none() && name.is_some() && !roster {
+        return Err(Error::refused(
+            "an agent watcher requires its own MALAK_HANDOVER; use malak mailbox for the owner's calls and pulse",
+        ));
+    }
+    if std::env::var_os("MALAK_HANDOVER").is_none() && review_orders {
+        owner_view::check(config)?;
+        return Err(Error::refused(
+            "the owner opens raw orders by qualified link; use o in malak mailbox",
+        ));
+    }
+    if std::env::var_os("MALAK_HANDOVER").is_none()
+        && !roster
+        && !open_questions
+        && !review_orders
+        && name.is_none()
+    {
+        return owner_view::run(
+            config,
+            plain || !output::Format::stdout().interactive(),
+            None,
+        );
+    }
     if config.is_none()
         && name.is_none()
         && !plain
