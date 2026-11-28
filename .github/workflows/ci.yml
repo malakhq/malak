@@ -16,7 +16,7 @@ jobs:
   check:
     name: check (Linux)
     runs-on: durative
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
