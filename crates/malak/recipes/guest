@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Enrol or upgrade a guest on a local receiving board."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -11,15 +12,16 @@ sys.dont_write_bytecode = True
 
 import adapters
 import board_data as board
+import caller
 from recipe_board import (
     board_config, board_entries, board_name, board_settings, config_for_socket, handover_identity,
-    local_board_label, matches_session, selected_config,
+    local_board_label, matches_session, recorded_lead_session, selected_config,
 )
 import recipe_output as out
 from worker_queue import LaunchRecord, select_enrolment
 
 
-def ensure_guest(config, name, handover, session):
+def ensure_guest(config, name, handover, session, defer_reader_grant=False):
     settings = board_settings(config)
     state = Path(settings["state"])
     with select_enrolment(state, name):
@@ -28,12 +30,20 @@ def ensure_guest(config, name, handover, session):
                        if person["name"] == name and not person["revoked"]), None)
         if active is None:
             board.check_new_participant_name(name)
-        participant = (active["id"] if active is not None
-                       else board.enrol_lead_sender(config, name, handover, "--session", str(session)))
+        if defer_reader_grant and active is not None:
+            raise board.RecipeError("deferred reader registration requires a fresh name")
+        if active is not None:
+            participant=active["id"]
+        elif defer_reader_grant:
+            participant=json.loads(board.malak("--config",config,"enrol",name,"--out",handover,"--session",str(session),"--reader-seat","--json").stdout)["id"]
+        else:
+            participant=board.enrol_lead_sender(config,name,handover,"--session",str(session),"--reader-seat")
         inbox = f"to/{participant}"
+        if defer_reader_grant:
+            return participant, inbox
         if active is not None:
             record, running = LaunchRecord(state, participant).observe()
-            if running or record is not None:
+            if running or record is not None and record.get("phase") != "guest":
                 raise board.RecipeError(f"{name!r} already belongs to a worker")
             current = board.guest_grant(inbox)
             legacy = [current[0], current[1][:1]]
@@ -48,7 +58,7 @@ def ensure_guest(config, name, handover, session):
                 board.malak("--config", config, "channel", "create", inbox)
             claim = active.get("claim")
             if claim is not None and claim["state"] in ("released", "ended"):
-                board.enrol_lead_sender(config, name, handover, "--session", str(session))
+                board.enrol_lead_sender(config, name, handover, "--session", str(session), "--reader-seat")
             if grant == current:
                 return participant, inbox
 
@@ -76,7 +86,7 @@ def home_for_session(receiving, process):
         if config == receiving:
             continue
         status = board.board_status(config, check=False)
-        if status and matches_session(status.get("lead_session"), session, lambda: process):
+        if status and matches_session(recorded_lead_session(status), session, lambda: process):
             homes.append(config)
     return homes[0] if len(homes) == 1 else None
 
@@ -100,6 +110,8 @@ def main():
     parser.add_argument("--session", type=int, metavar="PID",
                         help="Bind to this running session. Defaults to the invoking session.")
     parser.add_argument("--json", action="store_true", help="Print the guest and commands as JSON")
+    parser.add_argument("--org-reader", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--defer-reader-grant", action="store_true", help=argparse.SUPPRESS)
     selectors = parser.add_mutually_exclusive_group()
     selectors.add_argument("--board", metavar="NAME", help="Select the receiving board by name")
     selectors.add_argument("--config", type=Path, metavar="PATH", help="Select the receiving board config")
@@ -107,7 +119,7 @@ def main():
 
     config = (selected_config(args.board, args.config) or board_config()).absolute()
     if args.register_home is not None:
-        if args.name is not None or args.out is not None or args.session is not None or args.json:
+        if args.name is not None or args.out is not None or args.session is not None or args.json or args.org_reader:
             parser.error("--register-home takes a handover and an optional home board selector")
         path = args.register_home.absolute()
         socket, _, _ = handover_identity(path)
@@ -118,6 +130,7 @@ def main():
         return
     if args.name is None or args.out is None:
         parser.error("supply NAME --out HANDOVER")
+    proof = caller.authorise(config,args.name,"guest",["malak","recipe","guest",*sys.argv[1:]],org_reader=args.org_reader)
     if args.name == "lead":
         raise board.RecipeError("'lead' is reserved for the lead")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.name):
@@ -125,7 +138,14 @@ def main():
     handover = args.out.absolute()
     process = board.current_session() if args.session is None else None
     session = args.session if args.session is not None else process["pid"]
-    participant, inbox = ensure_guest(config, args.name, handover, session)
+    if args.defer_reader_grant and not args.org_reader:
+        parser.error("deferred reader grants are internal to org/top")
+    participant, inbox = ensure_guest(config, args.name, handover, session,args.defer_reader_grant)
+    record = LaunchRecord(Path(board_settings(config)["state"]),participant)
+    with record.claim():
+        record.save({"id":participant,"name":args.name,"board":handover_identity(handover)[2],
+                     "phase":"guest","ready":False,"caller":proof["caller"],
+                     "caller_notices":caller.notices(config,participant,proof["caller"],record.load())})
     if process and (home := home_for_session(config, process)) is not None:
         register(home, board_name(config), handover)
     cli = board.guest_command(handover)

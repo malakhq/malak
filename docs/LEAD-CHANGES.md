@@ -2,6 +2,10 @@
 
 Add new entries at the top. Start each line with its date and keep existing lines stable so upgrades can find the previous build's place in the list.
 
+- 2026-11-27 · Organisation settings follow the board's pinned public-key ID. A second config for the same board keeps its role limits, top lead-up rule, reader recovery and caller provenance. Registered names and config paths remain visible to the owner.
+- 2026-11-27 · Enrol workers as their own board's bound lead. A held sub or another board's lead cannot gain owner power through a terminal. For a cross-board guest, the owner creates it at a terminal with `--session SENDING_SESSION_PID` and `--out HANDOVER`; the sending lead uses that assigned handover, and the owner revokes it after the exchange. `recipe workers --who NAME` shows who requested starts and refused attempts.
+- 2026-11-27 · The owner seats and switches the top lead with `recipe top add` and `top switch --expect-lead`. A candidate records its ramp with `top ramp --step`; the current top lead keeps daily `archive` and `index` briefs with `top daily`.
+- 2026-11-27 · `recipe demo` requires one typed owner confirmation for its private board and five workers. The demo lead posts each task with its own seat; the supervisor verifies task and report receipts through an owner reader seat. `--yes` skips hook trust only. Kept demos include task and caller launch receipts in `receipts.json`.
 - 2026-11-26 · `malak mcp` serves a Seat to any MCP client over stdio, with tools for the inbox, reports and questions, and for the lead to delegate and start agents. Stay awake by calling `inbox` with a wait. `recipe agents` adds the server to Claude Code and Codex.
 - 2026-11-26 · `recipe lead-up` refuses to take over a lead bound to another running session and names that session. Use `--takeover` to take over on purpose.
 - 2026-11-26 · `recipe workers NAME` shows the running enrolment. Use `--all` to see older ones.

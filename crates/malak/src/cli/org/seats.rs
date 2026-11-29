@@ -1,7 +1,7 @@
 //! Open only the caller's lead Seat or its roster-issued read-only seats.
 
 use crate::cli::{
-    board_names,
+    board_id, board_names,
     config::{Config, io_error},
     participant::{self, Session},
 };
@@ -20,6 +20,8 @@ use std::{
 #[derive(Clone, Deserialize, Serialize)]
 pub(in crate::cli) struct Lead {
     pub config: PathBuf,
+    #[serde(default)]
+    pub board_id: Option<String>,
     pub active: bool,
 }
 
@@ -27,6 +29,8 @@ pub(in crate::cli) struct Lead {
 pub(in crate::cli) struct Seat {
     pub board: String,
     pub config: PathBuf,
+    #[serde(default)]
+    pub board_id: Option<String>,
     pub id: String,
     pub handover: PathBuf,
     pub top: bool,
@@ -35,6 +39,10 @@ pub(in crate::cli) struct Seat {
 #[derive(Clone, Deserialize, Serialize)]
 pub(in crate::cli) struct Roster {
     pub top: PathBuf,
+    #[serde(skip)]
+    pub top_source: PathBuf,
+    #[serde(default)]
+    pub top_board_id: Option<String>,
     pub leads: BTreeMap<String, Lead>,
     #[serde(alias = "chief_of_staff")]
     pub top_lead: Option<Value>,
@@ -44,8 +52,125 @@ pub(in crate::cli) struct Roster {
     pub lead_silent_minutes: u64,
     pub work_stale_minutes: u64,
     pub ramp_minutes: u64,
+    #[serde(default = "ramp_overdue_default")]
+    pub ramp_overdue_minutes: u64,
+    #[serde(default = "daily_budget_default")]
+    pub daily_brief_bytes: usize,
+    #[serde(default)]
+    pub active_limits: ActiveLimits,
     #[serde(default)]
     pub calls: super::calls::settings::Options,
+}
+
+impl Roster {
+    pub fn top_config(&self) -> &Path {
+        &self.top_source
+    }
+    pub fn is_top(&self, id: &str) -> bool {
+        self.top_board_id.as_deref() == Some(id)
+    }
+
+    pub fn lead(&self, id: &str) -> Option<(&str, &Lead)> {
+        self.leads
+            .iter()
+            .filter(|(_, lead)| lead.board_id.as_deref() == Some(id))
+            .max_by_key(|(_, lead)| lead.active)
+            .map(|(name, lead)| (name.as_str(), lead))
+    }
+
+    pub fn registered(&self, id: &str) -> Option<&Path> {
+        if self.is_top(id) {
+            Some(&self.top)
+        } else {
+            self.lead(id).map(|(_, lead)| lead.config.as_path())
+        }
+    }
+}
+
+/// Names label roles and paths locate boards; membership follows only the pin.
+pub(in crate::cli) fn find(config: &Path) -> Result<Option<Roster>, Error> {
+    let id = board_id::read(config)?;
+    let mut paths = vec![config.to_owned()];
+    paths.extend(
+        board_names::list_quiet()?
+            .into_iter()
+            // An invalid, unrelated config is not an opening of a board.
+            // A readable board's malformed/private roster still refuses below.
+            .filter(|entry| entry.board.is_ok())
+            .map(|entry| entry.path),
+    );
+    for path in paths {
+        if let Some(roster) = load(&path)?
+            && roster.registered(&id).is_some()
+        {
+            return Ok(Some(roster));
+        }
+    }
+    Ok(None)
+}
+
+pub(in crate::cli) fn config_for(id: &str, registered: &Path) -> Result<PathBuf, Error> {
+    let mut paths = vec![registered.to_owned()];
+    paths.extend(
+        board_names::list_quiet()?
+            .into_iter()
+            .map(|entry| entry.path),
+    );
+    paths
+        .into_iter()
+        .find(|path| board_id::read(path).is_ok_and(|current| current == id))
+        .ok_or_else(|| {
+            Error::refused(format!(
+                "cannot open roster board {id}; registered config: {}",
+                registered.display()
+            ))
+        })
+}
+
+pub(in crate::cli) fn home_label(config: &Path) -> Result<(String, PathBuf), Error> {
+    let id = board_id::read(config)?;
+    if let Some(roster) = find(config)? {
+        if let Some((name, lead)) = roster.lead(&id) {
+            return Ok((name.to_owned(), lead.config.clone()));
+        }
+        if roster.is_top(&id) {
+            return Ok((
+                board_names::name(&crate::cli::board_group::Entry::read(roster.top.clone())),
+                roster.top,
+            ));
+        }
+    }
+    Ok((
+        board_names::name(&crate::cli::board_group::Entry::read(config.to_owned())),
+        config.to_owned(),
+    ))
+}
+
+fn ramp_overdue_default() -> u64 {
+    30
+}
+fn daily_budget_default() -> usize {
+    8192
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(in crate::cli) struct ActiveLimits {
+    pub top_lead: usize,
+    pub lead: usize,
+    pub sub: usize,
+    pub sub_scope: String,
+}
+
+impl Default for ActiveLimits {
+    fn default() -> Self {
+        Self {
+            top_lead: 1,
+            lead: 10,
+            sub: 20,
+            sub_scope: "lead_board".into(),
+        }
+    }
 }
 
 pub(in crate::cli) struct Reader {
@@ -79,9 +204,12 @@ pub(in crate::cli) fn foreign(config: &Option<PathBuf>) -> Result<Option<ReadSea
         return Ok(None);
     }
     let reader = Reader::open(config.clone())?;
-    let name = board_names::name(&crate::cli::board_group::Entry::read(path.clone()));
+    let id = board_id::read(path)?;
+    let name = reader
+        .name_for_id(&id)
+        .ok_or_else(|| Error::refused("selected board is not in your organisation"))?;
     let seat = reader.open_board(Some(&name))?;
-    if seat.config.canonicalize().map_err(io_error)? != path.canonicalize().map_err(io_error)? {
+    if board_id::read(&seat.config)? != id {
         return Err(Error::refused(
             "selected board does not match your recorded reader seat",
         ));
@@ -108,9 +236,44 @@ pub(in crate::cli) fn load(config: &Path) -> Result<Option<Roster>, Error> {
     {
         fields.remove("chief_of_staff");
     }
-    serde_json::from_value(value)
-        .map(Some)
-        .map_err(|error| io_error(error.into()))
+    let mut roster: Roster =
+        serde_json::from_value(value).map_err(|error| io_error(error.into()))?;
+    let current = board_id::read(config)?;
+    roster.top_source = config.to_owned();
+    let top = roster.top_board_id.get_or_insert(current.clone());
+    if !board_id::valid(top) || *top != current {
+        return Err(Error::refused(format!(
+            "roster board ID does not match this board; registered config: {}",
+            roster.top.display()
+        )));
+    }
+    for lead in roster.leads.values_mut() {
+        if lead.board_id.is_none() {
+            lead.board_id = board_id::read(&lead.config).ok();
+        }
+        if lead
+            .board_id
+            .as_deref()
+            .is_some_and(|id| !board_id::valid(id))
+        {
+            return Err(Error::refused(
+                "roster board_id must be the 64-hex public-key pin",
+            ));
+        }
+    }
+    for seat in roster.seats.values_mut().flatten() {
+        if seat.board_id.is_none() {
+            seat.board_id = if seat.top {
+                roster.top_board_id.clone()
+            } else {
+                roster
+                    .leads
+                    .get(&seat.board)
+                    .and_then(|lead| lead.board_id.clone())
+            };
+        }
+    }
+    Ok(Some(roster))
 }
 
 pub(in crate::cli) fn primary_home(
@@ -122,11 +285,6 @@ pub(in crate::cli) fn primary_home(
         config.clone(),
         std::env::var_os("MALAK_HANDOVER").map(PathBuf::from),
     )?;
-    if !handover.id().is_lead() {
-        return Err(Error::refused(
-            "organisation views require a lead or chief of staff Seat; subs cannot read them",
-        ));
-    }
     let mut paths: Vec<PathBuf> = config.into_iter().collect();
     paths.extend(
         board_names::list_quiet()?
@@ -141,45 +299,77 @@ pub(in crate::cli) fn primary_home(
         })
         .cloned()
         .ok_or_else(|| Error::refused("cannot find the reader's home board"))?;
+    if !handover.id().is_lead()
+        && !load(&home)?.as_ref().is_some_and(|roster| {
+            roster.is_top(
+                &handover
+                    .board_key()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>(),
+            ) && roster
+                .candidate
+                .as_ref()
+                .is_some_and(|candidate| candidate["id"] == handover.id().as_str())
+        })
+    {
+        return Err(Error::refused(
+            "organisation views require a lead or seated candidate; subs cannot read them",
+        ));
+    }
     Ok((home, paths))
 }
 
 impl Reader {
     pub fn open(config: Option<PathBuf>) -> Result<Self, Error> {
-        let (home, paths) = primary_home(config)?;
+        let (home, _) = primary_home(config)?;
         // Validate the caller's session before consulting its roster.
         let mut session = Session::open(Some(home.clone()))?;
         let _ = super::lifecycle::reconcile(&home, &mut session);
-        let home_name = board_names::name(&crate::cli::board_group::Entry::read(home.clone()));
-        let mut roster = None;
-        for path in paths {
-            if let Some(found) = load(&path)?
-                && (found.top == home || found.leads.values().any(|lead| lead.config == home))
-            {
-                roster = Some(found);
-                break;
-            }
+        let home_id = board_id::read(&home)?;
+        let mut home_name = board_names::name(&crate::cli::board_group::Entry::read(home.clone()));
+        let identity = participant::preview_handover(Some(home.clone()))?;
+        let roster = find(&home)?;
+        if let Some(found) = &roster {
+            home_name = if let Some((name, _)) = found.lead(&home_id) {
+                name.to_owned()
+            } else {
+                board_names::name(&crate::cli::board_group::Entry::read(found.top.clone()))
+            };
         }
-        let name = roster
+        let candidate = roster
             .as_ref()
-            .and_then(|r| {
-                if r.top == home {
-                    r.top_lead
-                        .as_ref()
-                        .and_then(|chief| chief["name"].as_str())
-                        .map(str::to_owned)
-                } else {
-                    r.leads
-                        .iter()
-                        .find(|(_, lead)| lead.config == home)
-                        .map(|(name, _)| name.clone())
-                }
+            .and_then(|r| r.candidate.as_ref())
+            .filter(|candidate| candidate["id"] == identity.id().as_str());
+        let name = candidate
+            .and_then(|candidate| candidate["name"].as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                roster.as_ref().and_then(|r| {
+                    if r.is_top(&home_id) {
+                        r.top_lead
+                            .as_ref()
+                            .and_then(|chief| chief["name"].as_str())
+                            .map(str::to_owned)
+                    } else {
+                        r.lead(&home_id).map(|(name, _)| name.to_owned())
+                    }
+                })
             })
             .unwrap_or_else(|| home_name.clone());
         let chief = roster
             .as_ref()
-            .is_some_and(|r| r.top == home && r.top_lead.is_some());
-        let seat_key = format!("{}:{name}", if chief { "top" } else { "lead" });
+            .is_some_and(|r| r.is_top(&home_id) && r.top_lead.is_some() && identity.id().is_lead());
+        let seat_key = format!(
+            "{}:{name}",
+            if candidate.is_some() {
+                "candidate"
+            } else if chief {
+                "top"
+            } else {
+                "lead"
+            }
+        );
         Ok(Self {
             seat_key,
             home,
@@ -188,6 +378,20 @@ impl Reader {
             roster,
             chief,
         })
+    }
+
+    pub fn name_for_id(&self, id: &str) -> Option<String> {
+        if board_id::read(&self.home).is_ok_and(|home| home == id) {
+            return Some(self.home_board.clone());
+        }
+        let roster = self.roster.as_ref()?;
+        if roster.is_top(id) {
+            Some(board_names::name(&crate::cli::board_group::Entry::read(
+                roster.top.clone(),
+            )))
+        } else {
+            roster.lead(id).map(|(name, _)| name.to_owned())
+        }
     }
 
     pub fn boards(&self) -> Vec<String> {
@@ -202,11 +406,10 @@ impl Reader {
                 seats
                     .iter()
                     .filter(|seat| {
-                        seat.top
-                            || roster
-                                .leads
-                                .get(&seat.board)
-                                .is_some_and(|lead| lead.active)
+                        seat.board_id.as_deref().is_some_and(|id| {
+                            roster.is_top(id)
+                                || roster.lead(id).is_some_and(|(_, lead)| lead.active)
+                        })
                     })
                     .map(|seat| seat.board.clone()),
             );
@@ -229,9 +432,8 @@ impl Reader {
             Error::refused("no cross-board read seat; ask the owner to run org setup")
         })?;
         if roster
-            .leads
-            .get(&self.name)
-            .is_some_and(|lead| !lead.active)
+            .lead(&board_id::read(&self.home)?)
+            .is_some_and(|(_, lead)| !lead.active)
         {
             return Err(Error::refused(
                 "your lead was removed from the organisation",
@@ -245,7 +447,9 @@ impl Reader {
             .flatten()
             .find(|seat| seat.board == name)
             .ok_or_else(|| Error::refused(format!("no read seat on board {name}")))?;
-        if !seat.top && !roster.leads.get(name).is_some_and(|lead| lead.active) {
+        if !seat.board_id.as_deref().is_some_and(|id| {
+            roster.is_top(id) || roster.lead(id).is_some_and(|(_, lead)| lead.active)
+        }) {
             return Err(Error::refused(format!(
                 "board {name} was removed from the organisation"
             )));
@@ -258,7 +462,16 @@ impl Reader {
         if handover.id().as_str() != seat.id || handover.id().is_lead() {
             return Err(Error::refused("organisation read seat changed identity"));
         }
-        Config::read(Some(seat.config.clone()))?
+        let pin = handover
+            .board_key()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if seat.board_id.as_deref().is_some_and(|id| id != pin) {
+            return Err(Error::refused("organisation read seat changed board ID"));
+        }
+        let config = config_for(&pin, &seat.config)?;
+        Config::read(Some(config.clone()))?
             .board
             .check_handover(&seat.handover, &handover)
             .map_err(|_| {
@@ -268,7 +481,7 @@ impl Reader {
             })?;
         Ok(ReadSeat {
             board: name.to_owned(),
-            config: seat.config.clone(),
+            config,
             session: Session::open_guest(handover, Duration::from_secs(2))?,
         })
     }

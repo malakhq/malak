@@ -20,6 +20,20 @@ fn end_claim(board: &Fixture, id: &str) {
         .arg(board.socket.path().join("ended")));
     holder.kill().unwrap();
     holder.wait().unwrap();
+    // Capture the baseline only after the board's asynchronous end notice.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if board.status()["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|person| person["id"] == id && person["claim"]["state"] == "ended")
+        {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "session did not end");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

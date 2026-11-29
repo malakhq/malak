@@ -158,6 +158,7 @@ fn upgrade_restarts_with_an_active_detached_worker_without_prompting() {
     cargo(&fixture, INSTALL);
     let source = checkout(&fixture.home, VERSION);
     let mut board = old_board(&fixture);
+    super::super::session_binding::bind_lead_to(&board, std::process::id());
     let gate = ReleaseWorker(fixture.home.path().join("release-worker"));
     run(command(&fixture, &["--config"])
         .arg(&board.config)

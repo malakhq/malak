@@ -37,6 +37,10 @@ pub(super) struct Board {
     #[serde(default)]
     pub calls: super::org::calls::settings::Options,
     #[serde(default)]
+    pub active_limits: super::org::activation::BoardOptions,
+    #[serde(default)]
+    pub caller_policy: super::caller_policy::Options,
+    #[serde(default)]
     pub mailbox: super::mailbox::reader::Options,
 }
 
@@ -189,6 +193,7 @@ impl Board {
 
     fn validate(&self) -> Result<(), Error> {
         self.calls.validate()?;
+        self.caller_policy.validate()?;
         self.mailbox.validate()?;
         for (actual, supported) in [(&self.transport, "unix-socket"), (&self.mechanism, "key")] {
             if actual.as_deref().is_some_and(|value| value != supported) {

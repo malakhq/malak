@@ -147,6 +147,10 @@ pub(super) fn revoke(client: &mut Client, target: &str) -> Result<(), Error> {
     output::result(&format!("Access revoked for participant {id}."))
 }
 
+pub(super) fn revoke_quiet(client: &mut Client, id: &ParticipantId) -> Result<(), Error> {
+    request(client, "REVOKE", &[("id", id.as_str())]).map(drop)
+}
+
 fn revoke_id(people: &[Value], target: &str) -> Result<ParticipantId, Error> {
     let mut matches = Vec::new();
     for person in people {
@@ -251,6 +255,10 @@ pub(super) fn channel(client: &mut Client, command: Channel) -> Result<(), Error
             }
         }
     }
+}
+
+pub(super) fn create_channel_quiet(client: &mut Client, channel: &str) -> Result<(), Error> {
+    request(client, "CHANNEL_CREATE", &[("channel", channel)]).map(drop)
 }
 
 pub(super) fn trim(

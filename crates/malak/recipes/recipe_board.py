@@ -75,6 +75,14 @@ def board_settings(config):
         return tomllib.load(source)["board"]
 
 
+def board_id(config):
+    """The 64-hex public-key pin, never a name or configuration path."""
+    value = _board_query("--config", str(config), "recipe", "__board-id").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise BoardSelectionError("invalid board ID")
+    return value
+
+
 def config_for_socket(socket_folder):
     for _, config in board_entries():
         try:
@@ -91,6 +99,21 @@ def matches_session(recorded, agent_id, process):
     if agent_id and (recorded_id := recorded.get("agent_session_id")):
         return agent_id == recorded_id
     return process() == {"pid": recorded["pid"], "start_time": recorded["start_time"]}
+
+
+def recorded_lead_session(status):
+    """Owner-bound REKEY claims take effect before the new lead's first send."""
+    lead = next((person for person in status.get("participants", []) if person["id"] == "lead"), None)
+    claim = (lead or {}).get("claim")
+    if claim:
+        if claim["state"] != "bound":
+            return None
+        claimed = claim["session"]
+        sent = status.get("lead_session")
+        if sent and all(sent.get(key) == claimed.get(key) for key in ("pid", "start_time")):
+            return sent
+        return claimed
+    return status.get("lead_session")
 
 
 def local_board_label(socket_folder):

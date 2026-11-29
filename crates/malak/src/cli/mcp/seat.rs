@@ -100,6 +100,7 @@ impl Seat {
             .then(|| crate::cli::org::lifecycle::on_command(self.config.clone()))
             .flatten();
         let result = match tool {
+            "ramp" | "daily_brief" => super::top::call(self.config.clone(), tool, input, send_id),
             name if super::calls::NAMES.contains(&name) => {
                 super::calls::call(self, name, input, send_id)
             }
@@ -333,7 +334,7 @@ impl Seat {
             offset: args.offset,
         };
         let (text, value) = if let Some(board) = args.board {
-            if !self.lead {
+            if !self.lead && !crate::cli::org::ramp::is_candidate(self.config.clone()) {
                 return Err(Error::refused(
                     "subs cannot select an organisation reader seat",
                 ));

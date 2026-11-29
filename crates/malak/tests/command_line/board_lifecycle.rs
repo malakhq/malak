@@ -27,6 +27,7 @@ impl Home {
     fn environment(&self, command: &mut Command) {
         command
             .env("HOME", self.path())
+            .env_remove("MALAK_BOARD_HOME")
             .env("CARGO_HOME", self.path().join("cargo-home"))
             .env_remove("CARGO_INSTALL_ROOT")
             .env_remove("XDG_CONFIG_HOME")
@@ -524,6 +525,47 @@ fn uninstall_keeps_unmanaged_files_beside_owner_reader_records() {
 
     assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep these notes");
     assert!(!readers.join("reader-1.handover").exists());
+}
+
+#[test]
+fn uninstall_removes_policy_records_and_preserves_neighbouring_owner_notes() {
+    let home = Home::new();
+    let board = home.board();
+    run(&mut board.without_handover(&["mailbox", "--questions", "--json"]));
+    let state = board.socket.path().join("st");
+    let permit = format!("caller-permits/{}.json", "a".repeat(32));
+    let candidate = format!("org/candidate-{}.handover", "b".repeat(32));
+    for folder in ["caller-permits", "org"] {
+        let path = state.join(folder);
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(path, Permissions::from_mode(0o700)).unwrap();
+    }
+    let managed = [permit.as_str(), candidate.as_str(), "org/roster.json"];
+    let notes = [
+        "caller-permits/notes.json",
+        "org/notes.handover",
+        "launches/notes.txt",
+    ];
+    for relative in managed.into_iter().chain(notes) {
+        let path = state.join(relative);
+        fs::write(&path, "owner data").unwrap();
+        fs::set_permissions(path, Permissions::from_mode(0o600)).unwrap();
+    }
+
+    run(&mut home.command(&["uninstall", "--delete-data", "--yes"]));
+
+    for relative in managed
+        .into_iter()
+        .chain(["active-limits.lock", "launches/attempts.jsonl"])
+    {
+        assert!(!state.join(relative).exists(), "{relative}");
+    }
+    for relative in notes {
+        assert_eq!(
+            fs::read_to_string(state.join(relative)).unwrap(),
+            "owner data"
+        );
+    }
 }
 
 #[test]

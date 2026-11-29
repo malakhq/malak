@@ -134,13 +134,20 @@ def watch_board_home(root):
                 raise RuntimeError(f"could not clean up test boards under {root}")
 
 
+def remove_disappearing_entry(function, path, error):
+    # Launchers can finish their own temporary-directory Drop while the home
+    # watcher removes that same entry. Preserve every other cleanup failure.
+    if not isinstance(error[1], FileNotFoundError):
+        raise error[1]
+
+
 def main(root):
     # This process owns exactly the home passed to it. EOF works on both normal
     # teardown and a test runner killed before it can run any of its cleanup.
     sys.stdin.buffer.read()
     stop_boards(root)
     try:
-        shutil.rmtree(root)
+        shutil.rmtree(root, onerror=remove_disappearing_entry)
     except FileNotFoundError:
         if root.exists():
             raise

@@ -6,7 +6,19 @@ fn org(top: &Fixture, words: &[&str]) -> Command {
     let mut command = top.owner(&["recipe", "org"]);
     top.recipe_environment(&mut command);
     command.args(words);
-    command
+    if words
+        .first()
+        .is_some_and(|word| ["setup", "add-lead", "reseat"].contains(word))
+    {
+        let confirmation = if words.first() == Some(&"setup") {
+            recipe_board_name(top)
+        } else {
+            words[1].to_owned()
+        };
+        owner_actor::command(command, Some(&confirmation))
+    } else {
+        command
+    }
 }
 
 pub(super) fn organisation() -> (Fixture, Fixture, Fixture) {
@@ -218,6 +230,46 @@ fn lead_up_reissues_org_seats_for_the_recorded_session() {
         old["seats"][&*format!("lead:{BOARD}")][0]["id"],
         current["seats"][&*format!("lead:{BOARD}")][0]["id"]
     );
+}
+
+#[test]
+fn a_second_config_recovers_the_same_members_reader_seats() {
+    let (top, a, b) = organisation();
+    b.lead(&["send", "briefs", "Peer artifact"]);
+    let before: Value =
+        serde_json::from_slice(&fs::read(top.state.join("org/roster.json")).unwrap()).unwrap();
+    let config = a.home.path().join("another-member.toml");
+    fs::write(
+        &config,
+        fs::read_to_string(&a.config)
+            .unwrap()
+            .replace("name = \"malak\"", "name = \"renamed\""),
+    )
+    .unwrap();
+    let alternate = Fixture {
+        home: Rc::clone(&a.home),
+        config,
+        state: a.state.clone(),
+    };
+    let mut recover = alternate.owner(&["recipe", "lead-up"]);
+    alternate.recipe_environment(&mut recover);
+
+    run(recover);
+
+    let after: Value =
+        serde_json::from_slice(&fs::read(top.state.join("org/roster.json")).unwrap()).unwrap();
+    assert_eq!(
+        before["leads"][BOARD]["board_id"],
+        after["leads"][BOARD]["board_id"]
+    );
+    assert_eq!(after["leads"][BOARD]["config"], a.config.to_str().unwrap());
+    assert_ne!(
+        before["seats"][format!("lead:{BOARD}")][0]["id"],
+        after["seats"][format!("lead:{BOARD}")][0]["id"]
+    );
+    let mut read = alternate.owner(&["brief", "get", "second", "1", "--json"]);
+    alternate.recipe_environment(&mut read);
+    assert!(run(read).contains("Peer artifact"));
 }
 
 #[test]
@@ -518,13 +570,30 @@ fn bound_chief() -> Fixture {
 
 fn prepare_chief(board: &Fixture) {
     run(org(board, &["setup"]));
-    let mut up = board.owner(&["recipe", "lead-up"]);
-    board.recipe_environment(&mut up);
-    run(up);
+    bind_top_fixture(board);
     let roster = board.state.join("org/roster.json");
     let mut value: Value = serde_json::from_slice(&fs::read(&roster).unwrap()).unwrap();
     value["chief_of_staff"] = json!({"name":"test chief"});
     fs::write(roster, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+
+// Organisation setup: lead-up must not activate the top placeholder.
+// Fixtures establish the bound key explicitly through the owner primitive.
+pub(super) fn bind_top_fixture(board: &Fixture) {
+    let mut process = board.owner(&["recipe", "__session-process"]);
+    board.recipe_environment(&mut process);
+    let process: Value = serde_json::from_str(&run(process)).unwrap();
+    let mut rekey = board.owner(&[
+        "rekey",
+        "lead",
+        "--session",
+        &process["pid"].to_string(),
+        "--out",
+    ]);
+    rekey.arg(board.state.join("lead.handover"));
+    run(rekey);
+    run(board.owner(&["channel", "create", "selftest/lead"]));
+    board.lead(&["send", "selftest/lead", "Explicit top fixture session"]);
 }
 
 fn completed_worker(board: &Fixture) {
@@ -821,9 +890,7 @@ fn an_unresolvable_finished_note_does_not_close_a_dependency() {
 #[test]
 fn a_ramp_row_keeps_chief_calls_while_showing_handover_progress() {
     let (top, a, _) = organisation();
-    let mut up = top.owner(&["recipe", "lead-up"]);
-    top.recipe_environment(&mut up);
-    run(up);
+    bind_top_fixture(&top);
     let candidate = top.enrol("candidate", &["cos/ramp:send"]);
     let status = top.status();
     let candidate_id = participant(&status, "candidate")["id"].as_str().unwrap();

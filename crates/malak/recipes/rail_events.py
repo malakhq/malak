@@ -37,7 +37,8 @@ def emit(config, event, subject, link, other_board=None, handover=None, work_lin
 
 def trim(config, roster, all_boards=False):
     import os
-    from recipe_board import config_for_socket, handover_identity
+    import org_state
+    from recipe_board import board_id, config_for_socket, handover_identity
 
     cutoff = int(time.time() * 1000) - roster["rail_age_days"] * 86_400_000
     credential = Path(os.environ.get("MALAK_HANDOVER") or Path(board_settings(Path(config))["state"]) / "lead.handover")
@@ -48,18 +49,22 @@ def trim(config, roster, all_boards=False):
     if home is None:
         raise board.RecipeError("cannot find the invoking reader's home board")
     board.check_board(home, credential)
+    home_id = board_id(home)
     reader = next((f"lead:{name}" for name, lead in roster["leads"].items()
-                   if lead["active"] and Path(lead["config"]) == home), None)
-    if Path(roster["top"]) == home and roster.get("chief_of_staff"):
-        reader = "chief_of_staff:" + roster["chief_of_staff"]["name"]
+                   if lead["active"] and org_state.identity(lead) == home_id), None)
+    chief = roster.get("top_lead", roster.get("chief_of_staff"))
+    if roster["top_board_id"] == home_id and chief:
+        reader = ("top:" if "top_lead" in roster else "chief_of_staff:") + chief["name"]
     seats = roster["seats"].get(reader, [])
-    configs = ([Path(roster["top"]), *(Path(lead["config"]) for lead in roster["leads"].values()
-                                     if lead["active"])] if all_boards else [Path(config)])
+    configs = ([org_state.config_for({"board_id": roster["top_board_id"], "config": roster["top"]}),
+                *(org_state.config_for(lead) for lead in roster["leads"].values()
+                  if lead["active"])] if all_boards else [Path(config)])
     # Check every read path before any owner mutation.
     readers = []
     for target in configs:
-        handover = credential if target == home else next(
-            (Path(seat["handover"]) for seat in seats if Path(seat["config"]) == target), None)
+        target_id = board_id(target)
+        handover = credential if target_id == home_id else next(
+            (Path(seat["handover"]) for seat in seats if org_state.identity(seat) == target_id), None)
         if handover is None:
             raise board.RecipeError(f"no authorised read seat for rail on {target}; org trim did not run")
         board.check_board(target, handover)
@@ -69,7 +74,6 @@ def trim(config, roster, all_boards=False):
         channel = board.channel_status(status, "rail")
         if channel is None:
             continue
-        import org_state
         with org_state.publication(target, channel["floor"]) as published:
             before = channel["floor"]
             for position in range(channel["floor"], channel["head"]):

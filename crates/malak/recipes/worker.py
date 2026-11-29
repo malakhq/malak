@@ -17,6 +17,7 @@ import time
 
 import adapters
 import board_data as board
+import caller
 from agent_launch import prepare_gate, start_worker, worker_command
 from lead_status import watcher_running
 from recipe_board import (
@@ -263,6 +264,8 @@ class Worker:
         if ((socket, "lead", pin) != self.connection.identity
                 or named(status, self.args.name) != participant):
             raise QueueError("the demo worker handover does not match its enrolment")
+        if getattr(self.args,"authorised_participant",participant)!=participant:
+            raise QueueError("the launch token does not authorise this enrolled ID")
         return participant
 
     def claim_enrolment(self, participant, predecessor):
@@ -271,6 +274,8 @@ class Worker:
             "id": participant, "name": self.args.name, "directory": str(self.private),
             "board": self.connection.identity[2], "dependency": predecessor, "brief": None,
             "ready": False, "phase": "preparing",
+            "caller": self.args.caller,
+            "caller_notices": caller.notices(self.config,participant,self.args.caller),
         }
         return self.record.claim()
 
@@ -280,6 +285,10 @@ class Worker:
 
     def prepare(self):
         try:
+            if self.args.authority=="owner launch":
+                # Native registration installed the complete worker grant;
+                # its lead sends the task directly to the worker's inbox.
+                return
             prepare_worker_access(self.config, self.args.name, self.record.id)
             if self.args.brief is None:
                 return
@@ -373,6 +382,7 @@ class Worker:
                            else self.enrol(status))
             claims.enter_context(self.claim_enrolment(participant, predecessor))
         self.phase(self.evidence["phase"], launcher_pid=os.getpid(), agent_pid=None,
+                   last_caller=self.args.caller,
                    started_at_ms=int(time.time() * 1000), last_exit_status=None)
 
     def execute_claimed(self):
@@ -496,6 +506,19 @@ class Worker:
             action = "already recorded in" if receipt["duplicate"] else "sent to"
             out.receipt(f"Report {action} lead #{receipt['position']}.", receipt, fields)
             sys.stdout.flush()
+            receipt_only = not self.bound and (
+                self.detached_bundle or self.args.authority in ("owner terminal", "owner launch")
+            )
+            if receipt_only:
+                # A successful authenticated worker SEND gives this receipt.
+                # A detached launcher has lost its lead's calling ancestry.
+                # The real lead verifies the original in await/queue and rail.
+                if initial:
+                    self.phase("failed" if failure else "complete",
+                               report_receipt=receipt, completed_at_ns=time.time_ns())
+                else:
+                    self.phase(self.evidence["phase"], last_report_receipt=receipt)
+                return result.returncode
             try:
                 record = (receipt["report"] if self.bound
                           else self.connection.get("lead", receipt["position"]))
@@ -689,9 +712,24 @@ def main(mode, words):
     args = arguments(mode, words)
     if args is None:
         return 0
+    proof = caller.authorise(args.config,args.name,mode,["malak","recipe",mode,*words])
+    args.caller = proof["caller"]
+    args.authority = proof["authority"]
+    if args.authority=="owner launch":
+        args.authorised_participant=proof["participant_id"]
+        os.environ["MALAK_DEMO_HANDOVER"]=proof["handover"]
+    if args.authority=="owner terminal" and args.brief:
+        reason="the board lead must post the task; owner-confirmed starts with --brief cannot borrow its lead key"
+        caller.audit(args.config,args.name,mode,args.caller,False,reason)
+        raise QueueError(reason)
+    if args.authority == "owner terminal" and (mode == "queue" or args.prepared):
+        reason = "the board lead must resume queued or prepared work; owner starts cannot borrow its lead seat"
+        caller.audit(args.config,args.name,mode,args.caller,False,reason)
+        raise QueueError(reason)
     with args.config.open("rb") as source:
-        connection = QueueBoard(args.config, board.board_state(source).absolute())
-    if selected := os.environ.get("MALAK_HANDOVER"):
+        connection = QueueBoard(args.config, board.board_state(source).absolute(),
+                                Path(proof["handover"]) if args.authority=="owner launch" else None)
+    if proof["authority"] == "bound lead" and (selected := os.environ.get("MALAK_HANDOVER")):
         if mode == "queue" or args.prepared:
             if handover_identity(selected) != connection.identity:
                 raise QueueError("a lead handover for the selected board is required")

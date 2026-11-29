@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 
 import adapters
 import board_data as board
+import caller
 from recipe_board import board_config, board_name, board_selector, selected_config
 import recipe_output as out
 from worker_queue import LaunchRecord, QueueBoard, named, prepare_worker_access, select_enrolment
@@ -126,7 +127,7 @@ def issue(config, name, pid, handover, grants):
     return json.loads(result.stdout)["id"]
 
 
-def adopt_worker(connection, name, pid, grants):
+def adopt_worker(connection, name, pid, grants, caller_info=None):
     config, state = connection.config, connection.state
     with select_enrolment(state, name):
         current = named(connection.status(), name)
@@ -155,6 +156,7 @@ def adopt_worker(connection, name, pid, grants):
                     "id": participant, "name": name, "directory": str(private),
                     "board": connection.identity[2], "phase": "adopted", "ready": False,
                     "dependency": None, "brief": None, "agent_pid": pid,
+                    **({"caller":caller_info,"caller_notices":caller.notices(config,participant,caller_info,evidence if current else None)} if caller_info else {}),
                 })
         except (board.RecipeError, OSError, KeyError, ValueError):
             # Only retire a newly enrolled participant when setup fails.
@@ -192,13 +194,14 @@ inbox messages after re-issue.
 def main():
     args = arguments()
     config = (selected_config(args.board, args.config) or board_config()).absolute()
+    proof = caller.authorise(config,args.name,"adopt",["malak","recipe","adopt",*sys.argv[1:]])
     selector = board_selector(config, board_name(config))
     with config.open("rb") as source:
         connection = QueueBoard(config, board.board_state(source).absolute())
-    if handover := os.environ.get("MALAK_HANDOVER"):
+    if proof["authority"] == "bound lead" and (handover := os.environ.get("MALAK_HANDOVER")):
         board.check_board(config, handover)
     pid = args.session if args.session is not None else select_session()
-    handover, inbox = adopt_worker(connection, args.name, pid, args.grant)
+    handover, inbox = adopt_worker(connection, args.name, pid, args.grant,proof["caller"])
     print(bootstrap(selector, args.name, handover, inbox), end="")
 
 

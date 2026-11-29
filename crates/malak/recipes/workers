@@ -10,6 +10,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import board_data as board
+import caller
 from recipe_board import board_config, selected_config
 import recipe_output as out
 from worker_queue import LaunchRecord, QueueBoard, QueueError
@@ -46,6 +47,8 @@ def workers(connection, name):
             state = claim["state"]
         elif evidence.get("phase") == "adopted":
             state = "adopted"
+        elif evidence.get("phase") == "guest":
+            state = "guest"
         else:
             state = "running" if live else "exited"
         unread = connection.unread(person["id"]) if state == "exited" else None
@@ -59,6 +62,8 @@ def workers(connection, name):
             "inbox": record.id if record.id == "lead" else f"to/{record.id}",
             "enrolment": "revoked" if person["revoked"] else "active",
             "active": active.get(person["name"]) == person["id"],
+            **({"caller":evidence["caller"]} if evidence.get("caller") else {}),
+            **({"last_caller":evidence["last_caller"]} if evidence.get("last_caller") else {}),
             **({"unread": unread} if unread is not None else {}),
             **({"reissue": reissue(person["name"], state)} if claim and claim["state"] == "ended" else {}),
             **({"claim": claim} if claim is not None else {}),
@@ -104,6 +109,7 @@ def main():
     parser.add_argument("--all", action="store_true",
                         help="Also show each name's older enrolments (default: the active one)")
     parser.add_argument("--json", action="store_true", help="Print worker records as JSON")
+    parser.add_argument("--who", metavar="NAME", help="Show who started or tried to start this participant")
     selectors = parser.add_mutually_exclusive_group()
     selectors.add_argument("--board", metavar="NAME", help="Select a named board")
     selectors.add_argument("--config", type=Path, metavar="PATH", help="Select a board config")
@@ -112,6 +118,22 @@ def main():
     config = (selected_config(args.board, args.config) or board_config()).absolute()
     with config.open("rb") as source:
         connection = QueueBoard(config, board.board_state(source).absolute())
+    if args.who:
+        if args.name:
+            parser.error("use either NAME or --who NAME")
+        attempts = caller.attempts(config,args.who)
+        rows = list(workers(connection,args.who))
+        if not attempts and not rows:
+            raise QueueError(f"no start or refused attempt for {args.who!r}")
+        if args.json:
+            print(json.dumps({"worker":args.who,"workers":rows,"attempts":attempts}))
+        else:
+            for attempt in attempts:
+                out.details(f"{args.who}: {'authorised' if attempt['allowed'] else 'refused'}", (("Caller",json.dumps(attempt["caller"])),("Reason",attempt["reason"])))
+            for row in rows:
+                if row.get("caller"):
+                    out.details(f"{args.who}: launch record",(("Caller",json.dumps(row["caller"])),))
+        return 0
     if handover := os.environ.get("MALAK_HANDOVER"):
         board.check_board(config, handover)
     rows = list(workers(connection, args.name))
@@ -150,6 +172,8 @@ def main():
                     fields.append(("Unread", row["unread"]))
             if "reissue" in row:
                 fields.append(("Re-issue", row["reissue"]))
+            if "caller" in row:
+                fields.append(("Caller",json.dumps(row["caller"])))
             if claim := row.get("claim"):
                 fields.extend(claim_fields(claim))
             out.details(f"{row['name']} {label}",

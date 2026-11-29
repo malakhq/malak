@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add owner-confirmed top-lead seating, candidate ramp progress, resumable
+  fingerprint-checked switching, and daily archive/index briefs. New seats use
+  `top:NAME` and `top/ramp`; existing chief-of-staff names remain readable.
+  Standalone boards now default to 20 active subs: the 21st is refused until a
+  slot is freed or the owner changes `[board.active_limits]`. Organisation
+  roster limits override member-board settings. Fixes #59.
+- Enrolment recipes and raw CLI enrol check the real local caller. A held lead
+  can enrol on its own board, a sub cannot, and an unseated owner needs typed
+  terminal confirmation. Starts/refusals record who asked; `recipe workers
+  --who NAME` shows that provenance. Planned reader issuance starts without
+  access and revokes on a failed final grant, preventing interrupted issuance
+  from leaving cross-board SEND capability.
+
 - Give each owner mailbox its own session-bound read-only reader. The owner
   view opens Calls and Pulse, with Briefs, Rail and qualified message links
   on demand, and never borrows another participant's seat. Reader slots are

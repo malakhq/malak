@@ -74,13 +74,17 @@ pub(super) struct Watch {
 }
 
 impl Watch {
-    pub fn start(path: PathBuf, name: String) -> Result<Self, Error> {
+    pub fn start(
+        path: PathBuf,
+        name: String,
+        authority: Arc<super::Authority>,
+    ) -> Result<Self, Error> {
         let snapshot = Arc::new(Mutex::new(Snapshot::new(&path, name)));
         let observed = snapshot.clone();
         let (send, receive) = mpsc::channel();
         thread::Builder::new()
             .name("mailbox-owner-board".into())
-            .spawn(move || watch(&path, observed, receive))
+            .spawn(move || watch(&path, observed, receive, authority))
             .map_err(io_error)?;
         Ok(Self {
             snapshot,
@@ -199,7 +203,12 @@ impl Cache {
     }
 }
 
-fn watch(path: &Path, snapshot: Arc<Mutex<Snapshot>>, requests: Receiver<Request>) {
+fn watch(
+    path: &Path,
+    snapshot: Arc<Mutex<Snapshot>>,
+    requests: Receiver<Request>,
+    authority: Arc<super::Authority>,
+) {
     let mut reader: Option<Arc<Reader>> = None;
     let mut session = None;
     let mut blocked: Option<Error> = None;
@@ -216,7 +225,7 @@ fn watch(path: &Path, snapshot: Arc<Mutex<Snapshot>>, requests: Receiver<Request
                 return Err(error.clone());
             }
             if reader.is_none() {
-                match Reader::acquire(path) {
+                match Reader::acquire(path, &authority) {
                     Ok(found) => {
                         reader = Some(Arc::new(found));
                         snapshot.lock().unwrap().reader = reader.clone();
@@ -243,7 +252,7 @@ fn watch(path: &Path, snapshot: Arc<Mutex<Snapshot>>, requests: Receiver<Request
             };
             let active = session.as_mut().unwrap();
             cache.refresh(&id, &name, name_unique, &status, active)?;
-            let roster = seats::load(path)?;
+            let roster = seats::find(path)?;
             let options = Settings::resolve(roster.as_ref().map(|r| &r.calls), &settings.calls)?;
             let facts: Vec<_> = cache.0.values().cloned().collect();
             let mut current = snapshot.lock().unwrap();

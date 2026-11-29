@@ -165,7 +165,8 @@ fn the_lead_sees_the_lead_tools_including_answer() {
             "call_level",
             "call_merge",
             "decide_call",
-            "relay_owner_decision"
+            "relay_owner_decision",
+            "daily_brief"
         ]
     );
 }
@@ -952,6 +953,7 @@ fn inbox_names_mcp_get_and_ack_use_the_existing_worker_id_grants() {
 #[test]
 fn a_lead_without_a_watcher_is_refused_when_it_starts_an_agent() {
     let board = Fixture::new();
+    bind_lead_to(&board, std::process::id());
     let stubs = stub_tools(&board);
 
     let reply = runtime().block_on(async {
@@ -973,6 +975,7 @@ fn a_lead_without_a_watcher_is_refused_when_it_starts_an_agent() {
 #[test]
 fn the_watcher_refusal_tells_an_mcp_lead_to_wait_on_inbox_and_retry() {
     let board = Fixture::new();
+    bind_lead_to(&board, std::process::id());
     let stubs = stub_tools(&board);
 
     let reply = runtime().block_on(async {
@@ -1042,6 +1045,7 @@ fn the_start_agent_description_names_the_watcher_retry() {
 #[test]
 fn a_lead_that_waits_on_its_inbox_counts_as_watching_so_start_agent_works() {
     let board = Fixture::new();
+    bind_lead_to(&board, std::process::id());
     let stubs = stub_tools(&board);
 
     let started = runtime().block_on(async {
@@ -1198,10 +1202,27 @@ fn a_handover_bound_to_the_agent_works_for_its_child_server() {
         .arg(&bound));
 
     let reply = runtime().block_on(async {
-        Seat::take(&board, &bound)
-            .await
-            .ok("report", json!({ "body": "Bound." }))
-            .await
+        let mut seat = Seat::take(&board, &bound).await;
+        // MCP attaches lazily. This send-only participant cannot read an inbox,
+        // but the call attaches its real child server without sending a message.
+        assert!(seat.call("inbox", json!({})).await.failed());
+        // Its first bound attachment publishes a setup note asynchronously.
+        // Keep the report's original empty-channel position assertion.
+        let accepted =
+            run(&mut board.without_handover(&["read", "--wait", "30", "--json", "lead"]));
+        let notices = super::messages(&accepted);
+        assert_eq!(notices.len(), 1, "{accepted}");
+        assert_eq!(notices[0]["sender"], "malakowner");
+        assert!(
+            notices[0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("bound is on the board (PID "),
+            "{accepted}"
+        );
+        run(&mut board.without_handover(&["channel", "remove", "lead"]));
+        run(&mut board.without_handover(&["channel", "create", "lead"]));
+        seat.ok("report", json!({ "body": "Bound." })).await
     });
 
     assert_eq!(reply.value()["position"], 1);
@@ -1411,6 +1432,7 @@ fn enrol_without_lead_access(board: &Fixture) -> (String, PathBuf) {
 
 /// Start a worker whose command ends at once, so it is on the board and exited.
 fn start_stub_worker(board: &Fixture, name: &str) {
+    bind_lead_to(board, std::process::id());
     run(&mut board.without_handover(&[
         "recipe",
         "worker-start",

@@ -1,12 +1,13 @@
 //! Session-bound, read-only owner identities with reusable private slots.
 
 use crate::cli::{
+    caller_policy::owner_reader::{Authority, ReaderScope},
     config::{self, Config, io_error},
     owner_commands::{self, Client},
     owner_credential, owner_for_board_quiet,
     participant::Session,
 };
-use malak::{Action, Error, Grant, Outcome, ParticipantId};
+use malak::{Error, Grant, Outcome, ParticipantId};
 use malak_core::HandoverFile;
 use malak_fs::{Directory, check_user_permissions};
 use malak_proto::encode_frame;
@@ -17,14 +18,16 @@ use std::{
     fs::{File, TryLockError},
     io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
 
-pub(super) const CHANNELS: [&str; 4] = ["calls", "questions", "briefs", "rail"];
+pub(super) use crate::cli::caller_policy::owner_reader::CHANNELS;
+
+#[cfg(test)]
+use std::process::{Command, Stdio};
 
 pub(in crate::cli) fn manages_file(name: &str) -> bool {
     let Some((slot, extension)) = name
@@ -97,14 +100,17 @@ pub(super) struct Reader {
     refused: Mutex<Option<Error>>,
     released: AtomicBool,
     _lease: File,
+    scope: ReaderScope,
 }
 
 impl Reader {
-    pub fn acquire(config: &Path) -> Result<Self, Error> {
-        Self::with_executable(config, &std::env::current_exe().map_err(io_error)?)
+    pub fn acquire(config: &Path, authority: &Arc<Authority>) -> Result<Self, Error> {
+        let result = Self::acquire_record(config, authority);
+        authority.audit_open(config, result.as_ref().map(|_| ()))?;
+        result
     }
 
-    fn with_executable(config: &Path, executable: &Path) -> Result<Self, Error> {
+    fn acquire_record(config: &Path, authority: &Arc<Authority>) -> Result<Self, Error> {
         let settings = Config::read(Some(config.to_owned()))?.board;
         settings.mailbox.validate()?;
         let uid = geteuid().as_raw();
@@ -200,6 +206,15 @@ impl Reader {
                     ));
                 }
             }
+            record.pid = identity.pid;
+            record.start_time = identity.start_time;
+            save(&directory, &stem, &record)?;
+            let scope = authority.scope(
+                config,
+                &settings.state.join("mailbox/readers"),
+                &stem,
+                &record.name,
+            )?;
             let id = match &record.id {
                 Some(id) => {
                     let person = people(&status)
@@ -217,6 +232,7 @@ impl Reader {
                     if id.is_lead() {
                         return Err(Error::refused("an owner reader cannot be a lead identity"));
                     }
+                    scope.check("grant", Some(&id), &grant())?;
                     owner.replace_grant(&id, &grant())?;
                     let handover_matches = HandoverFile::read(&path).is_ok_and(|handover| {
                         handover.id() == &id && handover.board_key().as_slice() == board_key
@@ -226,6 +242,7 @@ impl Reader {
                         || person["claim"]["session"]["pid"] != identity.pid
                         || person["claim"]["session"]["start_time"] != identity.start_time
                     {
+                        scope.check("rekey", Some(&id), &grant())?;
                         rekey(
                             &mut owner,
                             &id,
@@ -238,12 +255,14 @@ impl Reader {
                     }
                     id
                 }
-                None => {
-                    record.pid = identity.pid;
-                    record.start_time = identity.start_time;
-                    save(&directory, &stem, &record)?;
-                    enrol(executable, config, &record.name, &path, identity.pid)?
-                }
+                None => enrol(
+                    &mut owner,
+                    &scope,
+                    config,
+                    &record.name,
+                    &path,
+                    identity.pid,
+                )?,
             };
             record.id = Some(id.to_string());
             record.pid = identity.pid;
@@ -261,6 +280,7 @@ impl Reader {
                 refused: Mutex::new(None),
                 released: AtomicBool::new(false),
                 _lease: lease,
+                scope,
             });
         }
         Err(exhausted(settings.mailbox.reader_slots))
@@ -321,6 +341,13 @@ impl Reader {
                     && person["claim"]["session"]["start_time"] == self.start_time
             })
         {
+            if self
+                .scope
+                .check("release", Some(&self.id), &grant())
+                .is_err()
+            {
+                return;
+            }
             let request = encode_frame(
                 1,
                 "RELEASE",
@@ -383,47 +410,38 @@ fn occupied(directory: &Directory) -> Result<usize, Error> {
 }
 
 fn grant() -> Grant {
-    let mut grant = Grant::default();
-    grant.allow("**".parse().unwrap(), [Action::Get]);
-    for name in CHANNELS {
-        grant.allow(name.parse().unwrap(), [Action::Read]);
-    }
-    grant
+    crate::cli::caller_policy::owner_reader::grant()
 }
 
 fn enrol(
-    executable: &Path,
+    owner: &mut Client,
+    scope: &ReaderScope,
     config: &Path,
     name: &str,
     path: &Path,
     pid: u32,
 ) -> Result<ParticipantId, Error> {
-    let mut command = Command::new(executable);
-    command
-        .arg("--config")
-        .arg(config)
-        .args(["enrol", name, "--reader-seat", "--json", "--session"])
-        .arg(pid.to_string())
-        .args(["--launch-program", "malak", "--out"])
-        .arg(path)
-        .args(["--grant", "**:get"])
-        .stdin(Stdio::null());
-    for channel in CHANNELS {
-        command.arg("--grant").arg(format!("{channel}:read"));
+    // Use the same activation -> classification lock order as CLI ENROL.
+    let _activation =
+        crate::cli::org::activation::Guard::begin(Some(config.to_owned()), None, true)?;
+    let mut registry = crate::cli::reader_seats::Registry::open(Some(config.to_owned()))?;
+    scope.check("enrol", None, &grant())?;
+    if people(&owner_commands::status(owner, &[])?)
+        .any(|person| person["name"] == name && person["revoked"] == false)
+    {
+        return Err(Error::refused(
+            "fresh owner reader enrol requires an unused name",
+        ));
     }
-    let output = command.output().map_err(io_error)?;
-    if !output.status.success() {
-        return Err(Error::refused(format!(
-            "could not enroll this mailbox's read-only owner seat: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
+    let path = path
+        .to_str()
+        .ok_or_else(|| Error::refused("owner reader path must be UTF-8"))?;
+    let (id, _) = owner.enrol_starting_session(name, &grant(), path, None, None, (pid, "malak"))?;
+    if let Err(error) = registry.register(&id) {
+        owner_commands::revoke(owner, id.as_str())?;
+        return Err(error);
     }
-    let receipt: Value =
-        serde_json::from_slice(&output.stdout).map_err(|error| io_error(error.into()))?;
-    receipt["id"]
-        .as_str()
-        .ok_or_else(|| Error::unavailable("owner reader enrollment returned no ID"))?
-        .parse()
+    Ok(id)
 }
 
 fn rekey(

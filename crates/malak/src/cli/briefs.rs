@@ -1,5 +1,6 @@
 //! The brief store and its consumable views, computed by the reading client.
 
+pub(in crate::cli) mod daily;
 mod model;
 mod view;
 
@@ -176,6 +177,20 @@ pub(super) fn project(board: &str, messages: &[Value]) -> Result<Vec<model::Brie
         })
         .collect::<Result<Vec<_>, Error>>()?;
     Ok(model::project(inputs))
+}
+
+pub(in crate::cli) fn kind_since(messages: &[Value], kind: &str, start: u64) -> bool {
+    project("", messages)
+        .unwrap_or_default()
+        .iter()
+        .any(|brief| {
+            brief.current()
+                && brief.kind.as_deref() == Some(kind)
+                && messages.iter().any(|record| {
+                    record["position"] == brief.link.position
+                        && super::org::typed::at_ms(record) >= start
+                })
+        })
 }
 
 fn row(brief: &model::Brief, full: bool) -> Result<Value, Error> {
@@ -421,6 +436,7 @@ pub(super) fn view(config: Option<PathBuf>, since: &str) -> Result<ResultView, E
             ];
             if name == home && reader.chief {
                 channels.push("cos/ramp");
+                channels.push("top/ramp");
             }
             records::retained(&seat.config, &mut seat.session, &channels)
         })();

@@ -145,6 +145,9 @@ fn top_active(config: Option<std::path::PathBuf>) -> bool {
     let Ok(local) = Config::read(config) else {
         return false;
     };
+    let Ok(id) = crate::cli::board_id::from_board(&local.board) else {
+        return false;
+    };
     board_names::list_quiet()
         .unwrap_or_default()
         .iter()
@@ -152,15 +155,7 @@ fn top_active(config: Option<std::path::PathBuf>) -> bool {
             super::seats::load(&entry.path)
                 .ok()
                 .flatten()
-                .is_some_and(|roster| {
-                    roster.top_lead.is_some()
-                        && std::iter::once(&roster.top)
-                            .chain(roster.leads.values().map(|lead| &lead.config))
-                            .any(|path| {
-                                Config::read(Some(path.clone()))
-                                    .is_ok_and(|other| other.board.state == local.board.state)
-                            })
-                })
+                .is_some_and(|roster| roster.top_lead.is_some() && roster.registered(&id).is_some())
         })
 }
 
@@ -193,12 +188,14 @@ pub(in crate::cli) fn load(reader: &Reader) -> Result<Projection, Error> {
     for board in reader.boards() {
         let fetched = (|| {
             let mut seat = reader.open_board(Some(&board))?;
-            let channels: &[&str] = if top.as_deref() == Some(&board) && board != reader.home_board
-            {
-                &["calls"]
-            } else {
-                &["questions", "calls", "lead", "to/*"]
-            };
+            let channels: &[&str] =
+                if reader.seat_key.starts_with("candidate:") && board == reader.home_board {
+                    &["questions", "calls"]
+                } else if top.as_deref() == Some(&board) && board != reader.home_board {
+                    &["calls"]
+                } else {
+                    &["questions", "calls", "lead", "to/*"]
+                };
             records::retained(&seat.config, &mut seat.session, channels)
         })();
         match fetched {

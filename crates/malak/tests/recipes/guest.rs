@@ -9,6 +9,22 @@ fn guest_recipe(board: &Fixture, name: &str, handover: &Path) -> Command {
     command
 }
 
+#[test]
+fn a_foreign_inherited_lead_cannot_register_a_cross_board_guest() {
+    let home = Fixture::new();
+    home.start();
+    let receiving = home.sibling("reviews", "reviews");
+    receiving.start();
+    let handover = home.home.path().join("forbidden-guest");
+    let mut command = guest_recipe(&receiving, "sender", &handover);
+    command.args(["--config"]).arg(&receiving.config);
+    home.recipe_environment(&mut command);
+    let result = output(command);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("You lead board 'malak'"));
+    assert!(!handover.exists());
+}
+
 fn enroll_guest(board: &Fixture, name: &str, handover: &Path) -> Value {
     let mut command = guest_recipe(board, name, handover);
     command.arg("--json");
@@ -46,10 +62,15 @@ impl GuestBoards {
         let handover = home.home.path().join("cross-board handover");
         let mut guest = guest_recipe(&receiving, "sender", &handover);
         guest.args(["--json", "--config"]).arg(&receiving.config);
+        guest.args(["--session", &std::process::id().to_string()]);
+        let info: Value =
+            serde_json::from_str(&run(owner_actor::command(guest, Some("reviews")))).unwrap();
         if auto_register {
-            guest.env("MALAK_HANDOVER", home.state.join("lead.handover"));
+            let mut register = home.owner(&["recipe", "guest", "--register-home"]);
+            home.recipe_environment(&mut register);
+            register.arg(&handover);
+            run(register);
         }
-        let info: Value = serde_json::from_str(&run(guest)).unwrap();
         let inbox = info["inbox"].as_str().unwrap().to_owned();
         Self {
             home,

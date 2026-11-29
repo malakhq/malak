@@ -11,11 +11,15 @@ use std::{
 #[path = "../../../../tests/fixtures/board_child.rs"]
 mod board_child;
 
+#[path = "../../../../tests/fixtures/owner_actor.rs"]
+mod owner_actor;
+
 struct Board {
     _process: board_child::BoardChild,
     root: SocketDir,
     config: PathBuf,
     cli: PathBuf,
+    authority: Arc<Authority>,
 }
 
 impl Drop for Board {
@@ -53,11 +57,13 @@ impl Board {
             .env("HOME", root.path());
         let mut process = board_child::BoardChild::spawn(&mut command);
         process.wait_ready();
+        let authority = Authority::capture(Some(config.clone())).unwrap();
         Self {
             _process: process,
             root,
             config,
             cli,
+            authority,
         }
     }
     fn command(&self, words: &[&str], handover: Option<&Path>) -> Command {
@@ -67,11 +73,16 @@ impl Board {
             .arg(&self.config)
             .args(words)
             .env("HOME", self.root.path())
+            .env("MALAK_BOARD_HOME", self.root.path().join(".malak"))
             .env_remove("MALAK_HANDOVER");
         if let Some(path) = handover {
             command.env("MALAK_HANDOVER", path);
         }
-        command
+        if words.first() == Some(&"enrol") && handover.is_none() {
+            owner_actor::command(command, self.root.path().file_name().unwrap().to_str())
+        } else {
+            command
+        }
     }
     fn run(&self, words: &[&str], handover: Option<&Path>) -> Value {
         let output = self.command(words, handover).output().unwrap();
@@ -83,7 +94,7 @@ impl Board {
         serde_json::from_slice(&output.stdout).unwrap()
     }
     fn reader(&self) -> Reader {
-        Reader::with_executable(&self.config, &self.cli).unwrap()
+        Reader::acquire(&self.config, &self.authority).unwrap()
     }
     fn post(&self, channel: &str) -> Value {
         self.run(
@@ -140,8 +151,8 @@ fn hold_reader() {
     let Some(config) = std::env::var_os("MALAK_TEST_READER_CONFIG") else {
         return;
     };
-    let cli = std::env::var_os("MALAK_TEST_READER_CLI").unwrap();
-    let reader = Reader::with_executable(Path::new(&config), Path::new(&cli)).unwrap();
+    let authority = Authority::capture(Some(PathBuf::from(&config))).unwrap();
+    let reader = Reader::acquire(Path::new(&config), &authority).unwrap();
     let _session = reader.open().unwrap();
     fs::write(
         std::env::var_os("MALAK_TEST_READER_READY").unwrap(),
@@ -151,8 +162,46 @@ fn hold_reader() {
     let _ = std::io::stdin().read(&mut [0]);
 }
 
+// Run wire tests as a real unseated native owner, with no shared inventory.
+// Other tests may hold lead/sub claims in their own processes.
+fn owner_case(name: &str) -> bool {
+    if std::env::var("MALAK_TEST_OWNER_READER_CASE").as_deref() == Ok(name) {
+        return true;
+    }
+    let root = SocketDir::new().unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"MALAK_") && key != "MALAK_CHECK_RUN" {
+            command.env_remove(key);
+        }
+    }
+    let output = command
+        .args([
+            "--exact",
+            &format!("cli::mailbox::reader::tests::{name}"),
+            "--nocapture",
+        ])
+        .env("MALAK_TEST_OWNER_READER_CASE", name)
+        .env("HOME", root.path())
+        .env("MALAK_BOARD_HOME", root.path().join(".malak"))
+        .env("XDG_CONFIG_HOME", root.path().join(".config"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_HOME")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    false
+}
+
 #[test]
 fn owner_reader_gets_a_link_without_moving_an_ack_cursor() {
+    if !owner_case("owner_reader_gets_a_link_without_moving_an_ack_cursor") {
+        return;
+    }
     let board = Board::new();
     let receipt = board.post("lead");
     let reader = board.reader();
@@ -182,6 +231,9 @@ fn owner_reader_gets_a_link_without_moving_an_ack_cursor() {
 
 #[test]
 fn owner_reader_cannot_send_a_message() {
+    if !owner_case("owner_reader_cannot_send_a_message") {
+        return;
+    }
     let board = Board::new();
     let reader = board.reader();
     let output = board
@@ -194,6 +246,9 @@ fn owner_reader_cannot_send_a_message() {
 
 #[test]
 fn owner_reader_cannot_create_a_channel() {
+    if !owner_case("owner_reader_cannot_create_a_channel") {
+        return;
+    }
     let board = Board::new();
     let reader = board.reader();
     let output = board
@@ -215,6 +270,9 @@ fn owner_reader_cannot_create_a_channel() {
 
 #[test]
 fn owner_reader_cannot_ack_a_message_it_read() {
+    if !owner_case("owner_reader_cannot_ack_a_message_it_read") {
+        return;
+    }
     let board = Board::new();
     let receipt = board.post("questions");
     let reader = board.reader();
@@ -245,6 +303,9 @@ fn owner_reader_cannot_ack_a_message_it_read() {
 
 #[test]
 fn owner_reader_does_not_attempt_the_foreign_lead_claim() {
+    if !owner_case("owner_reader_does_not_attempt_the_foreign_lead_claim") {
+        return;
+    }
     let board = Board::new();
     let mut holder = Holder(Command::new("sleep").arg("60").spawn().unwrap());
     let result = board
@@ -276,9 +337,12 @@ fn owner_reader_does_not_attempt_the_foreign_lead_claim() {
 
 #[test]
 fn four_concurrent_readers_exhaust_the_default_slots() {
+    if !owner_case("four_concurrent_readers_exhaust_the_default_slots") {
+        return;
+    }
     let board = Board::new();
     let _holders: Vec<_> = (0..4).map(|number| board.holder(number)).collect();
-    let error = Reader::with_executable(&board.config, &board.cli)
+    let error = Reader::acquire(&board.config, &board.authority)
         .err()
         .unwrap();
     assert!(
@@ -290,6 +354,9 @@ fn four_concurrent_readers_exhaust_the_default_slots() {
 
 #[test]
 fn a_crashed_mailbox_reopens_with_the_same_reader_id() {
+    if !owner_case("a_crashed_mailbox_reopens_with_the_same_reader_id") {
+        return;
+    }
     let board = Board::new();
     let mut holder = board.holder(0);
     let previous = fs::read_to_string(board.root.path().join("ready-0")).unwrap();
@@ -302,6 +369,9 @@ fn a_crashed_mailbox_reopens_with_the_same_reader_id() {
 
 #[test]
 fn dropping_a_reader_releases_only_its_own_claim() {
+    if !owner_case("dropping_a_reader_releases_only_its_own_claim") {
+        return;
+    }
     let board = Board::new();
     let reader = board.reader();
     let id = reader.id.to_string();
@@ -316,6 +386,9 @@ fn dropping_a_reader_releases_only_its_own_claim() {
 
 #[test]
 fn a_live_holder_refusal_stops_after_one_attempt() {
+    if !owner_case("a_live_holder_refusal_stops_after_one_attempt") {
+        return;
+    }
     let board = Board::new();
     let reader = board.reader();
     let holder = Holder(Command::new("sleep").arg("60").spawn().unwrap());
@@ -347,6 +420,9 @@ fn a_live_holder_refusal_stops_after_one_attempt() {
 
 #[test]
 fn an_old_mailbox_does_not_release_an_explicit_new_holder() {
+    if !owner_case("an_old_mailbox_does_not_release_an_explicit_new_holder") {
+        return;
+    }
     let board = Board::new();
     let reader = board.reader();
     let id = reader.id.to_string();
@@ -377,6 +453,9 @@ fn an_old_mailbox_does_not_release_an_explicit_new_holder() {
 
 #[test]
 fn lowering_the_limit_counts_holders_in_higher_numbered_slots() {
+    if !owner_case("lowering_the_limit_counts_holders_in_higher_numbered_slots") {
+        return;
+    }
     let board = Board::new();
     let first = board.reader();
     let _second = board.reader();
@@ -384,7 +463,7 @@ fn lowering_the_limit_counts_holders_in_higher_numbered_slots() {
     let mut source = fs::read_to_string(&board.config).unwrap();
     source.push_str("\n[board.mailbox]\nreader_slots=1\n");
     fs::write(&board.config, source).unwrap();
-    let error = Reader::with_executable(&board.config, &board.cli)
+    let error = Reader::acquire(&board.config, &board.authority)
         .err()
         .unwrap();
     assert!(
@@ -396,6 +475,9 @@ fn lowering_the_limit_counts_holders_in_higher_numbered_slots() {
 
 #[test]
 fn a_reader_never_adopts_an_unrecorded_participant_name() {
+    if !owner_case("a_reader_never_adopts_an_unrecorded_participant_name") {
+        return;
+    }
     let board = Board::new();
     let other = board.root.path().join("other.handover");
     let receipt = board.run(
@@ -413,7 +495,7 @@ fn a_reader_never_adopts_an_unrecorded_participant_name() {
         .find(|person| person["id"] == id)
         .unwrap()
         .clone();
-    let error = Reader::with_executable(&board.config, &board.cli)
+    let error = Reader::acquire(&board.config, &board.authority)
         .err()
         .unwrap();
     assert!(error.to_string().contains("not recorded as ours"));

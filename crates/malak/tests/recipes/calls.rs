@@ -13,8 +13,8 @@ pub(super) fn top_for(board: &Fixture) -> Fixture {
     top.configure("name = 'top'");
     let mut setup = recipe(&top, "org");
     setup.args(["setup", BOARD]);
-    run(setup);
-    run(recipe(&top, "lead-up"));
+    run(owner_actor::command(setup, Some("top")));
+    org::bind_top_fixture(&top);
     activate_top(&top);
     top
 }
@@ -26,7 +26,7 @@ fn activate_top(top: &Fixture) {
     fs::write(&path, serde_json::to_vec(&roster).unwrap()).unwrap();
     let mut reseat = recipe(top, "org");
     reseat.args(["reseat", "coordinator"]);
-    run(reseat);
+    run(owner_actor::command(reseat, Some("coordinator")));
     let mut roster: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let object = roster.as_object_mut().unwrap();
     let chief = object.remove("chief_of_staff").unwrap();
@@ -296,9 +296,21 @@ fn an_invalid_call_configuration_is_refused_before_start() {
 
 #[cfg(feature = "mcp")]
 fn tools(board: &Fixture, steps: Vec<(&str, Value)>) -> Vec<Value> {
+    tools_as(board, None, steps)
+}
+
+#[cfg(feature = "mcp")]
+pub(super) fn tools_as(
+    board: &Fixture,
+    handover: Option<&Path>,
+    steps: Vec<(&str, Value)>,
+) -> Vec<Value> {
     use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProcess};
     let mut command = board.owner(&["mcp"]);
     board.recipe_environment(&mut command);
+    if let Some(handover) = handover {
+        command.env("MALAK_HANDOVER", handover);
+    }
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -538,7 +550,7 @@ fn a_sub_never_reads_owner_provenance_into_a_bare_lead_reply_in_an_organisation(
 #[test]
 fn a_forged_record_on_a_peer_rail_does_not_close_a_linked_wait() {
     let (top, a, b) = super::org::organisation();
-    run(recipe(&top, "lead-up"));
+    org::bind_top_fixture(&top);
     activate_top(&top);
     let question: Value =
         serde_json::from_str(&b.lead(&["send", "--json", "questions", "Peer question?"])).unwrap();
@@ -587,7 +599,7 @@ fn a_forged_record_on_a_peer_rail_does_not_close_a_linked_wait() {
 #[test]
 fn the_top_digest_shows_a_cross_board_merge_once_at_its_shared_effective_level() {
     let (top, a, b) = super::org::organisation();
-    run(recipe(&top, "lead-up"));
+    org::bind_top_fixture(&top);
     activate_top(&top);
     prepare(&a, 1);
     b.lead(&["send", "questions", "Equivalent question?\nFor: owner"]);

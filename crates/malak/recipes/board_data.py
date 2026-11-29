@@ -21,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 import adapters
 import recipe_output as out
 from recipe_board import (
-    LEAD_WATCHER_CONSEQUENCE, board_config, board_entries, board_identity, board_name,
+    LEAD_WATCHER_CONSEQUENCE, board_config, board_entries, board_identity, board_id, board_name,
     board_selector, config_for_socket, lead_watcher_command,
 )
 
@@ -278,6 +278,22 @@ def lead_in_use(lead):
 
 def bind_lead(config, handover, takeover=False):
     session = current_session()
+    import org_state
+    found = org_state.find(config)
+    if found:
+        top, _ = found
+        with org_state.locked(top) as roster:
+            if org_state.is_top(config, roster):
+                import caller
+                caller.authorise(config,"lead","lead-up",["malak","recipe","lead-up"],top=True,plan=[])
+            elif (entry := org_state.member(roster, board_id(config))) and entry["active"]:
+                if not org_state.lead_active(config) and org_state.active_leads(roster) >= org_state.limits(roster)["lead"]:
+                    raise RecipeError("active lead limit reached; lead-up cannot reactivate another lead")
+            return bind_lead_session(config, handover, session, takeover)
+    return bind_lead_session(config, handover, session, takeover)
+
+
+def bind_lead_session(config, handover, session, takeover):
     lead = next(person for person in board_status(config)["participants"] if person["id"] == "lead")
     claim = lead.get("claim", {})
     if claim.get("state") == "bound" and all(

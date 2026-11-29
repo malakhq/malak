@@ -36,6 +36,21 @@ impl Example {
     }
 
     fn running(name: &str) -> Self {
+        let example = Self::unclaimed(name);
+        // The documented recipes run as their bound lead.
+        run(example.shell("malak recipe lead-up"));
+        wait_for_event("the example lead's accepted-claim notice", || {
+            example.read("lead").into_iter().find(|record| {
+                record["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("claim-lead-") && id.ends_with("-accepted"))
+            })
+        });
+        run(example.shell("malak channel remove lead\nmalak channel create lead"));
+        example
+    }
+
+    fn unclaimed(name: &str) -> Self {
         let example = Self::stopped(name);
         run(example.shell("malak board start --detach"));
         example
@@ -61,6 +76,7 @@ impl Example {
             .args(["-ec", code])
             .current_dir(root)
             .env("HOME", root)
+            .env("MALAK_BOARD_HOME", root.join(".malak"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")
             .env("TMPDIR", root)
@@ -71,6 +87,14 @@ impl Example {
 
     fn run(&self) -> String {
         run(self.shell(self.code))
+    }
+
+    fn owner_run(&self) -> String {
+        run(owner_actor::command(self.shell(self.code), None))
+    }
+
+    fn owner_terminal(&self) -> (Watched, TerminalOutput) {
+        terminal(owner_actor::command(self.shell(self.code), None))
     }
 
     fn terminal(&self) -> (Watched, TerminalOutput) {
@@ -133,13 +157,25 @@ fn a_guest_posts_to_the_receiving_lead_as_itself() {
     let (_, section) = include_str!("../../examples.md")
         .split_once("## Message another board's lead\n")
         .unwrap();
-    let (_, section) = section.split_once("\n```sh\n").unwrap();
-    let (code, _) = section.split_once("\n```").unwrap();
+    let mut blocks = section
+        .split("\n```sh\n")
+        .skip(1)
+        .map(|block| block.split_once("\n```").unwrap().0);
+    let owner_setup = blocks.next().unwrap();
+    let send = blocks.next().unwrap();
+    let owner_cleanup = blocks.next().unwrap();
     let sender = Example::running("send");
     let receiver = sender.board.sibling("review", "r");
     receiver.start();
 
-    run(sender.shell(code));
+    let mut setup = sender.shell(owner_setup);
+    setup.env("SENDING_SESSION_PID", std::process::id().to_string());
+    run(owner_actor::command(setup, Some("review")));
+    run(sender.shell(send));
+    run(owner_actor::command(
+        sender.shell(owner_cleanup),
+        Some("team-to-review"),
+    ));
 
     let status = receiver.status();
     let guest = participant(&status, "team-to-review");
@@ -170,6 +206,37 @@ macro_rules! examples {
 }
 
 examples! {
+    top_help_describes_local_defaults: "recipe top" [stopped] |example| {
+        assert!(example.run().contains("ramp_overdue_minutes=30"));
+    }
+    top_add_seats_the_candidate_with_owner_confirmation: "recipe top add" [stopped] |example| {
+        let _top = super::top::placeholder(&example.board);
+        let (success, text) = super::top::confirmed(example.shell(example.code), "add", "candidate");
+        assert!(success, "{text}");
+        assert!(text.contains("Candidate candidate seated"), "{text}");
+    }
+    top_ramp_asks_the_active_leads: "recipe top ramp" [stopped] |example| {
+        let top = super::top::placeholder(&example.board);
+        let key = super::top::seated(&top);
+        let output = run({ let mut command = example.shell(example.code); command.env("MALAK_HANDOVER",key); command });
+        assert!(output.contains("asking"), "{output}");
+    }
+    top_switch_rekeys_the_owner_placeholder: "recipe top switch" [stopped] |example| {
+        let top = super::top::placeholder(&example.board);
+        let key = super::top::seated(&top);
+        let mut ready = example.shell("malak --board top recipe top ramp --step asking\nmalak --board top recipe top ramp --step ready");
+        ready.env("MALAK_HANDOVER",key);
+        run(ready);
+        let (success, text) = super::top::confirmed(example.shell(example.code), "switch", "candidate");
+        assert!(success, "{text}");
+        assert!(text.contains("Top lead switched"), "{text}");
+    }
+    top_daily_stores_a_short_index: "recipe top daily" [stopped] |example| {
+        let top = super::top::daily_top(&example.board);
+        example.run();
+        let brief: Value = serde_json::from_str(&top.lead(&["get","--json","briefs","1"])).unwrap();
+        assert!(String::from_utf8(body(&brief)).unwrap().contains("Kind: index"));
+    }
     calls_shows_both_levels: "calls" [running] |example| {
         assert!(example.run().contains("proposed: red"));
     }
@@ -256,8 +323,8 @@ examples! {
         assert_eq!(value["items"][0]["event"],"waits on");
     }
 
-    pulse_reads_the_established_chiefs_top_board: "pulse" [running] |example| {
-        run(example.shell("malak recipe org setup --board malak"));
+    pulse_reads_the_established_chiefs_top_board: "pulse" [unclaimed] |example| {
+        run(owner_actor::command(example.shell("malak recipe org setup --board malak"),Some(BOARD)));
         let path=example.board.state.join("org/roster.json");
         let mut roster:Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         roster["chief_of_staff"]=json!({"name":"coordinator"});
@@ -392,7 +459,7 @@ examples! {
     }
 
     mailbox_opens_the_owner_calls_and_pulse_view: "mailbox" [running] |example| {
-        let (child, mut screen) = example.terminal();
+        let (child, mut screen) = example.owner_terminal();
         screen.wait_for("Boards");
         screen.wait_for("Calls");
         screen.wait_for("Pulse");
@@ -402,14 +469,14 @@ examples! {
     }
 
     mailbox_plain_streams_calls_without_opening_the_alternate_screen: "mailbox --plain" [running] |example| {
-        let (_child, mut screen) = example.terminal();
+        let (_child, mut screen) = example.owner_terminal();
         screen.wait_for("Owner mailbox · calls and pulse");
         example.board.lead(&["send", "questions", "Plain example question.\nFor: owner\nLevel: red"]);
         screen.wait_for("Plain example question.");
         assert!(!screen.bytes.windows(b"\x1b[?1049h".len()).any(|window| window == b"\x1b[?1049h"));
     }
 
-    mailbox_next_shows_the_callers_join_notice: "mailbox --next" [running] |example| {
+    mailbox_next_shows_the_callers_join_notice: "mailbox --next" [unclaimed] |example| {
         let output = example.run();
         assert!(output.contains("owner sent a note to lead") && output.contains("lead is on the board"), "{output}");
     }
@@ -432,7 +499,8 @@ examples! {
     }
 
     mailbox_questions_lists_the_open_question: "mailbox --questions" [running] |example| {
-        let output = example.run();
+        example.board.lead(&["send", "questions", "Which build should ship?"]);
+        let output = example.owner_run();
         assert!(output.contains("For the owner") && output.contains("Which build should ship?"), "{output}");
     }
 
@@ -482,7 +550,11 @@ examples! {
     }
 
     answer_posts_a_reply_linked_to_the_question: "recipe answer" [running] |example| {
-        let output = example.run();
+        let output = run({
+            let mut command = example.shell(example.code);
+            command.env("MALAK_HANDOVER", example.board.state.join("lead.handover"));
+            command
+        });
         assert!(output.contains("Ship the passing build."), "{output}");
         let answer: Value = serde_json::from_str(&example.board.lead(&["get", "--json", "questions", "2"])).unwrap();
         assert_eq!(answer["headers"]["reply_to"], json!(["questions", example.first_on("questions")["creation"], 1]));
@@ -496,9 +568,10 @@ examples! {
     }
 
     demo_coordinates_five_workers_and_collects_their_reports: "recipe demo" [stopped] |example| {
+        private_demo_root(&example.board);
         let mut command = example.shell(example.code);
         configure_demo_fixture(&example.board, &mut command, "claude", "success");
-        let output = run(command);
+        let output = run(owner_actor::command(command, Some("start demo")));
         assert!(output.contains("5 of 5 workers reported"), "{output}");
         assert_demo_removed(&example.board, &demo_name(&output));
     }
@@ -551,7 +624,7 @@ examples! {
     }
 
     org_setup_creates_the_unclaimed_top_board: "recipe org" [stopped] |example| {
-        let output = example.run();
+        let output = run(owner_actor::command(example.shell(example.code),Some("top")));
         assert!(output.contains("Organisation ready"), "{output}");
         let value:Value=serde_json::from_str(output.lines().last().unwrap()).unwrap();
         assert!(value["lead_session"].is_null());

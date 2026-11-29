@@ -25,7 +25,7 @@ from delegation import PREFIX as DELEGATION_PREFIX, reminder as delegation_remin
 from question_hooks import async_replies, is_question, note_async_replies, record, translate
 from recipe_board import (
     board_entries, board_identity, board_name, board_selector, board_settings, config_for_socket,
-    lead_watcher_command, local_board_label, matches_session, selected_config,
+    lead_watcher_command, local_board_label, matches_session, recorded_lead_session, selected_config,
 )
 
 
@@ -123,7 +123,7 @@ def matching_leads(config, session_id):
         entries = [(board_name(config), config)] if config is not None else sorted(board_entries())
         for name, path in entries:
             if status := read_status(path):
-                if matches_session(status.get("lead_session"), session_id, hook_process):
+                if matches_session(recorded_lead_session(status), session_id, hook_process):
                     yield name, path, status
     except (OSError, ValueError):
         # An unavailable board cannot establish leadership.

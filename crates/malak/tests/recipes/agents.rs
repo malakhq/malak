@@ -415,8 +415,8 @@ fn lead_reminder_gives_the_read_and_ack_commands_for_waiting_mail() {
 fn status_boards() -> (Fixture, Fixture) {
     let first = fixture();
     let second = first.sibling("review", "r");
-    first.start();
-    second.start();
+    first.start_unclaimed();
+    second.start_unclaimed();
     (first, second)
 }
 

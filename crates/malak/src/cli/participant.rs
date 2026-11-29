@@ -624,6 +624,7 @@ impl ParticipantRecord {
 
 pub(super) struct Session {
     config: Option<PathBuf>,
+    source_config: Option<PathBuf>,
     check_board: bool,
     launcher_report: bool,
     client: Option<LocalClient<ClientTransport>>,
@@ -636,7 +637,13 @@ impl Session {
     }
 
     fn new(config: Option<PathBuf>) -> Self {
+        let source_config = config.clone().or_else(|| {
+            preview_handover(config.clone())
+                .ok()
+                .and_then(|key| super::caller::source(&key))
+        });
         Self {
+            source_config,
             check_board: config.is_some(),
             config,
             launcher_report: false,
@@ -652,12 +659,14 @@ impl Session {
     }
 
     pub(super) fn open_guest(handover: HandoverFile, wait: Duration) -> Result<Self, Error> {
+        let source_config = super::caller::source(&handover);
         let mechanism = mechanism(&handover)?;
         let (client, _) = ClientTransport::connect(|transport| {
             LocalClient::participant_with_wait(transport, handover, mechanism, wait)
                 .map_err(link_io_error)
         })?;
         let mut session = Self::new(None);
+        session.source_config = source_config;
         session.client = Some(client);
         session.can_reopen = false;
         Ok(session)
@@ -694,6 +703,9 @@ impl Session {
         &mut self,
         remaining: Option<Duration>,
     ) -> Result<&mut LocalClient<ClientTransport>, Error> {
+        if let Some(error) = super::org::switch::moved(self.config.clone()) {
+            return Err(error);
+        }
         if self.client.is_none() {
             if !self.can_reopen {
                 return Err(Error::unavailable(LINK_DROPPED));
@@ -891,6 +903,7 @@ impl Session {
         defer_messages: bool,
         send: impl FnOnce(&mut LocalClient<ClientTransport>) -> Result<(), Error>,
     ) -> Result<(Output, Map<String, Value>), Error> {
+        let source_config = self.source_config.clone();
         let client = self.client()?;
         let mut pending = Vec::new();
         let reply = (|| {
@@ -903,6 +916,9 @@ impl Session {
                 let Value::Object(mut header) = value(&mut Decoder::new(frame.header()))? else {
                     return Err(invalid_reply());
                 };
+                if frame.op() == "MSG" {
+                    super::caller::enrich(source_config.as_deref(), &mut header);
+                }
                 match frame.op() {
                     "MSG" if defer_messages => pending.push((header, frame)),
                     "MSG" => output.message(&mut header, frame.body())?,
@@ -990,9 +1006,11 @@ impl Session {
         std::env::var_os("MALAK_HANDOVER")?;
         let handover = preview_handover(config.clone()).ok()?;
         let id = handover.id().clone();
+        let source_config = super::caller::source(&handover);
         let client = attach_preview(handover).ok()?;
         Some((
             Self {
+                source_config,
                 config,
                 check_board: true,
                 launcher_report: false,
@@ -1030,6 +1048,7 @@ impl Session {
         .ok()?;
         Some((
             Self {
+                source_config: Some(config.clone()),
                 config: Some(config),
                 check_board: true,
                 launcher_report: false,
@@ -1080,6 +1099,7 @@ impl Session {
         include_body: bool,
         matches: impl Fn(&Map<String, Value>) -> bool,
     ) -> Result<Option<(ParticipantRecord, Vec<u8>)>, Error> {
+        let source_config = self.source_config.clone();
         let client = self.client.as_mut().ok_or_else(invalid_reply)?;
         let frame = encode_frame(2, "GET", 2, |out| get_fields(out, channel, position), &[])
             .map_err(|_| invalid_reply())?;
@@ -1094,9 +1114,11 @@ impl Session {
                 }
                 match frame.op() {
                     "MSG" => {
-                        let Value::Object(label) = value(&mut Decoder::new(frame.header()))? else {
+                        let Value::Object(mut label) = value(&mut Decoder::new(frame.header()))?
+                        else {
                             return Err(invalid_reply());
                         };
+                        super::caller::enrich(source_config.as_deref(), &mut label);
                         if label["creation"].as_str() == Some(creation)
                             && channel_reply_matches(channel, label["channel"].as_str())
                             && label["position"].as_u64() == Some(position)

@@ -2,7 +2,6 @@
 
 use super::records;
 use crate::cli::{
-    board_group, board_names,
     config::{Config, io_error},
     owner, owner_commands,
     participant::{self, Command, Session},
@@ -51,7 +50,7 @@ pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
             super::seats::primary_home(None)?.0
         };
         let settings = Config::read(Some(path.clone()))?;
-        if !settings.board.state.join("launches").exists() {
+        if !settings.board.state.join("launches").exists() && super::seats::load(&path)?.is_none() {
             return Ok(None);
         }
         let mut session = Session::open(Some(path.clone()))?;
@@ -66,6 +65,7 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
     if !handover.id().is_lead() {
         return Ok(None);
     }
+    super::switch::publish(config, session)?;
     let settings = Config::read(Some(config.to_owned()))?.board;
     let launches =
         match Directory::open(&settings.state).and_then(|root| root.child("launches".as_ref())) {
@@ -113,14 +113,14 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
         check_user_permissions(&file, geteuid().as_raw(), true).map_err(io_error)?;
         let evidence: Value =
             serde_json::from_reader(file).map_err(|error| io_error(error.into()))?;
-        if evidence["board"] == pin && evidence["id"] == id {
+        if evidence["board"] == pin && evidence["id"] == id && evidence["phase"] != "guest" {
             workers.push((person, evidence));
         }
     }
     if workers.is_empty() {
         return Ok(None);
     }
-    let board = board_names::name(&board_group::Entry::read(config.to_owned()));
+    let board = super::seats::home_label(config)?.0;
     let messages = records::retained(config, session, &["lead", "rail"])?;
     let mut published: Vec<_> = super::rail::retained_projection(&board, &messages)
         .into_iter()
@@ -143,7 +143,7 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
         state.save()?;
     }
     let mut pending = Vec::new();
-    for (person, evidence) in workers {
+    for (person, evidence) in &workers {
         let id = person["id"].as_str().unwrap();
         for fact in messages
             .iter()
@@ -158,7 +158,17 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
                 && fact["kind"] == "report"
                 && ["report", "last_report"]
                     .iter()
-                    .any(|field| matches_reference(fact, &evidence[field]));
+                    .any(|field| matches_reference(fact, &evidence[field]))
+                || fact["sender"] == id
+                    && fact["kind"] == "report"
+                    && ["report_receipt", "last_report_receipt"]
+                        .iter()
+                        .any(|receipt| {
+                            ["id", "creation", "position"].iter().all(|field| {
+                                !evidence[receipt][field].is_null()
+                                    && fact[field] == evidence[receipt][field]
+                            })
+                        });
             let event = if accepted {
                 "started"
             } else if finished {
@@ -166,13 +176,13 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
             } else {
                 continue;
             };
-            pending.push((event, person, fact));
+            pending.push((event, *person, fact, evidence));
         }
     }
     // All source facts are on this board's lead channel. Catch up in source
     // order so the newest open start also remains the newest on the rail.
-    pending.sort_by_key(|(_, _, fact)| fact["position"].as_u64());
-    for (event, person, fact) in pending {
+    pending.sort_by_key(|(_, _, fact, _)| fact["position"].as_u64());
+    for (event, person, fact, evidence) in pending {
         let link = json!([board, "lead", fact["creation"], fact["position"]]);
         if state.contains(event, &link)
             || published
@@ -185,7 +195,12 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
             .as_str()
             .or_else(|| person["id"].as_str())
             .unwrap();
-        let body = format!("Type: rail\nEvent: {event}\nSubject: {subject}\nLink: {link}\n");
+        let mut body = format!("Type: rail\nEvent: {event}\nSubject: {subject}\nLink: {link}\n");
+        if event == "started"
+            && let Some(caller) = evidence["caller_notices"].get(fact["id"].as_str().unwrap_or(""))
+        {
+            body.push_str(&format!("Caller: {caller}\n"));
+        }
         let identifier = format!(
             "rail-{event}-{}-{}",
             fact["creation"].as_str().unwrap(),

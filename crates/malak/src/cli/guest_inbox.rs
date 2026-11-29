@@ -63,7 +63,7 @@ impl GuestInbox {
         let mut records = Vec::new();
         // Only org top seats have the extra grant. Ordinary guests keep their
         // inbox alone. A stopped or revoked guest never interrupts home.
-        for channel in [&self.inbox, "top/leads", "cos/ramp"] {
+        for channel in [&self.inbox, "top/leads", "cos/ramp", "top/ramp"] {
             let remaining = limit.map(|limit| limit.saturating_sub(records.len() as u64));
             if remaining == Some(0) {
                 break;
@@ -83,7 +83,7 @@ impl GuestInbox {
     }
 
     pub fn for_creation(&self, creation: CreationId) -> Option<(Session, ChannelName)> {
-        for channel in [&self.inbox, "top/leads", "cos/ramp"] {
+        for channel in [&self.inbox, "top/leads", "cos/ramp", "top/ramp"] {
             let channel: ChannelName = channel.parse().ok()?;
             let mut session = self.attach().ok()?;
             if session.creation_within(channel.clone(), REFRESH).ok() == Some(creation) {

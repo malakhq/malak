@@ -48,6 +48,15 @@ impl Kind {
             (Self::StateTree, "reader-seats.json" | "reader-seats.tmp" | "reader-seats.lock") => {
                 Some(Self::PrivateFile)
             }
+            (
+                Self::StateTree,
+                "active-limits.lock"
+                | "cli-activations.json"
+                | "cli-activations.tmp"
+                | "reader-grant-limits.json"
+                | "reader-grant-limits.tmp"
+                | "reader-grant-limits.lock",
+            ) => Some(Self::PrivateFile),
             (Self::StateTree, OwnerCredential::FILE_NAME | LEAD_HANDOVER_FILE | LOG_FILE) => {
                 Some(Self::PrivateFile)
             }

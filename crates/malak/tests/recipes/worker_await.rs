@@ -125,6 +125,45 @@ fn worker_start_again_refuses_while_the_detached_launcher_is_live() {
 }
 
 #[test]
+fn await_refuses_a_receipt_for_another_workers_report() {
+    let board = Fixture::new();
+    board.start();
+    let _worker = Detached::start(&board, "echo original result");
+    wait_for_event("the detached launcher to exit", || {
+        worker_status(&board)
+            .into_iter()
+            .find(|row| row["state"] == "exited")
+    });
+    let other = board.enrol("other", &["lead:send"]);
+    let receipt: Value = serde_json::from_str(&run(participant_command(
+        &other,
+        &[
+            "send",
+            "--json",
+            "--kind",
+            "report",
+            "lead",
+            "Wrong worker result",
+        ],
+    )))
+    .unwrap();
+    let record = board
+        .state
+        .join("launches")
+        .join(format!("{}.json", board.worker_id()));
+    let mut evidence: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert!(evidence["report_receipt"].is_object());
+    evidence["report_receipt"] = receipt;
+    fs::write(record, evidence.to_string()).unwrap();
+
+    let refused = output(wait_report(&board, "30s"));
+
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("does not match the worker"));
+    assert!(!String::from_utf8_lossy(&refused.stdout).contains("Wrong worker result"));
+}
+
+#[test]
 fn worker_start_again_retires_a_detached_enrolment_after_exit() {
     let board = Fixture::new();
     board.start();

@@ -60,17 +60,27 @@ def notify_test(event):
 
 def report_outcome(mode):
     channels = ["lead", "questions"] if mode == "dead-lead" else ["lead"]
+    references = {}
     deadline = time.monotonic() + WATCHDOG
     while time.monotonic() < deadline:
         shown = malak("read", "--json", *channels)
-        bodies = [row["text"] for line in shown.splitlines()
-                  if "text" in (row := json.loads(line))]
+        rows = [row for line in shown.splitlines() if "text" in (row := json.loads(line))]
+        for row in rows:
+            if row.get("kind") == "report":
+                references[row["id"]] = {field: row[field] for field in
+                                         ("channel", "creation", "position", "id", "sender")}
+                if mode == "wrong-report-link" and "Fixture worker 1\n" in row["text"]:
+                    references[row["id"]]["creation"] = "0" * 32
+        pending = Path(".report-receipts.json")
+        pending.write_text(json.dumps(list(references.values())))
+        pending.replace("report-receipts.json")
+        bodies = [row["text"] for row in rows]
         reports = sum("Fixture worker" in body for body in bodies)
         asked = any("Waiting worker clarification?" in body for body in bodies)
         if mode == "dead-lead" and reports == 4 and asked:
             return 29
         if reports == 5:
-            if mode == "pause-report":
+            if mode in {"pause-report", "wrong-report-link"}:
                 malak("read", "--ack", "lead")
             print("Fixture demo summary")
             return int(os.environ["MALAK_TEST_LEAD_EXIT"]) if mode == "worker-status" else 0
@@ -100,18 +110,51 @@ def brief_bodies(mode):
         yield from range(1, 6)
 
 
+def post_tasks():
+    deadline = time.monotonic() + WATCHDOG
+    while not Path("workers.json").is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("demo host did not publish enrolled workers")
+        time.sleep(0.05)
+    for worker in json.loads(Path("workers.json").read_text()):
+        if not worker["started"]:
+            continue
+        number = worker["number"]
+        result = subprocess.run(
+            ["malak", "send", "--json", "--kind", "task", f"to/{worker['id']}", "-"],
+            input=Path(f"task-{number}.md").read_text(), text=True,
+            capture_output=True, check=True,
+        )
+        receipt = result.stdout
+        if os.environ["MALAK_TEST_DEMO_MODE"] == "wrong-task-receipt" and number == 1:
+            changed = json.loads(receipt)
+            changed["id"] = "0" * 32
+            receipt = json.dumps(changed)
+        Path(f"task-{number}.receipt.json").write_text(receipt)
+
+
 def main():
     if sys.argv[1] == "app-server":
         app_server()
         return 0
     mode = os.environ["MALAK_TEST_DEMO_MODE"]
+    assert "MALAK_CALLER_PERMIT" not in os.environ
+    assert "MALAK_CALLER_PERMITS" not in os.environ
+    assert "MALAK_OWNER_LAUNCH_TOKEN" not in os.environ
     if "MALAK_PARTICIPANT_ID" in os.environ:
         assert Path(os.environ["TMPDIR"]).resolve().is_relative_to(Path.cwd().resolve())
         assert "MALAK_DEMO_REPORT_RECORD" not in os.environ
         assert "MALAK_DEMO_AGENT_TMPDIR" not in os.environ
         assert "MALAK_DEMO_HANDOVER" not in os.environ
         inbox = os.environ["MALAK_HOOK_INBOX"]
-        task = json.loads(malak("get", "--json", inbox, "1"))
+        deadline = time.monotonic() + WATCHDOG
+        while True:
+            task = json.loads(malak("get", "--json", inbox, "1"))
+            if task.get("kind") == "task" and task.get("grade") == "proven" and task.get("sender") == "lead":
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("demo lead did not post the worker task")
+            time.sleep(0.05)
         number = int(task["text"].splitlines()[-1])
         if mode == "worker-status":
             print(f"Fixture worker exit {number}")
@@ -151,6 +194,7 @@ def main():
     Path("launch").write_text("start")
     if mode == "signal":
         notify_test("lead")
+    post_tasks()
     if mode == "background":
         notify_test("lead")
         deadline = time.monotonic() + WATCHDOG

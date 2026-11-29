@@ -362,3 +362,46 @@ validated the top link through its own Seat, or `"lead"` when a sub trusts the
 record from its own proven lead. Subs receive no reader Seat. `decided_by` and
 `recorded_by` remain separate fields, and attribution headers are stripped from
 the shown answer body. A record from any other or unproven sender stays text.
+
+### Top-lead ramp-up and daily briefs
+
+A seated candidate connected over MCP sees `ramp`, the participant inbox tools,
+and the read tools `rail`, `briefs`, `brief`, and `calls`. Reads use its own
+session-bound T3 seats. It cannot write briefs, change calls, delegate, or read
+another participant's private handover. Ordinary subs receive none of the
+organisation tools. After an owner-confirmed switch, reconnect with the new top
+lead handover; the old session cannot reattach.
+
+| Tool | Arguments | Authority |
+| --- | --- | --- |
+| `ramp` | `step`: `seated`, `asking`, `gaps`, or `ready` | The roster's seated candidate, in its own session. |
+| `daily_brief` | `kind`: `archive` or `index`; `text`; optional `date`: `YYYY-MM-DD` | The current top lead only. |
+
+Examples of tool arguments:
+
+```json
+{"step":"asking"}
+```
+
+```json
+{"step":"gaps"}
+```
+
+```json
+{"step":"ready"}
+```
+
+```json
+{"kind":"index","text":"Retry decision: top briefs #12. Goal: ship the passing fix.","date":"2026-11-27"}
+```
+
+`ramp` shares the recipe's authenticated-message projection and gap checks.
+`gaps` waits for `ramp_minutes` (default 10); pulse computes overdue after
+`ramp_overdue_minutes` (default 30). The candidate's ready question is a fixed
+orange call by default, visible to the owner regardless of outgoing level
+changes. `daily_brief` supersedes that date's earlier brief of the same kind;
+`briefs` lists the latest while `brief` retrieves immutable earlier versions.
+The full daily brief must fit `daily_brief_bytes` (default 8192). These are local
+owner-only roster settings; see [organisation settings](RECIPES.md#organisation-settings).
+Owner `top add` and `top switch` stay local interactive recipes with typed
+confirmation; MCP offers no owner-confirmation bypass.

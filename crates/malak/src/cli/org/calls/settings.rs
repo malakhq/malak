@@ -176,13 +176,12 @@ pub(in crate::cli) fn for_board(reader: &Reader, board: &str) -> Result<Settings
 /// opening the board. This reads owner state only, never participant messages.
 pub(in crate::cli) fn validate_start(board: &Board) -> Result<(), Error> {
     board.calls.validate()?;
+    let id = crate::cli::board_id::from_board(board).ok();
     for entry in board_names::list_quiet()? {
         if let Some(roster) = seats::load(&entry.path)? {
-            let belongs = Config::read(Some(roster.top.clone()))?.board.state == board.state
-                || roster.leads.values().any(|lead| {
-                    Config::read(Some(lead.config.clone()))
-                        .is_ok_and(|config| config.board.state == board.state)
-                });
+            let belongs = id
+                .as_deref()
+                .is_some_and(|id| roster.registered(id).is_some());
             if belongs {
                 Settings::resolve(Some(&roster.calls), &board.calls)?;
                 return Ok(());

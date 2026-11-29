@@ -20,9 +20,11 @@ import time
 import adapters
 from agent_launch import MALAK_EXE, hook_definitions
 import board_data
+import caller
 import demo_board
 from recipe_board import handover_identity
 import recipe_output as out
+from worker_queue import LaunchRecord
 
 
 SHUTDOWN_GRACE = 1
@@ -32,8 +34,48 @@ BOARD_START_WAIT = 30
 DEMO_TIMEOUT = 300
 
 
+class DemoWorker:
+    """Follow this run's detached launcher through its ordinary launch record."""
+
+    def __init__(self, process, state, participant):
+        self.process = process
+        self.record = LaunchRecord(state, participant)
+        self.returncode = None
+        self._pid = process.pid
+
+    @property
+    def pid(self):
+        evidence, live = self.record.observe()
+        if live and evidence:
+            self._pid = evidence["launcher_pid"]
+        return self._pid
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        initial = self.process.poll()
+        if initial is None:
+            return None
+        evidence, live = self.record.observe()
+        if live:
+            return None
+        self.returncode = initial or (
+            evidence.get("last_exit_status", 0) or 0
+            if evidence and evidence.get("phase") == "complete" else 3)
+        return self.returncode
+
+    def send_signal(self, signum):
+        os.kill(self.pid, signum)
+
+    def wait(self):
+        while self.poll() is None:
+            time.sleep(POLL_INTERVAL)
+        self.process.wait()
+        return self.returncode
+
+
 @contextmanager
-def running_board(board, marker, stopping, *, keep):
+def running_board(board, marker, stopping, proof, *, keep):
     log = board.state / "board.log"
     env = {**os.environ}
     env.pop("MALAK_HANDOVER", None)
@@ -61,14 +103,10 @@ def running_board(board, marker, stopping, *, keep):
             if not keep or not ready:
                 try:
                     if ready and process.poll() is None:
-                        subprocess.run(
-                            [MALAK_EXE, "--config", board.config, "board", "stop"],
-                            env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                            timeout=BOARD_WAIT,
-                        )
+                        caller.cleanup(board.config, proof["permits"]["cleanup"], stop=True)
                         process.wait(timeout=SHUTDOWN_GRACE)
-                except subprocess.TimeoutExpired:
-                    pass
+                except (board_data.RecipeError, OSError, subprocess.TimeoutExpired) as error:
+                    out.error("stop the demo board", error, "The demo host will stop its board process.")
                 finally:
                     stop_processes([process])
 
@@ -77,8 +115,10 @@ def agent_command(tool, sockets, sandbox, *, lead=False, trust=()):
     return adapters.get(tool).demo_command(sockets, sandbox, lead, trust)
 
 
-WORKER_PROMPT = """Handle the proven lead task delivered by the Malak hook. If you received no
-task from the hook, return 'No Malak task received'. When you need to ask the
+WORKER_PROMPT = """Handle the proven lead task delivered by the Malak hook. The demo host starts
+you before the lead posts your task. If the hook has not delivered a task yet,
+wait with `malak read --wait 30 "$MALAK_HOOK_INBOX"` until you receive a proven
+task from lead, and acknowledge it. When you need to ask the
 lead a question, use `malak recipe ask --blocks TEXT --option A --option B
 --recommend A` with the question on stdin. Wait for the lead's answer with
 `malak read --wait 30 "$MALAK_HOOK_INBOX"`. Check your hook context for the
@@ -98,9 +138,22 @@ The goal is the following JSON string: {json.dumps(goal, ensure_ascii=False)}
    calls for a clarification, say explicitly to send it on the Malak questions
    channel and wait for a reply before giving the result.
 2. Verify all five briefs are nonempty, then write `start` to a file named
-   `launch` in this directory. The demo host starts the workers named
-   {', '.join(names)}. It records launcher output in worker-N.log.
-3. Poll with `malak read --wait 10 lead questions`. Answer a demo worker's
+   `launch` in this directory. The demo host enrols and starts the workers named
+   {', '.join(names)} without posting tasks. Wait for `workers.json`, which
+   contains each worker's number, name, enrolled id and whether it started.
+   First post every started worker's brief yourself, with your own lead seat:
+   `malak send --json --kind task to/ID - < task-N.md > task-N.receipt.json`.
+   Substitute its enrolled ID and task number from workers.json. Do this once
+   per started worker, before waiting for reports. The host never posts tasks
+   or uses your seat. Keep each JSON receipt so the host can verify the exact
+   task on the board. A worker that did not start is a known launch failure;
+   consult worker-N.log. Do not enrol or launch workers yourself.
+3. Poll with `malak read --json --wait 10 lead questions`. Save each worker report
+   you count in `report-receipts.json`, a JSON array of references with channel
+   `lead`, creation, position, id and sender from the board's JSON record.
+   Keep all references, and save them before acknowledging a report. The host
+   verifies these exact links if a launcher stops after its report was accepted.
+   Answer a demo worker's
    question using `malak send --kind note --reply-to questions CREATION POSITION
    to/SENDER_ID ANSWER`. Use the creation and position in the question header
    and the sender ID from `malak read --json questions`. Count one result per worker
@@ -150,17 +203,44 @@ def start(tool, goal, sandbox, yes, timeout, keep):
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     root = demo_board.board_root()
-    demo_board.reap_stopped(root)
-    if interrupted:
-        return 128 + interrupted
+    # This is the owner-only audit/control root. No demo board directory is
+    # created until the native caller policy accepts the owner confirmation.
+    root.mkdir(mode=0o700, exist_ok=True)
+    root = root.resolve()
+    board = demo_board.DemoBoard(root / f"demo-{secrets.token_hex(6)}")
+    prefix = f"demo-{secrets.token_hex(3)}"
+    names = [f"{prefix}-{number}" for number in range(1, 6)]
+    out.details("Demo plan", (("Board", board.name), ("Workers", ", ".join(names)),
+                              ("Reader", "owner-reader (read-only receipts)")), stream=sys.stderr)
+    plan = [{"role": name, "boards": [str(board.config)], "name": name, "reader": False}
+            for name in names]
+    plan.append({"role": "owner", "boards": [str(board.config)],
+                 "name": "owner-reader", "reader": True})
+    proof = caller.authorise(
+        board.config, "demo", "demo", ["malak", "recipe", "demo", *sys.argv[1:]],
+        owner=True, confirmation="start demo", prompt="Type start demo to create this demo: ",
+        plan=plan, planned_root=root)
+    try:
+        return run_confirmed_demo(board, names, proof, tool, goal, sandbox, definitions,
+                                  lambda: interrupted, timeout=timeout, keep=keep)
+    finally:
+        if Path(proof["control"]).exists():
+            caller.close(board.config, proof["permits"]["cleanup"])
 
-    board = demo_board.create(root)
+
+def run_confirmed_demo(board, names, proof, tool, goal, sandbox, definitions, interruption, *,
+                       timeout, keep):
+    demo_board.reap_stopped(board.folder.parent)
+    if interruption():
+        return 128 + interruption()
+    board.folder.mkdir(mode=0o700)
     with board.mark(keep) as marker:
         print(f"The demo runs on its own board, {board.name}.", flush=True)
         status = 3
         try:
-            with running_board(board, marker, lambda: interrupted, keep=keep) as ready:
+            with running_board(board, marker, interruption, proof, keep=keep) as ready:
                 if ready:
+                    caller.bind_created(board.config, proof["permits"]["cleanup"])
                     mailbox = shlex.join([
                         "env", "-u", "MALAK_HANDOVER", "malak",
                         "--config", str(board.config), "mailbox",
@@ -169,34 +249,40 @@ def start(tool, goal, sandbox, yes, timeout, keep):
                           flush=True)
                     workspace = Path(tempfile.mkdtemp(prefix="demo.", dir=board.state))
                     status = supervise(board, tool, goal, sandbox, definitions, workspace,
-                                       lambda: interrupted, timeout=timeout, keep=keep)
+                                       interruption, names=names, proof=proof,
+                                       timeout=timeout, keep=keep)
         finally:
             if keep:
                 out.details(f"Kept demo board {board.name}.", (
                     ("Stop", shlex.join(["malak", "--config", str(board.config), "board", "stop"])),
                     ("Remove", f"malak recipe demo --remove {board.name}"),
                 ))
+            caller.close(board.config, proof["permits"]["cleanup"])
     if not keep:
         print(f"Removed demo board {board.name}.", flush=True)
-    return 128 + interrupted if interrupted else status
+    return 128 + interruption() if interruption() else status
 
 
-def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, *, timeout, keep):
+def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, *, names, proof,
+              timeout, keep):
     config, state, sockets = board.config, board.state, board.sockets
-    prefix = f"demo-{secrets.token_hex(3)}"
-    names = [f"{prefix}-{number}" for number in range(1, 6)]
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("MALAK_DEMO_", "MALAK_HOOK_", "MALAK_REPORT_", "MALAK_TASK_"))}
     for key in ("MALAK_PARTICIPANT_ID", "MALAK_RECIPE_CONFIG", "MALAK_RECIPE_HOOK_STATE",
-                "MALAK_RECIPE_NATIVE_HOOK", "MALAK_RECIPE_NATIVE_ONLY", "MALAK_WORKER_HANDOVER"):
+                "MALAK_RECIPE_NATIVE_HOOK", "MALAK_RECIPE_NATIVE_ONLY", "MALAK_WORKER_HANDOVER",
+                "MALAK_HANDOVER", "MALAK_CALLER_PERMIT", "MALAK_CALLER_PERMITS",
+                "MALAK_CALLER_RUN", "MALAK_RECIPE_CALLER", "MALAK_OWNER_LAUNCH_TOKEN"):
         env.pop(key, None)
-    env["MALAK_HANDOVER"] = str(state / "lead.handover")
+    lead_env = {**env, "MALAK_HANDOVER": str(state / "lead.handover")}
+    reader_env = dict(env)
     lead = None
     lead_log = None
     workers = []
     enrolled = {}
-    first_lead_channel = None
+    readers = {}
+    manifest = []
     delivered = None
+    receipts = []
     early = False
     lead_stopped = False
     stop_reason = None
@@ -209,6 +295,10 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
         try:
             env["TMPDIR"] = stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="tmp.", dir=workspace))
+            lead_env["TMPDIR"] = env["TMPDIR"]
+            reader = enrol_demo_worker(config, state, "owner-reader", readers,
+                                       role="owner", reader=True)
+            reader_env["MALAK_HANDOVER"] = str(reader)
             progress(f"Starting {tool} lead.")
             trust = (adapters.get(tool).session_trust(workspace, definitions, env=env, stopping=stopping)
                      if definitions else [])
@@ -216,32 +306,31 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
                 lead_log = stack.enter_context((workspace / "lead.log").open("x+b"))
                 lead = subprocess.Popen(
                     [*agent_command(tool, sockets, sandbox, lead=True), lead_prompt(goal, names)],
-                    cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=lead_log,
+                    cwd=workspace, env=lead_env, stdin=subprocess.DEVNULL, stdout=lead_log,
                     stderr=lead_log, start_new_session=True,
                 )
                 briefs = wait_for_briefs(lead, workspace, len(names), stopping)
                 early = not briefs and not stopping()
                 if briefs and not stopping() and lead.poll() is None:
-                    first_lead_channel = lead_channel(config, env)
                     private = Path(stack.enter_context(
                         tempfile.TemporaryDirectory(prefix="demo-briefs.", dir=state)))
                     command = agent_command(tool, sockets, sandbox, trust=trust)
-                    start_workers(config, workspace, private, names, briefs, command,
-                                  env, workers, enrolled,
-                                  lambda: stopping() or lead.poll() is not None)
+                    manifest = start_workers(config, workspace, private, names, command,
+                                             env, proof["permits"], workers, enrolled,
+                                             lambda: stopping() or lead.poll() is not None)
                     if len(workers) == len(names) and wait_for_worker_starts(
                         workers, lambda: stopping() or lead.poll() is not None,
                     ) and not stopping():
                         print(f"Demo lead and five workers started with {tool}.", flush=True)
                     wait_for_processes([worker for worker, _ in workers], stopping, lead=lead)
                     if not stopping() and lead.poll() is None:
-                        delivered = accepted_reports(config, env, first_lead_channel, workers)
+                        delivered = accepted_reports(config, reader_env, workspace, workers)
                         if len(delivered) < len(names) and lead.poll() is None:
                             stop_reason = "Demo stopped because worker reports were missing."
                             lead_stopped = True
                             stop_processes([lead])
                 wait_for_processes([lead], stopping)
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        except (board_data.RecipeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             out.error("run the demo", error, "Check the agent CLI and board state directory.")
             stop_reason = "Demo stopped after a launcher error."
         finally:
@@ -260,9 +349,18 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
                 stop_reason = "Demo stopped after a cleanup error."
             try:
                 if delivered is None:
-                    delivered = accepted_reports(config, env, first_lead_channel, workers)
+                    delivered = accepted_reports(config, reader_env, workspace, workers)
+                try:
+                    receipts = record_receipts(config, state, workspace, reader_env, manifest, proof["caller"])
+                except OSError as error:
+                    out.error("record the demo receipts", error, "Check the demo workspace.")
+                    stop_reason = stop_reason or "Demo receipts could not be recorded."
             finally:
-                cleanup = retire_workers(config, enrolled)
+                cleanup = retire_workers(config, enrolled, proof["permits"]["cleanup"])
+                reader_cleanup = retire_workers(config, readers, proof["permits"]["cleanup"], reader=True)
+                cleanup.extend(("Reader", value) for _, value in reader_cleanup)
+        if stop_reason is None and len(delivered) == len(names) and len(receipts) != len(names):
+            stop_reason = "Demo task or launch receipts were missing."
         if not lead_stopped and stop_reason is None and any(
             worker in cancelled_workers and expected not in delivered for worker, expected in workers
         ):
@@ -273,7 +371,8 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
             if lead is not None and lead.returncode is not None else None
         )
         return write_outcome(
-            workspace, lead_log, lead_status, succeeded, len(delivered), len(names), cleanup,
+            workspace, lead_log, lead_status, succeeded, len(delivered), len(names),
+            [("Receipts", f"{len(receipts)} of {len(names)} tasks and launches"), *cleanup],
             early=early, interrupted=interruption(), stop_reason=stop_reason,
             lead_stopped=lead_stopped, keep=keep,
         )
@@ -331,50 +430,71 @@ def wait_for_worker_starts(workers, stopping):
         time.sleep(POLL_INTERVAL)
 
 
-def start_workers(config, workspace, private, names, briefs, command, env, workers, enrolled,
+def start_workers(config, workspace, private, names, command, env, permits, workers, enrolled,
                   stopping):
     host_scratch = private / "tmp"
     host_scratch.mkdir(mode=0o700)
     # The launcher extracts its support files here. Give only the agent
     # process the scratch directory that is writable inside its sandbox.
     worker_env = {**env, "TMPDIR": str(host_scratch), "MALAK_DEMO_AGENT_TMPDIR": env["TMPDIR"]}
-    for number, (name, task) in enumerate(zip(names, briefs), 1):
+    manifest = []
+    for number, name in enumerate(names, 1):
+        entry = {"number": number, "name": name, "id": None, "started": False}
+        manifest.append(entry)
         if stopping():
-            return
-        brief = private / f"task-{number}.md"
+            break
         expected = private / f"report-{number}.expected"
         log = workspace / f"worker-{number}.log"
         try:
             with log.open("x") as output:
                 try:
-                    brief.write_bytes(task)
                     progress(f"Starting worker {name}.")
-                    handover = enrol_demo_worker(config, workspace.parent, name, enrolled)
+                    handover = enrol_demo_worker(config, workspace.parent, name, enrolled, role=name)
+                    entry["id"] = handover_identity(handover)[1]
                     if stopping():
-                        return
-                    worker = subprocess.Popen(
-                        [MALAK_EXE, "--config", config, "recipe", "worker-start", name, "--unbound",
-                         "--no-watcher", "--brief", str(brief), "--", *command, WORKER_PROMPT],
+                        break
+                    argv = [MALAK_EXE, "--config", str(config), "recipe", "worker-start", name,
+                            "--unbound", "--detach", "--no-watcher", "--", *command, WORKER_PROMPT]
+                    launch = caller.authorise_launch(config, name, entry["id"], permits[name], argv)
+                    process = subprocess.Popen(
+                        argv,
                         cwd=workspace, env={**worker_env, "MALAK_DEMO_REPORT_RECORD": str(expected),
-                                            "MALAK_DEMO_HANDOVER": str(handover)},
+                                            "MALAK_DEMO_HANDOVER": str(handover), **launch["env"]},
                         stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True,
                     )
+                    worker = DemoWorker(process, workspace.parent, entry["id"])
                     workers.append((worker, expected))
+                    entry["started"] = True
                 except (board_data.RecipeError, OSError, ValueError, KeyError,
                         subprocess.SubprocessError) as error:
                     out.details("Demo worker could not start.", (("Reason", error),), stream=output)
         except OSError as error:
             out.error(f"write the log for demo worker {number}", error, f"Check access to {log}.")
+    pending = workspace / ".workers.json"
+    pending.write_text(json.dumps(manifest))
+    pending.replace(workspace / "workers.json")
+    return manifest
 
 
-def enrol_demo_worker(config, state, name, enrolled):
+def enrol_demo_worker(config, state, name, enrolled, *, role, reader=False):
     # The supervisor can finish enrolling even if cancellation arrives before
     # the worker launcher starts. Keep its exact ID before handing off the key.
     private = Path(tempfile.mkdtemp(prefix="worker.", dir=state))
     handover = private / "handover"
     try:
-        participant = board_data.enrol_lead_sender(
-            config, name, handover, "--unbound", timeout=BOARD_WAIT)
+        caller.use_reader(config, role)
+        if reader:
+            grants = ["--grant", "**:get"]
+            for channel in ("calls", "questions", "briefs", "rail"):
+                grants.extend(("--grant", f"{channel}:read"))
+            result = board_data.malak(
+                "--config", config, "enrol", "--json", "--out", handover,
+                "--reader-seat", "--session", str(os.getpid()), *grants, name,
+                timeout=BOARD_WAIT)
+            participant = json.loads(result.stdout)["id"]
+        else:
+            participant = board_data.enrol_lead_sender(
+                config, name, handover, "--unbound", timeout=BOARD_WAIT)
     except (board_data.RecipeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         # The board can save the identity before a handover write or an
         # enrolment reply fails. Use evidence specific to this owner call.
@@ -392,12 +512,12 @@ def enrol_demo_worker(config, state, name, enrolled):
     return handover
 
 
-def retire_workers(config, enrolled):
+def retire_workers(config, enrolled, cleanup_permit, *, reader=False):
     revoked = 0
     problems = []
     for participant, handover in enrolled.items():
         try:
-            board_data.malak("--config", config, "revoke", participant, timeout=BOARD_WAIT)
+            caller.cleanup(config, cleanup_permit, participant_ids=[participant])
             revoked += 1
         except (board_data.RecipeError, OSError, subprocess.SubprocessError) as error:
             problems.append(("Cleanup", f"Could not revoke worker {participant}. {error}"))
@@ -405,7 +525,7 @@ def retire_workers(config, enrolled):
             handover.unlink(missing_ok=True)
         except OSError as error:
             problems.append(("Cleanup", f"Could not remove worker {participant}'s handover. {error}"))
-    return [("Revoked", f"{revoked} of {len(enrolled)} workers"), *problems]
+    return [("Revoked", f"{revoked} of {len(enrolled)} {'readers' if reader else 'workers'}"), *problems]
 
 
 def board_json(config, env, *command):
@@ -418,50 +538,96 @@ def board_json(config, env, *command):
     return json.loads(result.stdout)
 
 
-def lead_channel(config, env):
-    channels = board_json(config, env, "board", "status")["channels"]
-    channel = next((record for record in channels if record["name"] == "lead"), None)
-    if channel is None:
-        raise OSError("the lead channel is unavailable")
-    return channel
-
-
-def accepted_reports(config, env, first_channel, workers):
+def accepted_reports(config, env, workspace, workers):
     delivered = {}
     expected = {}
-    for _, path in workers:
+    links = []
+    for worker, path in workers:
         try:
             sender, message_id, status = path.read_text().splitlines()
             status = int(status)
         except (OSError, ValueError):
             # A launcher may stop before it prepares a report.
             continue
+        if sender != worker.record.id:
+            out.error("confirm a demo report", "Unverified report receipt: unexpected worker sender.",
+                      "Check the worker launch record.")
+            continue
         expected[sender, message_id] = (path, status)
-    if not expected:
-        return delivered
-
-    # GET includes reports the lead already acknowledged. Inspect only the
-    # positions assigned during this run, and match the exact sender and ID.
+        try:
+            launch = worker.record.load() or {}
+            if receipt := launch.get("report_receipt"):
+                links.append({**receipt, "channel": "lead", "sender": sender})
+        except (OSError, ValueError, TypeError) as error:
+            out.error("confirm a demo report", f"Unverified launch receipt: {error}",
+                      "Check the worker launch record.")
+    # The lead retains exact links for the window after SEND was accepted but
+    # before a stopped launcher can save its authenticated report receipt.
     try:
-        channel = lead_channel(config, env)
-        floor = channel["floor"]
-        if channel["creation"] == first_channel["creation"]:
-            floor = max(floor, first_channel["head"])
-        for position in range(channel["head"] - 1, floor - 1, -1):
-            record = board_json(config, env, "get", "lead", str(position))
-            if (record.get("kind") != "report" or record.get("grade") != "proven"
-                    or record.get("creation") != channel["creation"]):
+        saved = json.loads(read_brief(workspace / "report-receipts.json"))
+        if not isinstance(saved, list):
+            raise ValueError("report links must be a JSON array")
+        links.extend(saved)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as error:
+        out.error("confirm demo reports", f"Unverified saved report links: {error}",
+                  "Check the lead's report-receipts.json.")
+
+    confirmed_links = set()
+    for reference in links:
+        try:
+            address = tuple(reference[field] for field in ("channel", "creation", "position", "id", "sender"))
+            if address in confirmed_links:
                 continue
-            found = expected.pop((record.get("sender"), record.get("id")), None)
-            if found is not None:
-                path, status = found
-                delivered[path] = status
-                if not expected:
-                    break
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        out.error("confirm demo reports on the board", error,
-                  "Check the lead log and the board's retained reports.")
+            key = reference["sender"], reference["id"]
+            if key not in expected or reference["channel"] != "lead":
+                raise ValueError("link does not match an expected worker and report ID")
+            record = board_json(config, env, "get", "lead", str(reference["position"]))
+            if (record.get("kind") != "report" or record.get("grade") != "proven"
+                    or record.get("channel") != "lead" or record.get("sender") != key[0]
+                    or any(record.get(field) != reference[field] for field in ("creation", "position", "id"))):
+                raise ValueError("link does not match the proven worker report on the board")
+            path, status = expected[key]
+            delivered[path] = status
+            confirmed_links.add(address)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+            out.error("confirm a demo report", f"Unverified report link: {error}",
+                      "Check the worker receipt and the lead's report-receipts.json.")
     return delivered
+
+
+def record_receipts(config, state, workspace, env, manifest, expected_caller):
+    """Keep exact board task evidence beside the ordinary caller launch record."""
+    receipts = []
+    for worker in manifest:
+        if not worker["started"]:
+            continue
+        number, participant = worker["number"], worker["id"]
+        try:
+            task = json.loads(read_brief(workspace / f"task-{number}.receipt.json"))
+            record = board_json(config, env, "get", f"to/{participant}", str(task["position"]))
+            if (record.get("grade") != "proven" or record.get("kind") != "task"
+                    or record.get("sender") != "lead"
+                    or record.get("channel") != f"to/{participant}"
+                    or any(record.get(key) != task[key] for key in ("creation", "position", "id"))):
+                raise ValueError("the task receipt does not match a proven lead task")
+            launch = json.loads((state / "launches" / f"{participant}.json").read_text())
+            if (launch["id"] != participant or launch["name"] != worker["name"]
+                    or launch.get("caller") != expected_caller
+                    or launch["board"] != handover_identity(env["MALAK_HANDOVER"])[2]):
+                raise ValueError("the worker has no matching caller launch receipt")
+            receipts.append({"number": number, "name": worker["name"], "id": participant,
+                             "task": {key: record[key] for key in
+                                      ("channel", "creation", "position", "id", "sender", "grade", "kind")},
+                             "launch": launch})
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
+            out.error(f"confirm receipts for demo worker {number}", error,
+                      "Check the lead task receipt and worker launch record.")
+    pending = workspace / ".receipts.json"
+    pending.write_text(json.dumps(receipts))
+    pending.replace(workspace / "receipts.json")
+    return receipts
 
 
 def wait_for_processes(processes, stopping, *, lead=None):
@@ -572,6 +738,14 @@ def write_outcome(workspace, lead_log, lead_status, succeeded, confirmed, total,
     return status
 
 
+def authorise_removal(board):
+    out.details("Remove demo board", (("Board", board.name), ("Folder", board.folder)), stream=sys.stderr)
+    caller.authorise(
+        board.config, board.name, "demo-remove", ["malak", "recipe", "demo", "--remove", board.name],
+        owner=True, confirmation=board.name,
+        prompt=f"Type {board.name} to remove {board.folder}: ", plan=[])
+
+
 def remove(name):
     if not re.fullmatch(r"demo-[0-9a-f]{12}", name):
         print("Give the name of a demo board.", file=sys.stderr)
@@ -582,11 +756,12 @@ def remove(name):
             if marker is None:
                 print(f"No marked demo board named {name}.", file=sys.stderr)
                 return 2
+            authorise_removal(board)
             if board.remove_stopped(marker):
                 print(f"Removed demo board {name}.")
                 return 0
     except BlockingIOError:
-        pass
+        authorise_removal(board)
     stop = shlex.join(["malak", "--config", str(board.config), "board", "stop"])
     print(f"Stop demo board {name} first with {out.display(stop)}.", file=sys.stderr)
     return 2
@@ -630,6 +805,6 @@ def main(args):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except (OSError, ValueError, KeyError) as error:
+    except (board_data.RecipeError, OSError, ValueError, KeyError) as error:
         out.error("run the demo", error, "Check the agent CLI and demo board directory.")
-        sys.exit(3)
+        sys.exit(getattr(error, "code", 3))

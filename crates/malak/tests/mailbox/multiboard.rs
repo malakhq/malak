@@ -42,6 +42,7 @@ impl Home {
         let mut command = Command::new(MALAK);
         command
             .env("HOME", self.0.path())
+            .env_remove("MALAK_BOARD_HOME")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("MALAK_HANDOVER")
             .env("TERM", "xterm")

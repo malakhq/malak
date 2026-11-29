@@ -17,18 +17,28 @@ use std::time::{Duration, Instant};
 mod adopt;
 #[path = "recipes/briefs.rs"]
 mod briefs;
+#[path = "recipes/callers.rs"]
+mod callers;
 #[path = "recipes/calls.rs"]
 mod calls;
 #[path = "recipes/org.rs"]
 mod org;
+#[path = "recipes/reader_issue.rs"]
+mod reader_issue;
 #[path = "fixtures/retained.rs"]
 mod retained;
+#[path = "recipes/top.rs"]
+mod top;
+#[path = "recipes/top_limits.rs"]
+mod top_limits;
 #[path = "recipes/worker_await.rs"]
 mod worker_await;
 
 #[path = "fixtures/board_home.rs"]
 mod board_home;
 use board_home::BoardHome;
+#[path = "fixtures/owner_actor.rs"]
+mod owner_actor;
 
 const MALAK: &str = env!("CARGO_BIN_EXE_malak");
 const BOARD: &str = "malak";
@@ -100,6 +110,7 @@ impl Fixture {
         command
             .env("PATH", path.unwrap())
             .env("HOME", self.home.path())
+            .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
             .env("TMPDIR", self.home.path())
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CODEX_HOME")
@@ -116,8 +127,13 @@ impl Fixture {
             .arg("--config")
             .arg(&self.config)
             .env("HOME", self.home.path())
+            .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
             .args(words);
-        command
+        if words.first() == Some(&"enrol") {
+            owner_actor::command(command, Some(&recipe_board_name(self)))
+        } else {
+            command
+        }
     }
 
     fn status(&self) -> Value {
@@ -150,10 +166,40 @@ impl Fixture {
         writeln!(config, "{settings}").unwrap();
     }
 
-    fn start(&self) {
-        // Most recipe fixtures deliberately reuse credentials across processes.
-        // Tests that exercise lead-up run it explicitly.
+    fn start_unclaimed(&self) {
         run(self.owner(&["board", "start", "--detach"]));
+    }
+
+    fn start(&self) {
+        // Recipe callers prove this test session is the lead.
+        self.start_unclaimed();
+        let process: Value =
+            serde_json::from_str(&run(self.owner(&["recipe", "__session-process"]))).unwrap();
+        let status = self.status();
+        if status["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|person| {
+                person["id"] == "lead"
+                    && person["revoked"] == false
+                    && person["claim"]["state"] == "bound"
+                    && person["claim"]["session"]["pid"] == process["pid"]
+                    && person["claim"]["session"]["start_time"] == process["start_time"]
+            })
+        {
+            // Restarting the same board keeps its binding and retained mail.
+            return;
+        }
+        let mut rekey = self.owner(&[
+            "rekey",
+            "lead",
+            "--session",
+            &process["pid"].to_string(),
+            "--out",
+        ]);
+        rekey.arg(self.state.join("lead.handover"));
+        run(rekey);
         run(self.owner(&["channel", "create", "selftest/lead"]));
         self.lead(&[
             "send",
@@ -163,6 +209,19 @@ impl Fixture {
             "Malak lead-up self-test",
         ]);
         self.lead(&["read", "--ack", "selftest/lead"]);
+        wait_for_event("the fixture lead's accepted-claim notice", || {
+            messages(&self.lead(&["read", "--json", "lead"]))
+                .into_iter()
+                .find(|record| {
+                    record["id"].as_str().is_some_and(|id| {
+                        id.starts_with("claim-lead-") && id.ends_with("-accepted")
+                    })
+                })
+        });
+        // Remove only the fixture's accepted-lead setup notice, so the
+        // command under test still starts with an empty lead channel.
+        run(self.owner(&["channel", "remove", "lead"]));
+        run(self.owner(&["channel", "create", "lead"]));
     }
 
     fn worker_start(&self, options: &[&str], worker_command: &[&str]) -> Command {
@@ -187,6 +246,25 @@ impl Fixture {
             .unwrap()
             .into()
     }
+}
+
+fn recipe_board_name(board: &Fixture) -> String {
+    run(board.owner(&["recipe", "__board-name"]))
+        .trim()
+        .to_owned()
+}
+
+fn direct_recipe(script: &Path) -> Command {
+    // Direct fault fixtures retain the dispatcher's per-run permit lifetime.
+    let mut command = Command::new("sh");
+    command
+        .args([
+            "-c",
+            "MALAK_CALLER_RUN=$$; export MALAK_CALLER_RUN; exec \"$@\"",
+            "recipe-fixture-run",
+        ])
+        .arg(script);
+    command
 }
 
 fn output(mut command: Command) -> Output {
@@ -652,7 +730,7 @@ fn unknown_recipe_lists_the_shipped_names() {
 #[test]
 fn a_renamed_cli_runs_its_recipe_with_the_same_executable() {
     let board = Fixture::new();
-    board.start();
+    board.start_unclaimed();
     let running = board.home.path().join("running ' malak");
     fs::copy(MALAK, &running).unwrap();
     let decoy = board.home.path().join("malak");
@@ -666,6 +744,91 @@ fn a_renamed_cli_runs_its_recipe_with_the_same_executable() {
         .arg(&board.config);
 
     assert!(run(command).starts_with("export MALAK_HANDOVER="));
+}
+
+#[test]
+fn demo_refuses_noninteractive_owner_input_before_creating_a_board() {
+    let board = Fixture::new();
+    let command = owner_actor::command(demo_policy_command(&board), None);
+
+    assert_demo_policy_refusal(&board, output(command), "interactive terminal");
+}
+
+#[test]
+fn demo_refuses_empty_confirmation_before_creating_a_board() {
+    let board = Fixture::new();
+    let command = owner_actor::command(demo_policy_command(&board), Some(""));
+
+    assert_demo_policy_refusal(&board, output(command), "confirmation did not match");
+}
+
+#[test]
+fn demo_refuses_declined_confirmation_before_creating_a_board() {
+    let board = Fixture::new();
+    let command = owner_actor::command(demo_policy_command(&board), Some("cancel"));
+
+    assert_demo_policy_refusal(&board, output(command), "confirmation did not match");
+}
+
+#[test]
+fn demo_refuses_a_held_lead_seat_before_creating_a_board() {
+    let board = Fixture::new();
+    board.start();
+
+    assert_demo_policy_refusal(
+        &board,
+        output(demo_policy_command(&board)),
+        "bound lead session",
+    );
+}
+
+#[test]
+fn demo_refuses_a_held_sub_seat_before_creating_a_board() {
+    let board = Fixture::new();
+    board.start();
+    let handover = demo_sub(&board);
+    let mut demo = demo_policy_command(&board);
+    demo.env("MALAK_HANDOVER", handover);
+
+    assert_demo_policy_refusal(&board, output(demo), "sub Seat");
+}
+
+fn demo_sub(board: &Fixture) -> PathBuf {
+    let handover = board.home.path().join("demo-caller");
+    let mut enrol = board.owner(&["enrol", "demo-caller", "--out"]);
+    enrol.arg(&handover);
+    run(owner_actor::command(enrol, Some(BOARD)));
+    handover
+}
+
+fn demo_policy_command(board: &Fixture) -> Command {
+    let mut command = demo_caller_command(board, "claude");
+    configure_demo_agent(board, &mut command, "claude", "#!/bin/sh\nexit 37\n");
+    command.arg("Fixture goal");
+    command
+}
+
+fn assert_demo_policy_refusal(board: &Fixture, result: Output, reason: &str) {
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains(reason),
+        "{result:?}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&result.stdout).contains("The demo runs on its own board"),
+        "{result:?}"
+    );
+    assert!(
+        !fs::read_dir(board.home.path().join(".malak"))
+            .unwrap()
+            .any(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("demo-")
+            })
+    );
 }
 
 #[test]
@@ -827,7 +990,7 @@ fn demo_revokes_its_workers_and_retains_their_reports() {
 
     assert_demo_workers_revoked(&board, 5);
     let status = demo_status(&board);
-    let reports = messages(&demo_lead(&board, &["read", "lead", "--json"]));
+    let reports = demo_reports(&board);
     let workers = demo_workers(&status);
     assert_eq!(reports.len(), 5);
     for worker in workers {
@@ -840,9 +1003,75 @@ fn demo_revokes_its_workers_and_retains_their_reports() {
 }
 
 #[test]
+fn demo_records_lead_tasks_and_owner_launches_for_each_worker() {
+    let board = Fixture::new();
+    run(kept_demo_fixture(&board, "claude", "success"));
+
+    let receipts: Value = serde_json::from_str(
+        &fs::read_to_string(demo_workspace(&board).join("receipts.json")).unwrap(),
+    )
+    .unwrap();
+    let receipts = receipts.as_array().unwrap();
+    assert_eq!(receipts.len(), 5);
+    for receipt in receipts {
+        let task = &receipt["task"];
+        assert_eq!(task["grade"], "proven");
+        assert_eq!(task["kind"], "task");
+        assert_eq!(task["sender"], "lead");
+        assert_eq!(
+            task["channel"],
+            format!("to/{}", receipt["id"].as_str().unwrap())
+        );
+        let launch = &receipt["launch"];
+        assert_eq!(launch["id"], receipt["id"]);
+        assert_eq!(launch["name"], receipt["name"]);
+        assert!(launch["caller"]["participant"].is_null());
+        assert!(launch["caller"]["home_board"].is_null());
+        assert!(launch["caller"]["session"]["pid"].as_u64().is_some());
+        assert!(launch["caller"]["session"]["start_time"].as_u64().is_some());
+        assert_eq!(launch["caller"]["cwd"], board.home.path().to_str().unwrap());
+    }
+}
+
+#[test]
+fn demo_supervisor_cannot_start_workers_with_briefs() {
+    let board = Fixture::new();
+    let mut demo = kept_demo_fixture(&board, "claude", "success");
+    demo.env("MALAK_TEST_DEMO_SUPERVISOR_BRIEF", "1");
+
+    let result = output(demo);
+
+    assert_eq!(result.status.code(), Some(3), "{result:?}");
+    assert!(demo_outcome(&board).contains("0 of 5 delivered"));
+    for number in 1..=5 {
+        let log = fs::read_to_string(demo_workspace(&board).join(format!("worker-{number}.log")))
+            .unwrap();
+        assert!(log.contains("without --brief"), "{log}");
+        assert!(!log.contains("Fixture worker"), "{log}");
+    }
+    assert_demo_workers_revoked(&board, 5);
+}
+
+#[test]
+fn demo_rejects_a_task_receipt_for_another_message() {
+    let board = Fixture::new();
+
+    let result = output(kept_demo_fixture(&board, "claude", "wrong-task-receipt"));
+
+    assert_eq!(result.status.code(), Some(3), "{result:?}");
+    let outcome = demo_outcome(&board);
+    assert!(outcome.contains("5 of 5 delivered"), "{outcome}");
+    assert!(outcome.contains("4 of 5 tasks and launches"), "{outcome}");
+    assert!(
+        outcome.contains("task or launch receipts were missing"),
+        "{outcome}"
+    );
+}
+
+#[test]
 fn demo_does_not_touch_the_existing_bound_board() {
     let board = Fixture::new();
-    board.start();
+    board.start_unclaimed();
     let mut bind = board.owner(&["recipe", "lead-up"]);
     board.recipe_environment(&mut bind);
     run(bind);
@@ -892,10 +1121,7 @@ fn demo_keep_preserves_the_board_and_outcome() {
         stdout.contains(&format!("malak recipe demo --remove {name}")),
         "{stdout}"
     );
-    assert_eq!(
-        messages(&demo_lead(&board, &["read", "lead", "--json"])).len(),
-        5
-    );
+    assert_eq!(demo_reports(&board).len(), 5);
 }
 
 #[test]
@@ -936,7 +1162,7 @@ fn demo_remove_refuses_a_running_board() {
     let mut remove = board.recipe("demo");
     remove.args(["--remove", &name]);
 
-    let result = output(remove);
+    let result = output(owner_actor::command(remove, Some(&name)));
 
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stderr).contains("first with"));
@@ -952,9 +1178,74 @@ fn demo_remove_clears_a_stopped_kept_board() {
     let mut remove = board.recipe("demo");
     remove.args(["--remove", &name]);
 
-    run(remove);
+    run(owner_actor::command(remove, Some(&name)));
 
     assert_demo_removed(&board, &name);
+}
+
+#[test]
+fn demo_remove_requires_an_owner_terminal() {
+    let board = Fixture::new();
+    let stdout = run(kept_demo_fixture(&board, "claude", "success"));
+    let name = demo_name(&stdout);
+    let folder = demo_folder(&board);
+    run(demo_owner(&board, &folder, &["board", "stop"]));
+    let mut remove = board.recipe("demo");
+    remove.args(["--remove", &name]);
+
+    let result = output(owner_actor::command(remove, None));
+
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("interactive terminal"),
+        "{result:?}"
+    );
+    assert!(folder.join("board.toml").is_file());
+}
+
+#[test]
+fn demo_remove_refuses_a_held_lead_seat() {
+    let board = Fixture::new();
+    board.start();
+    let stdout = run(kept_demo_fixture(&board, "claude", "success"));
+    let name = demo_name(&stdout);
+    let folder = demo_folder(&board);
+    run(demo_owner(&board, &folder, &["board", "stop"]));
+    let mut remove = board.recipe("demo");
+    remove.args(["--remove", &name]);
+
+    let result = output(remove);
+
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("bound lead session"),
+        "{result:?}"
+    );
+    assert!(folder.join("board.toml").is_file());
+}
+
+#[test]
+fn demo_remove_refuses_a_held_sub_seat() {
+    let board = Fixture::new();
+    board.start();
+    let handover = demo_sub(&board);
+    let stdout = run(kept_demo_fixture(&board, "claude", "success"));
+    let name = demo_name(&stdout);
+    let folder = demo_folder(&board);
+    run(demo_owner(&board, &folder, &["board", "stop"]));
+    let mut remove = board.recipe("demo");
+    remove
+        .args(["--remove", &name])
+        .env("MALAK_HANDOVER", handover);
+
+    let result = output(remove);
+
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("sub Seat"),
+        "{result:?}"
+    );
+    assert!(folder.join("board.toml").is_file());
 }
 
 #[test]
@@ -1089,10 +1380,7 @@ fn demo_runs_an_accepted_codex_launch_to_completion() {
     let result = output(kept_demo_fixture(&board, "codex", "success"));
     assert_eq!(result.status.code(), Some(0), "{result:?}");
     assert!(demo_outcome(&board).contains("5 of 5 workers reported"));
-    assert_eq!(
-        messages(&demo_lead(&board, &["read", "lead", "--json"])).len(),
-        5
-    );
+    assert_eq!(demo_reports(&board).len(), 5);
 }
 
 #[test]
@@ -1110,7 +1398,7 @@ fn demo_waits_for_the_lead_to_finish() {
     let outcome = workspace.join("outcome.txt");
 
     wait_for_event("demo workers to report", || {
-        (messages(&demo_lead(&board, &["read", "lead", "--json"])).len() >= 5).then_some(())
+        (demo_reports(&board).len() >= 5).then_some(())
     });
     assert!(received.try_recv().is_err());
     assert!(!outcome.exists());
@@ -1143,9 +1431,7 @@ fn demo_stops_the_codex_probe_even_when_it_ignores_termination() {
 fn demo_counts_an_accepted_report_after_its_launcher_is_stopped() {
     let board = Fixture::new();
     board.start();
-    let cat = board.home.path().join("cat");
-    fs::write(&cat, include_str!("fixtures/demo_pause_report.py")).unwrap();
-    fs::set_permissions(cat, fs::Permissions::from_mode(0o700)).unwrap();
+    pause_demo_reporter(&board);
 
     let result = output(kept_demo_fixture(&board, "claude", "pause-report"));
     let outcome = demo_outcome(&board);
@@ -1155,7 +1441,7 @@ fn demo_counts_an_accepted_report_after_its_launcher_is_stopped() {
             .join("report-launcher-paused")
             .is_file()
     );
-    assert!(messages(&demo_lead(&board, &["read", "lead", "--json"])).is_empty());
+    assert!(demo_reports(&board).is_empty());
     for position in 1..=5 {
         let retained: Value = serde_json::from_str(&demo_lead(
             &board,
@@ -1170,6 +1456,35 @@ fn demo_counts_an_accepted_report_after_its_launcher_is_stopped() {
 }
 
 #[test]
+fn demo_rejects_an_unverified_saved_report_link() {
+    let board = Fixture::new();
+    board.start();
+    pause_demo_reporter(&board);
+
+    let result = output(kept_demo_fixture(&board, "claude", "wrong-report-link"));
+
+    assert_eq!(result.status.code(), Some(3), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Unverified report link"),
+        "{result:?}"
+    );
+    assert!(
+        demo_workspace(&board)
+            .join("report-launcher-paused")
+            .is_file()
+    );
+    let outcome = demo_outcome(&board);
+    assert!(outcome.contains("4 of 5 delivered"), "{outcome}");
+    assert!(outcome.contains("4 of 5 workers reported"), "{outcome}");
+}
+
+fn pause_demo_reporter(board: &Fixture) {
+    let cat = board.home.path().join("cat");
+    fs::write(&cat, include_str!("fixtures/demo_pause_report.py")).unwrap();
+    fs::set_permissions(cat, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
 fn demo_excludes_local_receipts_without_board_acceptance() {
     let board = Fixture::new();
     board.start();
@@ -1180,21 +1495,11 @@ fn demo_excludes_local_receipts_without_board_acceptance() {
     )
     .unwrap();
     fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
-    let fixture = demo_fixture(&board, "claude", "receipt-without-send");
-
     // Substitute a test launcher at the process boundary. Its reporter claims
     // it sent a report, while all board queries still use the real CLI.
-    let mut demo = Command::new("python3");
-    demo.current_dir(board.home.path())
-        .envs(
-            fixture
-                .get_envs()
-                .filter_map(|(key, value)| value.map(|v| (key, v))),
-        )
-        .env("MALAK_RECIPE_EXE", launcher)
-        .env("MALAK_TEST_EXE", MALAK)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes/demo.py"))
-        .args(["claude", "Fixture goal", "--keep"]);
+    let mut demo = kept_demo_fixture(&board, "claude", "receipt-without-send");
+    demo.env("MALAK_TEST_DEMO_EXE", launcher)
+        .env("MALAK_TEST_EXE", MALAK);
     let result = output(demo);
 
     assert_eq!(
@@ -1209,7 +1514,7 @@ fn demo_excludes_local_receipts_without_board_acceptance() {
         5,
         "{result:?}"
     );
-    assert!(messages(&demo_lead(&board, &["read", "lead", "--json"])).is_empty());
+    assert!(demo_reports(&board).is_empty());
     let outcome = demo_outcome(&board);
     assert!(
         outcome.contains("Demo stopped because worker reports were missing."),
@@ -1229,10 +1534,7 @@ fn demo_writes_its_outcome_when_a_worker_report_is_refused() {
     assert!(recorded.contains("Demo exit  3"), "{recorded}");
     assert!(recorded.contains("4 of 5 workers reported"), "{recorded}");
     assert!(recorded.contains("4 of 5 delivered"), "{recorded}");
-    assert_eq!(
-        messages(&demo_lead(&board, &["read", "lead", "--json"])).len(),
-        4
-    );
+    assert_eq!(demo_reports(&board).len(), 4);
     assert_demo_workers_revoked(&board, 5);
 }
 
@@ -1268,7 +1570,46 @@ fn demo_stops_a_worker_waiting_for_an_answer_after_the_lead_exits() {
     assert!(outcome.contains("Lead exit  29"), "{outcome}");
     assert!(outcome.contains("Demo exit  29"), "{outcome}");
     assert!(outcome.contains("4 of 5 workers reported"), "{outcome}");
-    assert!(outcome.contains("4 of 5 delivered"), "{outcome}");
+    // Detached launchers can report their terminated agent during the cleanup
+    // grace. Count a fifth delivery only with the waiter's exact proven report;
+    // cleanup can also end before that authenticated receipt is saved.
+    if outcome.contains("5 of 5 delivered") {
+        let workers: Value =
+            serde_json::from_str(&fs::read_to_string(workspace.join("workers.json")).unwrap())
+                .unwrap();
+        let waiter = workers[0]["id"].as_str().unwrap();
+        let launch: Value = serde_json::from_str(
+            &fs::read_to_string(
+                demo_folder(&board)
+                    .join("state/launches")
+                    .join(format!("{waiter}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let receipt = &launch["report_receipt"];
+        let report: Value = serde_json::from_str(&demo_lead(
+            &board,
+            &["get", "--json", "lead", &receipt["position"].to_string()],
+        ))
+        .unwrap();
+        assert_eq!(report["grade"], "proven");
+        assert_eq!(report["kind"], "report");
+        assert_eq!(report["sender"], waiter);
+        for field in ["id", "creation", "position"] {
+            assert_eq!(report[field], receipt[field]);
+        }
+        let code = launch["last_exit_status"].as_i64().unwrap();
+        assert_ne!(code, 0);
+        let text = report["text"].as_str().unwrap();
+        assert!(
+            text == format!("Worker exited without a result (exit status {code}).")
+                || text.starts_with(&format!("Worker exit status: {code}\n\n")),
+            "{report}"
+        );
+    } else {
+        assert!(outcome.contains("4 of 5 delivered"), "{outcome}");
+    }
     assert_eq!(
         messages(&demo_lead(&board, &["read", "questions", "--json"])).len(),
         1
@@ -1459,7 +1800,7 @@ fn demo_owner(board: &Fixture, folder: &Path, args: &[&str]) -> Command {
         .arg(folder.join("board.toml"))
         .env("HOME", board.home.path())
         .args(args);
-    command
+    owner_actor::command(command, Some(folder.file_name().unwrap().to_str().unwrap()))
 }
 
 fn demo_status(board: &Fixture) -> Value {
@@ -1470,6 +1811,26 @@ fn demo_status(board: &Fixture) -> Value {
 fn demo_lead(board: &Fixture, args: &[&str]) -> String {
     let handover = demo_folder(board).join("state/lead.handover");
     run(participant_command(&handover, args))
+}
+
+fn demo_reports(board: &Fixture) -> Vec<Value> {
+    let (reports, notices): (Vec<_>, Vec<_>) =
+        messages(&demo_lead(board, &["read", "lead", "--json"]))
+            .into_iter()
+            .partition(|message| message["kind"] == "report");
+    let status = demo_status(board);
+    let reader = participant(&status, "owner-reader")["id"].as_str().unwrap();
+    assert!(notices.len() <= 1, "{notices:?}");
+    for notice in notices {
+        assert_eq!(notice["sender"], "malakowner", "{notice}");
+        assert_eq!(notice["grade"], "proven", "{notice}");
+        let id = notice["id"].as_str().unwrap();
+        assert!(
+            id.starts_with(&format!("claim-{reader}-")) && id.ends_with("-accepted"),
+            "{notice}"
+        );
+    }
+    reports
 }
 
 fn find_demo_workspace(board: &Fixture) -> Option<PathBuf> {
@@ -1618,6 +1979,17 @@ fn assert_demo_handovers_removed(board: &Fixture) {
                     || !entry.path().join("handover").exists()
             })
     );
+    let status = demo_status(board);
+    assert_eq!(participant(&status, "owner-reader")["revoked"], true);
+    assert!(
+        fs::read_dir(board.home.path().join(".malak"))
+            .unwrap()
+            .all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".caller-"))
+    );
 }
 
 fn demo_fixture(board: &Fixture, tool: &str, mode: &str) -> Command {
@@ -1663,7 +2035,7 @@ fn assert_demo_worker_outcome(
         recorded.contains(&format!("Demo exit  {expected_exit}")),
         "{recorded}"
     );
-    let reports = messages(&demo_lead(&board, &["read", "lead", "--json"]));
+    let reports = demo_reports(&board);
     assert_eq!(reports.len(), 5);
     for report in reports {
         let text = report["text"].as_str().unwrap();
@@ -1685,6 +2057,11 @@ fn demo_with_claude(board: &Fixture, script: &str) -> Command {
 }
 
 fn demo_command(board: &Fixture, tool: &str) -> Command {
+    owner_actor::command(demo_caller_command(board, tool), Some("start demo"))
+}
+
+fn demo_caller_command(board: &Fixture, tool: &str) -> Command {
+    private_demo_root(board);
     let path = env::var_os("PATH").unwrap();
     let path = env::join_paths(
         std::iter::once(board.home.path().to_owned()).chain(env::split_paths(&path)),
@@ -1693,6 +2070,14 @@ fn demo_command(board: &Fixture, tool: &str) -> Command {
     let mut command = board.recipe("demo");
     command.arg(tool).env("PATH", path);
     command
+}
+
+fn private_demo_root(board: &Fixture) {
+    fs::set_permissions(
+        board.home.path().join(".malak"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
 }
 
 fn configure_demo_agent(board: &Fixture, demo: &mut Command, tool: &str, script: &str) {
@@ -2685,7 +3070,7 @@ fn worker_start_stops_before_launch_when_the_hook_probe_fails() {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes/worker-start");
     let hook_state = board.home.path().join("hooks");
     fs::create_dir(&hook_state).unwrap();
-    let mut command = Command::new(script);
+    let mut command = direct_recipe(&script);
     board.recipe_environment(&mut command);
     command
         .current_dir(board.home.path())
