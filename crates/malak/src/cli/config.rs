@@ -42,6 +42,8 @@ pub(super) struct Board {
     pub caller_policy: super::caller_policy::Options,
     #[serde(default)]
     pub mailbox: super::mailbox::reader::Options,
+    #[serde(default)]
+    pub rail_sync: super::org::lifecycle::Options,
 }
 
 #[derive(Deserialize)]

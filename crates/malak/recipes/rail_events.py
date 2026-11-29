@@ -230,6 +230,8 @@ def replay_finished(config, subject, link, handover=None):
     channel = board.channel_status(board.board_status(config), "rail")
     import org_state
     with org_state.publication(config, channel["floor"] if channel else 1) as published:
+        if published.contains("finished", link):
+            return None
         if channel:
             for position in range(channel["floor"], channel["head"]):
                 previous = board.get_message("rail", str(position), config=config, handover=credential, allow_missing=True)
@@ -245,8 +247,6 @@ def replay_finished(config, subject, link, handover=None):
                     published.save()
                     return {"id": previous["id"], "creation": previous["creation"],
                             "position": previous["position"], "durability": previous["durability"], "duplicate": True}
-        if published.contains("finished", link):
-            return None
         receipt = emit(config, "finished", subject, link, handover=credential)
         published.remember("finished", link)
         published.save()

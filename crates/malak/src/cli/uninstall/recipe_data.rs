@@ -88,7 +88,9 @@ impl Folder {
                 | "roster.lock"
                 | "switch.json"
                 | "rail-published.json"
-                | "rail-published.lock",
+                | "rail-published.lock"
+                | "rail-sync.json"
+                | "rail-sync.tmp",
             ) => Some(Kind::PrivateFile),
             (Self::Organisation, name)
                 if organisation_handover(name) || HandoverTarget::manages_temporary(name) =>

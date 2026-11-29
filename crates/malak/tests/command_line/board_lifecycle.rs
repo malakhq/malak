@@ -561,7 +561,13 @@ fn uninstall_removes_policy_records_and_preserves_neighbouring_owner_notes() {
         fs::create_dir(&path).unwrap();
         fs::set_permissions(path, Permissions::from_mode(0o700)).unwrap();
     }
-    let managed = [permit.as_str(), candidate.as_str(), "org/roster.json"];
+    let managed = [
+        permit.as_str(),
+        candidate.as_str(),
+        "org/roster.json",
+        "org/rail-sync.json",
+        "org/rail-sync.tmp",
+    ];
     let notes = [
         "caller-permits/notes.json",
         "org/notes.handover",
