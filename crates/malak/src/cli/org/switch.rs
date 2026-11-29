@@ -1,14 +1,15 @@
 //! Local switch provenance and the old-session explanation; no core changes.
 
-use super::{records, seats, typed};
+use super::{
+    lifecycle::cursor::{Cursor, ramp_key},
+    records, seats, typed,
+};
 use crate::cli::{
-    config::{Config, io_error},
     owner, owner_commands,
     participant::{self, Session},
 };
 use malak::{Error, Kind};
 use malak_fs::Directory;
-use nix::fcntl::OFlag;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -58,7 +59,14 @@ pub(in crate::cli) fn moved(config: Option<PathBuf>) -> Option<Error> {
 
 /// The owner cannot send as another session. The new lead's own first command
 /// or watcher publishes this once from the saved current switch fingerprint.
-pub(in crate::cli) fn publish(config: &Path, session: &mut Session) -> Result<(), Error> {
+pub(super) fn publish(
+    config: &Path,
+    session: &mut Session,
+    snapshot: &Value,
+    cursor: &mut Cursor,
+    ramp_limit: usize,
+    folder: &Directory,
+) -> Result<(), Error> {
     let Some(roster) = seats::load(config)? else {
         return Ok(());
     };
@@ -78,17 +86,8 @@ pub(in crate::cli) fn publish(config: &Path, session: &mut Session) -> Result<()
     {
         return Ok(());
     }
-    let settings = Config::read(Some(config.to_owned()))?.board;
-    let folder = Directory::open(&settings.state)
-        .and_then(|root| root.child("org".as_ref()))
-        .map_err(io_error)?;
-    let lock = folder
-        .open_file("switch-rail.lock", OFlag::O_RDWR | OFlag::O_CREAT)
-        .map_err(io_error)?;
-    if lock.try_lock().is_err() {
-        return Ok(());
-    }
-    let mut status = owner_commands::status(&mut owner(Some(config.to_owned()))?, &[])?;
+    // The lifecycle caller holds rail-published.lock across catch-up and writes.
+    let mut status = snapshot.clone();
     if !status["participants"]
         .as_array()
         .into_iter()
@@ -98,15 +97,46 @@ pub(in crate::cli) fn publish(config: &Path, session: &mut Session) -> Result<()
         return Ok(());
     }
     let id = format!("top-switch-{fingerprint}");
-    let messages = records::retained(config, session, &["rail"])?;
     let board = seats::home_label(config)?.0;
-    if retirement(config, session, top, &board, fingerprint, &messages)? {
+    let mut ramp_limit = ramp_limit;
+    if top.get("retirement").is_some()
+        && !cursor
+            .switches
+            .contains(&format!("top-retired-{fingerprint}"))
+    {
+        let remaining = cursor.remaining_budget();
+        if remaining < 4 {
+            return Ok(());
+        }
+        ramp_limit = ramp_limit.min(remaining.saturating_sub(4) as usize);
+        let recent = status["channels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|channel| channel["name"] == "top/ramp")
+            .map_or(0, |channel| {
+                channel["head"]
+                    .as_u64()
+                    .unwrap_or(1)
+                    .saturating_sub(channel["floor"].as_u64().unwrap_or(1))
+            })
+            .min(ramp_limit as u64);
+        if !cursor.charge(folder, recent.saturating_add(3))? {
+            return Ok(());
+        }
+    }
+    if retirement(
+        session,
+        top,
+        &board,
+        fingerprint,
+        &status,
+        cursor,
+        ramp_limit,
+    )? {
         status = owner_commands::status(&mut owner(Some(config.to_owned()))?, &[])?;
     }
-    if messages
-        .iter()
-        .any(|record| record["id"] == id && typed::fields(record, "rail", "lead").is_some())
-    {
+    if cursor.switches.contains(&id) {
         return Ok(());
     }
     let channel = status["channels"]
@@ -122,9 +152,12 @@ pub(in crate::cli) fn publish(config: &Path, session: &mut Session) -> Result<()
         "Type: rail\nEvent: top lead switched\nSubject: {}\nLink: {link}\n",
         top["name"].as_str().unwrap_or("top lead")
     );
+    if !cursor.charge(folder, 1)? {
+        return Ok(());
+    }
     participant::Command::Send {
         channel: "rail".into(),
-        id: Some(id),
+        id: Some(id.clone()),
         kind: Kind::Note,
         reply_to: Vec::new(),
         content_type: None,
@@ -134,6 +167,7 @@ pub(in crate::cli) fn publish(config: &Path, session: &mut Session) -> Result<()
         body: None,
     }
     .execute_tool(session, Some(body.into_bytes()))?;
+    cursor.switches.push(id);
     Ok(())
 }
 
@@ -153,30 +187,60 @@ fn note(session: &mut Session, channel: &str, id: String, body: String) -> Resul
 }
 
 fn retirement(
-    config: &Path,
     session: &mut Session,
     top: &Value,
     board: &str,
     fingerprint: &str,
-    rail: &[Value],
+    status: &Value,
+    cursor: &mut Cursor,
+    ramp_limit: usize,
 ) -> Result<bool, Error> {
     let Some(retirement) = top.get("retirement") else {
         return Ok(false);
     };
+    let expected = format!("Type: ramp\nStep: interrupted switch superseded\n\n{retirement}");
+    let hash = ramp_key(top["ramp_id"].as_str().unwrap_or(""), &expected);
     let id = format!("top-retired-{fingerprint}");
-    if rail
-        .iter()
-        .any(|record| record["id"] == id && typed::fields(record, "rail", "lead").is_some())
-    {
+    if cursor.switches.contains(&id) {
+        cursor.ramps.remove(&hash);
         return Ok(false);
     }
-    let expected = format!("Type: ramp\nStep: interrupted switch superseded\n\n{retirement}");
-    let ramp = records::retained(config, session, &["top/ramp"])?;
-    let source = if let Some(record) = ramp.iter().find(|record| {
+    let matches = |record: &Value| {
         record["sender"] == top["ramp_id"]
             && record["grade"] == "proven"
             && typed::text(record) == expected
-    }) {
+    };
+    let mut original = None;
+    if let Some(source) = cursor.ramps.get(&hash)
+        && let (Some(creation), Some(position)) =
+            (source["creation"].as_str(), source["position"].as_u64())
+    {
+        original = records::at_creation(session, "top/ramp", creation, position)?
+            .filter(|record| record["id"] == source["id"] && matches(record));
+    }
+    if original.is_none()
+        && let Some(channel) = status["channels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|channel| channel["name"] == "top/ramp")
+    {
+        let head = channel["head"].as_u64().unwrap_or(1);
+        let floor = channel["floor"]
+            .as_u64()
+            .unwrap_or(1)
+            .max(head.saturating_sub(ramp_limit as u64));
+        if let Some(creation) = channel["creation"].as_str() {
+            for position in floor..head {
+                let record = records::at_creation(session, "top/ramp", creation, position)?;
+                if record.as_ref().is_some_and(matches) {
+                    original = record;
+                    break;
+                }
+            }
+        }
+    }
+    let source = if let Some(record) = original {
         json!({"creation":record["creation"],"position":record["position"]})
     } else {
         note(
@@ -192,6 +256,8 @@ fn retirement(
         retirement["candidate"].as_str().unwrap_or("candidate"),
         retirement["retired_by"]
     );
-    note(session, "rail", id, body)?;
+    note(session, "rail", id.clone(), body)?;
+    cursor.switches.push(id);
+    cursor.ramps.remove(&hash);
     Ok(true)
 }

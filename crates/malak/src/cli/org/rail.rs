@@ -8,6 +8,10 @@ use std::collections::{HashMap, HashSet};
 mod dependencies;
 pub(in crate::cli) use dependencies::{open_waits, read as reader_projection};
 
+pub(super) fn valid_link(link: &Value) -> bool {
+    dependencies::valid(link)
+}
+
 const EVENTS: &[&str] = &[
     "started",
     "finished",

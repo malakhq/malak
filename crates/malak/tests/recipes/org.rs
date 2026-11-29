@@ -673,9 +673,13 @@ pub(super) fn bind_top_fixture(board: &Fixture) {
 }
 
 fn completed_worker(board: &Fixture) {
+    completed_named_worker(board, "alice");
+}
+
+fn completed_named_worker(board: &Fixture, name: &str) {
     let brief = board.home.path().join("brief");
     fs::write(&brief, "Check delayed lifecycle publication.").unwrap();
-    let mut start = board.owner(&["recipe", "worker-start", "alice", "--no-watcher", "--brief"]);
+    let mut start = board.owner(&["recipe", "worker-start", name, "--no-watcher", "--brief"]);
     board.recipe_environment(&mut start);
     start.arg(brief).args([
         "--",
@@ -684,6 +688,54 @@ fn completed_worker(board: &Fixture) {
         "malak read --ack \"$MALAK_TASK_INBOX\"; echo completed result",
     ]);
     run(start);
+}
+
+#[test]
+fn lifecycle_sync_call_cost_does_not_grow_with_retained_history() {
+    let mut measured = Vec::new();
+    for history in [10, 100, 1_000] {
+        let board = bound_chief();
+        for name in ["alice", "bob", "carol"] {
+            completed_named_worker(&board, name);
+        }
+        let roster = board.state.join("org/roster.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(&roster).unwrap()).unwrap();
+        value["top_lead"] = json!({"name":"test top", "fingerprint":participant(&board.status(), "lead")["fingerprint"]});
+        fs::write(roster, serde_json::to_vec(&value).unwrap()).unwrap();
+        retained::seed(&board.state.join("lead.handover"), "lead", history / 2);
+        retained::seed(&board.state.join("lead.handover"), "rail", history / 2);
+        let tick = || {
+            let mut command = board.owner(&["send", "selftest/lead", "sync tick"]);
+            board.recipe_environment(&mut command);
+            run(command);
+        };
+        for _ in 0..20 {
+            tick();
+            let saved: Value =
+                serde_json::from_slice(&fs::read(board.state.join("org/rail-sync.json")).unwrap())
+                    .unwrap();
+            if board.status()["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|channel| {
+                    matches!(channel["name"].as_str(), Some("lead" | "rail" | "top/ramp"))
+                })
+                .all(|channel| {
+                    saved["channels"][channel["name"].as_str().unwrap()]["next"] == channel["head"]
+                })
+            {
+                break;
+            }
+        }
+        let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+        tick();
+        // Exclude the requested SEND, leaving only automatic lifecycle sync.
+        let calls = counter.calls() - 1;
+        eprintln!("retained={history}, workers=3, new=0, sync_calls={calls}");
+        measured.push(calls);
+    }
+    assert!(measured.iter().all(|calls| *calls <= 16), "{measured:?}");
 }
 
 fn rail_snapshot(board: &Fixture) -> (Value, String) {
@@ -1030,3 +1082,6 @@ fn a_named_leads_command_publishes_without_a_default_board() {
     run(command);
     assert_eq!(rail_head(&board), 3);
 }
+
+#[path = "rail_sync.rs"]
+mod rail_sync;

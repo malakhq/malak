@@ -1635,6 +1635,39 @@ covers the complete encoded brief, including its title and replacement link.
 
 ### Organisation settings
 
+Lifecycle publication keeps private catch-up positions in
+`state/org/rail-sync.json`, under the same lock as `rail-published.json` and
+`org trim`. Each lead sync reads only new `lead`, `rail` and `top/ramp` positions.
+Missing, invalid or foreign state, or a new board run, rebuilds the positions
+once from retained messages. The existing publication ledger still prevents
+trimmed lifecycle notes from returning. No message bodies or private keys are
+stored in the catch-up file.
+
+The board's `board.toml` controls the retirement-source reference budget:
+
+```toml
+[board.rail_sync]
+ramp_source_limit = 1000
+catchup_batch = 200
+```
+
+`ramp_source_limit` is a positive integer, default `1000`. It caps saved ramp
+source references and a missing-reference fallback to that many recent
+`top/ramp` positions. A source is indexed by a hash of its proven sender and
+text; the new top lead verifies the original through its own GET. Completing
+the switch removes its source reference. Ordinary publication uses the saved
+positions and does not repeat that fallback.
+
+`catchup_batch` is a positive integer, default `200`: the maximum new positions
+read by one publication sync. Each completed batch saves its positions and
+authenticated source references atomically. Cold/rebuild scans catch up with
+rail publication history before publishing old lead sources. Retries continue
+from the last completed batch. Durable rolling reservations limit catch-up and
+publication work to half the CLI board's lead allowance (3,000 of 6,000 calls
+per minute), leaving room for ordinary commands. Unused worst-case reservations
+expire after a minute; a pending batch resumes on a later command or watcher
+tick. Unreadable budget history conservatively waits one window before rebuilding.
+
 Edit the top board's owner-only `state/org/roster.json` locally. Omitted new
 settings retain these shipped defaults. The same file already holds rail and
 pulse timing and the `calls` settings. No cloud connection is required.

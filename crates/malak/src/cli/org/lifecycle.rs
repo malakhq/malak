@@ -12,7 +12,25 @@ use nix::{fcntl::OFlag, unistd::geteuid};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+mod budget;
+pub(super) mod cursor;
 pub(in crate::cli) mod state;
+
+#[derive(serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(in crate::cli) struct Options {
+    pub catchup_batch: std::num::NonZeroUsize,
+    pub ramp_source_limit: std::num::NonZeroUsize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            catchup_batch: std::num::NonZeroUsize::new(200).unwrap(),
+            ramp_source_limit: std::num::NonZeroUsize::new(1_000).unwrap(),
+        }
+    }
+}
 
 static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -82,14 +100,7 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
     if !handover.id().is_lead() {
         return Ok(None);
     }
-    super::switch::publish(config, session)?;
     let settings = Config::read(Some(config.to_owned()))?.board;
-    let launches =
-        match Directory::open(&settings.state).and_then(|root| root.child("launches".as_ref())) {
-            Ok(folder) => folder,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_error(error)),
-        };
     let status = owner_commands::status(&mut owner(Some(config.to_owned()))?, &[])?;
     let people = status["participants"]
         .as_array()
@@ -117,12 +128,60 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
+    let mut cursor = cursor::Cursor::load(
+        state.folder(),
+        pin.clone(),
+        status["run"]
+            .as_str()
+            .ok_or_else(|| Error::unavailable("board has no run"))?,
+        state.fresh(),
+    );
+    let batch = cursor.reserve_batch(
+        state.folder(),
+        &status,
+        settings.rail_sync.catchup_batch.get(),
+    )?;
+    let mut messages = cursor.read(session, &status, batch)?;
+    let ramp_limit = settings.rail_sync.ramp_source_limit.get();
+    cursor.remember_ramps(&messages, ramp_limit);
+    let board = super::seats::home_label(config)?.0;
+    remember_rail(session, &board, &mut state, &mut messages)?;
+    cursor.remember_sources(&messages);
+    cursor.remember_switches(&messages);
+    // Every fetched source now has a durable authenticated reference, and all
+    // fetched rail notes have rebuilt publication memory. Effects can retry
+    // from these references even after advancing this batch's positions.
+    cursor.save(state.folder())?;
+    if !cursor.rail_ready(&status) {
+        return Ok(None);
+    }
+    super::switch::publish(
+        config,
+        session,
+        &status,
+        &mut cursor,
+        ramp_limit,
+        state.folder(),
+    )?;
+    let launches =
+        match Directory::open(&settings.state).and_then(|root| root.child("launches".as_ref())) {
+            Ok(folder) => Some(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io_error(error)),
+        };
     let mut workers = Vec::new();
-    for person in people.iter().filter(|person| person["id"] != "lead") {
+    for person in people
+        .iter()
+        .filter(|person| person["id"] != "lead" && launches.is_some())
+    {
         let Some(id) = person["id"].as_str() else {
             continue;
         };
-        let file = match launches.open_file(format!("{id}.json").as_ref(), OFlag::O_RDONLY) {
+        let file = match launches
+            .as_ref()
+            .unwrap()
+            .open_file(format!("{id}.json").as_ref(), OFlag::O_RDONLY)
+        {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(io_error(error)),
@@ -134,44 +193,22 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
             workers.push((person, evidence));
         }
     }
-    if workers.is_empty() {
-        return Ok(None);
-    }
-    let board = super::seats::home_label(config)?.0;
-    let messages = records::retained(config, session, &["lead", "rail"])?;
-    let mut published: Vec<_> = super::rail::retained_projection(&board, &messages)
-        .into_iter()
-        .filter(|event| {
-            event["type"] == "rail"
-                && matches!(event["event"].as_str(), Some("started" | "finished"))
-        })
-        .map(|event| {
-            (
-                event["event"].as_str().unwrap().to_owned(),
-                event["link"].clone(),
-            )
-        })
-        .collect();
-    let mut changed = false;
-    for (event, link) in &published {
-        changed |= state.remember(event, link);
-    }
-    if changed {
-        state.save()?;
+    for fact in cursor.pending_sources(&status, &board, &state) {
+        if !messages.iter().any(|original| {
+            original["channel"] == fact["channel"]
+                && original["creation"] == fact["creation"]
+                && original["position"] == fact["position"]
+        }) {
+            messages.push(fact);
+        }
     }
     let mut pending = Vec::new();
     for (person, evidence) in &workers {
         let id = person["id"].as_str().unwrap();
-        for fact in messages
-            .iter()
-            .filter(|record| record["channel"] == "lead" && record["grade"] == "proven")
-        {
-            let accepted = fact["sender"] == "malakowner"
-                && fact["kind"] == "note"
-                && fact["id"].as_str().is_some_and(|notice| {
-                    let notice = notice.strip_prefix("malak:").unwrap_or(notice);
-                    notice.starts_with(&format!("claim-{id}-")) && notice.ends_with("-accepted")
-                });
+        for fact in messages.iter().filter(|record| {
+            record["channel"] == "lead" && record["grade"] == "proven" && cursor.processed(record)
+        }) {
+            let accepted = accepted_worker(fact).as_deref() == Some(id);
             let finished = fact["sender"] == id
                 && fact["kind"] == "report"
                 && ["report", "last_report"]
@@ -202,11 +239,7 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
     pending.sort_by_key(|(_, _, fact, _)| fact["position"].as_u64());
     for (event, person, fact, evidence) in pending {
         let link = json!([board, "lead", fact["creation"], fact["position"]]);
-        if state.contains(event, &link)
-            || published
-                .iter()
-                .any(|(kind, old)| kind == event && old == &link)
-        {
+        if state.contains(event, &link) {
             continue;
         }
         let subject = person["name"]
@@ -224,6 +257,9 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
             fact["creation"].as_str().unwrap(),
             fact["position"]
         );
+        if !cursor.charge(state.folder(), 1)? {
+            break;
+        }
         Command::Send {
             channel: "rail".into(),
             id: Some(identifier),
@@ -238,10 +274,115 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
         .execute_tool(session, Some(body.into_bytes()))?;
         state.remember(event, &link);
         state.save()?;
-        published.push((event.to_owned(), link));
     }
 
+    cursor.pending_sources(&status, &board, &state);
+    cursor.save(state.folder())?;
     Ok(None)
+}
+
+fn fetch_source(
+    session: &mut Session,
+    messages: &mut Vec<Value>,
+    source: &Value,
+) -> Result<(), Error> {
+    let (Some(creation), Some(position)) =
+        (source["creation"].as_str(), source["position"].as_u64())
+    else {
+        return Ok(());
+    };
+    if !messages.iter().any(|fact| {
+        fact["channel"] == "lead" && fact["creation"] == creation && fact["position"] == position
+    }) && let Some(fact) = records::at_creation(session, "lead", creation, position)?
+    {
+        messages.push(fact);
+    }
+    Ok(())
+}
+
+fn accepted_id(notice: &str, id: &str) -> bool {
+    let notice = notice.strip_prefix("malak:").unwrap_or(notice);
+    notice.starts_with(&format!("claim-{id}-")) && notice.ends_with("-accepted")
+}
+
+fn accepted_worker(fact: &Value) -> Option<String> {
+    if fact["channel"] != "lead"
+        || fact["grade"] != "proven"
+        || fact["sender"] != "malakowner"
+        || fact["kind"] != "note"
+    {
+        return None;
+    }
+    let notice = fact["id"].as_str()?;
+    let id = notice
+        .strip_prefix("malak:")
+        .unwrap_or(notice)
+        .strip_prefix("claim-")?
+        .split_once('-')?
+        .0;
+    (id.parse::<malak::ParticipantId>().is_ok() && id != "lead" && accepted_id(notice, id))
+        .then(|| id.to_owned())
+}
+
+fn remember_rail(
+    session: &mut Session,
+    board: &str,
+    state: &mut state::State,
+    messages: &mut Vec<Value>,
+) -> Result<(), Error> {
+    let rails: Vec<_> = messages
+        .iter()
+        .filter(|fact| fact["channel"] == "rail")
+        .cloned()
+        .collect();
+    let mut changed = false;
+    for rail in rails {
+        let Some(fields) = super::typed::fields(&rail, "rail", "lead") else {
+            continue;
+        };
+        let Some(event) = fields
+            .get("Event")
+            .filter(|event| matches!(event.as_str(), "started" | "finished"))
+        else {
+            continue;
+        };
+        let Some(link) = fields
+            .get("Link")
+            .and_then(|link| serde_json::from_str::<Value>(link).ok())
+        else {
+            continue;
+        };
+        if !super::rail::valid_link(&link)
+            || link[0] != board
+            || link[1] != "lead"
+            || state.contains(event, &link)
+        {
+            continue;
+        }
+        let source = json!({"creation":link[2],"position":link[3]});
+        fetch_source(session, messages, &source)?;
+        let mut projection = vec![rail];
+        projection.extend(
+            messages
+                .iter()
+                .filter(|fact| {
+                    fact["channel"] == link[1]
+                        && fact["creation"] == link[2]
+                        && fact["position"] == link[3]
+                })
+                .cloned(),
+        );
+        if super::rail::retained_projection(board, &projection)
+            .iter()
+            .any(|item| item["type"] == "rail")
+        {
+            changed |= state.remember(event, &link);
+        }
+    }
+    if changed {
+        state.save()?;
+    }
+    Ok(())
 }
 
 fn matches_reference(fact: &Value, reference: &Value) -> bool {

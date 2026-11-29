@@ -129,7 +129,11 @@ impl Board {
             .unwrap();
         let mut holder = Holder(process);
         let deadline = Instant::now() + Duration::from_secs(60);
-        while !ready.exists() {
+        // fs::write creates the file before filling it. Readiness includes the
+        // complete reader ID, so a crash test cannot kill its writer too soon.
+        while !fs::read_to_string(&ready)
+            .is_ok_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        {
             assert!(
                 holder.0.try_wait().unwrap().is_none(),
                 "reader holder exited before readiness"
