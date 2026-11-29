@@ -525,6 +525,10 @@ a guest enrolled with `lead:send` only. The guest keeps its ID and handover and
 can read replies already in its inbox. When access is no longer needed, the owner runs
 `malak --board review revoke team-to-review`.
 
+When that guest's prior session has ended or been released, the recipe uses
+explicit REISSUE with the requested session and exact guest grant. It keeps the
+recorded ID and replaces the key. A fresh ENROL cannot silently reuse it.
+
 ### The agent's mailbox
 
 With the agent's own `MALAK_HANDOVER`, the full view opens with a boxed
@@ -600,8 +604,11 @@ re-issued handover.
 
 After a restart, run `malak --board team recipe adopt researcher` again and
 choose the new session once the previous claim is ended or released. Paste
-the new instructions. The worker keeps its inbox and its grants unless you
-provide new `--grant` rules. `malak recipe workers researcher` and the
+the new instructions. The recipe uses explicit `REISSUE`: the worker keeps its
+ID and inbox, and receives the usual worker grants plus only the `--grant`
+rules in this request. Old extra rules are removed. Fresh `enrol` refuses an
+ended or released name and names `malak reissue` as the explicit operation.
+`malak recipe workers researcher` and the
 mailbox label the worker `adopted (no launcher)` and show its claim history.
 When a session has ended, `recipe workers` adds a `Re-issue` line with the
 command for that worker (`recipe adopt NAME` for an adopted one,

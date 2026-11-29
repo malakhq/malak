@@ -58,7 +58,10 @@ def ensure_guest(config, name, handover, session, defer_reader_grant=False):
                 board.malak("--config", config, "channel", "create", inbox)
             claim = active.get("claim")
             if claim is not None and claim["state"] in ("released", "ended"):
-                board.enrol_lead_sender(config, name, handover, "--session", str(session), "--reader-seat")
+                board.malak("--config", config, "reissue", participant,
+                            "--fingerprint", active["fingerprint"], "--out", handover,
+                            "--session", str(session), "--grant", "lead:send",
+                            "--grant", f"{inbox}:read,get,ack")
             if grant == current:
                 return participant, inbox
 

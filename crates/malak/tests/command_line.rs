@@ -108,7 +108,7 @@ impl Fixture {
             .env("HOME", self.socket.path())
             .env("MALAK_BOARD_HOME", self.socket.path().join(".malak"))
             .args(words);
-        if words.first() == Some(&"enrol") {
+        if matches!(words.first(), Some(&"enrol" | &"reissue")) {
             let name = crate_board_name(&self.config);
             owner_actor::command(command, Some(&name))
         } else {

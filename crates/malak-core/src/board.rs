@@ -439,6 +439,11 @@ impl Handle {
     ) -> Result<Receipt, Error> {
         let board = &self.board;
         let mut content = request.validate(&board.limits, self.grade())?;
+        if content.id.as_str().starts_with("malak:") || content.id.as_str().starts_with("claim-") {
+            return Err(Error::refused(
+                "message ID namespace is reserved for board lifecycle and notice messages (malak: and claim-)",
+            ));
+        }
         {
             let table = board.table.check();
             content.channel = table
@@ -471,6 +476,29 @@ impl Handle {
 
 impl Board {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn generated_message_id(
+        &self,
+        channel: &ChannelName,
+        sender: &ParticipantId,
+        legacy: &str,
+        current: String,
+    ) -> Result<String, Error> {
+        let channel = self.table.check().channels.get(channel).cloned();
+        if let Some(channel) = channel {
+            let deadline = Instant::now() + STORE_WAIT;
+            let history = channel
+                .history
+                .try_lock_arc_until(deadline)
+                .ok_or_else(|| Error::unavailable("board notice retry history is busy"))?;
+            let history = self.ready_history(&channel, history, deadline)?;
+            if history.has_retry(sender, &legacy.parse()?) {
+                return Ok(legacy.to_owned());
+            }
+        }
+        Ok(current)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn post_upgrade_notice(
         &self,
         run: CreationId,
@@ -498,7 +526,7 @@ impl Board {
         }
         let changelog = self.upgrade_changelog.get().copied().unwrap_or_default();
         let body = upgrade_notice::message(previous, installed, changelog, entry);
-        let id = run.to_string();
+        let trace = run.to_string();
         let sender = RecordSender {
             // Enrolments only draw 32-character IDs.
             id: &upgrade_notice::SENDER_ID
@@ -509,8 +537,14 @@ impl Board {
             peer: Some(peer),
             agent_session_id: None,
         };
+        let id = self.generated_message_id(
+            &"lead".parse()?,
+            sender.id,
+            &trace,
+            format!("malak:upgrade:{run}"),
+        )?;
         let mut request = SendRequest::note("lead", &id, body.as_bytes());
-        let headers = [("trace", crate::HeaderValue::Text(&id))];
+        let headers = [("trace", crate::HeaderValue::Text(&trace))];
         request.headers = &headers;
         let content = request.validate(&self.limits, sender.grade)?;
         self.persist_send(content, sender, |name| {

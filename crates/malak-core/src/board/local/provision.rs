@@ -511,6 +511,17 @@ impl LocalEntrances {
         path: &Path,
         session: Option<malak_layers::ClaimedSession>,
     ) -> Result<PathBuf, Error> {
+        self.replace_local(id, expected, path, session, None)
+    }
+
+    pub(super) fn replace_local(
+        &self,
+        id: &ParticipantId,
+        expected: &str,
+        path: &Path,
+        session: Option<malak_layers::ClaimedSession>,
+        grant: Option<Grant>,
+    ) -> Result<PathBuf, Error> {
         if expected.len() != 64
             || !expected
                 .bytes()
@@ -561,6 +572,26 @@ impl LocalEntrances {
         crate::durable_kill::handover(path, "keys");
         let links = {
             let mut table = self.board.table.save_until(owner_save_deadline())?;
+            // Validate the compare-and-replace before changing any permission.
+            // Persist the requested grant first: a crash between these existing
+            // entries can leave only that grant, never a revived old grant.
+            table.authority.rekey_target(id, expected)?;
+            table.authority.require_new_key(&key)?;
+            if let Some(grant) = grant {
+                let changed_at_ms = crate::epoch_millis(std::time::SystemTime::now());
+                table
+                    .authority
+                    .replace_grant(id, grant, changed_at_ms, |grant, generation| {
+                        self.board.store.save(Entry::Grant {
+                            participant: id,
+                            grant,
+                            generation,
+                            changed_at_ms,
+                        })
+                    })?;
+                self.board.publish(&table);
+                self.board.changes.notify();
+            }
             table
                 .authority
                 .replace_key(id, expected, key, record, session, |entry| {

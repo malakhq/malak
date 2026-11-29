@@ -199,6 +199,19 @@ malak rekey "$id" --out alice-new.key
 MALAK_HANDOVER="$PWD/alice-new.key" malak send lead "New key works."
 ```
 
+## `malak reissue`
+
+```sh
+# Reissue the same participant with exactly these permissions.
+malak enrol alice --grant lead:send --out alice.key
+malak reissue alice --grant lead:send --out alice-new.key --session "$$"
+```
+
+Fresh `enrol` never revives an ended or released participant. `reissue` keeps
+the participant ID, compares its current key fingerprint and replaces its
+complete grant before issuing the new key and optional session binding.
+Supply `--fingerprint` to require a previously observed fingerprint.
+
 ## `malak release`
 
 The current lead session can release a worker's claim through the owner door.

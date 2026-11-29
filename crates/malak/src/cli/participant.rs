@@ -45,6 +45,7 @@ pub(super) enum Command {
     Send {
         /// Channel or inbox, for example to/reviewer.
         channel: String,
+        /// New message ID; malak: and claim- are reserved for board notices.
         #[arg(long)]
         id: Option<String>,
         #[arg(long, default_value = "note")]

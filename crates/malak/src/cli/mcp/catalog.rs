@@ -76,7 +76,7 @@ pub(super) fn tools(lead: bool) -> Vec<Tool> {
             "Send a report to the lead. Reuse the same id to retry a report that may not have arrived.",
             json!({
                 "body": { "type": "string" },
-                "id": { "type": "string", "description": "Message ID, for an exact retry." },
+                "id": { "type": "string", "description": "Message ID, for an exact retry; malak: and claim- are reserved for board notices." },
             }),
             &["body"],
         ),

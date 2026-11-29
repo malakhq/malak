@@ -4,7 +4,7 @@ use super::{
     client_transport::{ClientTransport, link_io_error},
     config, output,
 };
-use malak::{ChannelName, ChannelPattern, CreationId, Error, ParticipantId};
+use malak::{ChannelName, ChannelPattern, CreationId, Error, Grant, ParticipantId};
 use malak_core::LocalClient;
 use malak_proto::{Frame, encode_frame};
 use minicbor::{Decoder, Encoder, data::Type};
@@ -174,6 +174,57 @@ fn revoke_id(people: &[Value], target: &str) -> Result<ParticipantId, Error> {
                 matches.join(", ")
             )))
         }
+    }
+}
+
+pub(super) fn participant_identity(
+    client: &mut Client,
+    target: &str,
+) -> Result<(ParticipantId, String), Error> {
+    let status = status(client, &[])?;
+    let people = status["participants"].as_array().ok_or_else(invalid)?;
+    let id = revoke_id(people, target)?;
+    let person = people
+        .iter()
+        .find(|person| person["id"] == id.as_str())
+        .ok_or_else(invalid)?;
+    Ok((id, required(person, "name")?.to_owned()))
+}
+
+pub(super) fn reissue(
+    client: &mut Client,
+    id: &ParticipantId,
+    fingerprint: Option<String>,
+    grant: &Grant,
+    destination: &Path,
+    session: Option<u32>,
+    json: bool,
+) -> Result<(), Error> {
+    let fingerprint = match fingerprint {
+        Some(fingerprint) => fingerprint,
+        None => {
+            let status = status(client, &[("id", id.as_str())])?;
+            status["participants"][0]["fingerprint"]
+                .as_str()
+                .ok_or_else(|| Error::refused("participant has no current key"))?
+                .to_owned()
+        }
+    };
+    let path = std::path::absolute(destination).map_err(config::io_error)?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| Error::refused("output path must be UTF-8"))?;
+    let path = client.reissue(id, &fingerprint, grant, path, session)?;
+    if json {
+        output::line(format_args!(
+            "{}",
+            serde_json::json!({"id":id.as_str(),"handover":path})
+        ))
+    } else {
+        output::details(
+            &format!("Participant {id} reissued."),
+            &[("Handover", &path)],
+        )
     }
 }
 

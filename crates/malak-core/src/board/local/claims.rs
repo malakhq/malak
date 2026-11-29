@@ -187,7 +187,7 @@ impl LocalEntrances {
         )
         .into_bytes();
         body.extend(captured);
-        let message = notice_id(id, &claim, false);
+        let message = self.notice_id(id, &claim, false, id)?;
         let mut request = SendRequest::note("lead", &message, &body);
         request.kind = crate::Kind::Report;
         let headers = trace.map(|trace| [("trace", crate::HeaderValue::Text(trace))]);
@@ -233,7 +233,6 @@ impl LocalEntrances {
             crate::claim_notice::ended(name)
         };
         let channel = claim.issuer.inbox();
-        let send_id = notice_id(id, claim, accepted);
         let owner_id = crate::upgrade_notice::SENDER_ID
             .parse()
             .expect("owner notice sender");
@@ -245,6 +244,7 @@ impl LocalEntrances {
         } else {
             (id, name)
         };
+        let send_id = self.notice_id(id, claim, accepted, sender_id)?;
         let sender = RecordSender {
             id: sender_id,
             name: sender_name,
@@ -296,6 +296,24 @@ impl LocalEntrances {
         }
         Ok(())
     }
+
+    fn notice_id(
+        &self,
+        id: &ParticipantId,
+        claim: &Claim,
+        accepted: bool,
+        sender: &ParticipantId,
+    ) -> Result<String, Error> {
+        let suffix = if accepted { "accepted" } else { "ended" };
+        let legacy = format!("claim-{id}-{}-{suffix}", claim.issued_at_ms);
+        // A saved pre-upgrade receipt retains its original retry identity.
+        self.board.generated_message_id(
+            &claim.issuer.inbox(),
+            sender,
+            &legacy,
+            format!("malak:{legacy}"),
+        )
+    }
 }
 
 impl<T: Transport> LocalOpening<T> {
@@ -337,9 +355,4 @@ impl<T: Transport> LocalOpening<T> {
         event.sender_trace = Some(peer.trace.clone());
         self.board.events.emit(event);
     }
-}
-
-fn notice_id(id: &ParticipantId, claim: &Claim, accepted: bool) -> String {
-    let suffix = if accepted { "accepted" } else { "ended" };
-    format!("claim-{id}-{}-{suffix}", claim.issued_at_ms)
 }

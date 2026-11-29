@@ -21,6 +21,8 @@ mod briefs;
 mod callers;
 #[path = "recipes/calls.rs"]
 mod calls;
+#[path = "recipes/core_fixes.rs"]
+mod core_fixes;
 #[path = "recipes/org.rs"]
 mod org;
 #[path = "recipes/reader_issue.rs"]
@@ -214,7 +216,7 @@ impl Fixture {
                 .into_iter()
                 .find(|record| {
                     record["id"].as_str().is_some_and(|id| {
-                        id.starts_with("claim-lead-") && id.ends_with("-accepted")
+                        id.starts_with("malak:claim-lead-") && id.ends_with("-accepted")
                     })
                 })
         });
@@ -1079,7 +1081,7 @@ fn demo_does_not_touch_the_existing_bound_board() {
     assert!(notices.iter().any(|message| {
         message["id"]
             .as_str()
-            .is_some_and(|id| id.starts_with("claim-lead-") && id.ends_with("-accepted"))
+            .is_some_and(|id| id.starts_with("malak:claim-lead-") && id.ends_with("-accepted"))
     }));
     let handover = board.state.join("lead.handover");
     let before = fs::read(&handover).unwrap();
@@ -1826,7 +1828,7 @@ fn demo_reports(board: &Fixture) -> Vec<Value> {
         assert_eq!(notice["grade"], "proven", "{notice}");
         let id = notice["id"].as_str().unwrap();
         assert!(
-            id.starts_with(&format!("claim-{reader}-")) && id.ends_with("-accepted"),
+            id.starts_with(&format!("malak:claim-{reader}-")) && id.ends_with("-accepted"),
             "{notice}"
         );
     }

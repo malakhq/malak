@@ -674,6 +674,7 @@ fn every_changing_owner_opcode_emits_one_event_on_shape_refusal() {
         "GRANT",
         "REVOKE",
         "REKEY",
+        "REISSUE",
         "TRIM",
         "CHANNEL_CREATE",
         "CHANNEL_REMOVE",

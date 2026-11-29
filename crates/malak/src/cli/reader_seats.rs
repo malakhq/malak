@@ -33,14 +33,7 @@ impl Registry {
             .map_err(io_error)?;
         check_user_permissions(&lock, geteuid().as_raw(), true).map_err(io_error)?;
         lock.lock().map_err(io_error)?;
-        let ids = match folder.open_file("reader-seats.json", OFlag::O_RDONLY) {
-            Ok(file) => {
-                check_user_permissions(&file, geteuid().as_raw(), true).map_err(io_error)?;
-                serde_json::from_reader(file).map_err(|error| io_error(error.into()))?
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-            Err(error) => return Err(io_error(error)),
-        };
+        let ids = read_ids(&folder)?;
         Ok(Self {
             folder,
             _lock: lock,
@@ -66,6 +59,23 @@ impl Registry {
             .map_err(io_error)?;
         self.folder.sync().map_err(io_error)
     }
+}
+
+fn read_ids(folder: &Directory) -> Result<BTreeSet<String>, Error> {
+    match folder.open_file("reader-seats.json", OFlag::O_RDONLY) {
+        Ok(file) => {
+            check_user_permissions(&file, geteuid().as_raw(), true).map_err(io_error)?;
+            serde_json::from_reader(file).map_err(|error| io_error(error.into()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
+/// Read an atomic registry snapshot without creating files before authorisation.
+pub(super) fn registered(config: Option<PathBuf>, id: &ParticipantId) -> Result<bool, Error> {
+    let folder = Directory::open(&Config::read(config)?.board.state).map_err(io_error)?;
+    Ok(read_ids(&folder)?.contains(id.as_str()))
 }
 
 /// Each complete grant must fit one reader template, rather than combining

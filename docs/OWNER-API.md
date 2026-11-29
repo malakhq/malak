@@ -18,6 +18,12 @@ strings. `at_ms` is Unix epoch milliseconds.
 
 ## Upgrade notice owner operation
 
+Board-generated lifecycle and notice IDs use the reserved `malak:` namespace.
+Participant SEND refuses `malak:` and the legacy `claim-` prefix before storing
+anything, including before retry lookup or channel creation. The board can
+still retry its own messages with the same ID and receipt. Saved legacy claim
+receipts retain their old ID across an upgrade.
+
 `UPGRADE_NOTICE` is the single exception to the rule that the owner door
 never writes messages. It accepts the current `run`, `previous_build`,
 `installed_build` and an optional `previous_entry` from the lead changelog.
@@ -33,6 +39,38 @@ message content, and general `SEND`.
 
 Reopening a board with a stored notice requires a build that recognizes the
 owner sender in its journal.
+
+## Fresh enrolment and explicit reissue
+
+`ENROL` only creates a new participant. An active name is refused. A name held
+by an ended or released participant is refused with a reason naming `REISSUE`;
+its ID, grant, key and session are unchanged. Revoked names remain available
+for a fresh participant with a new ID.
+
+`REISSUE` accepts `id`, `fingerprint` (the expected current lowercase SHA-256
+key fingerprint), `grant` (the complete replacement grant), `path` (an absolute
+handover destination), and optional `session` (a running board-host PID).
+Its body is empty. Success returns `path`; credentials never cross the socket.
+A stale fingerprint is refused before a permission or key change. Under the
+existing authority lock, the requested grant is saved before the replacement
+key and optional session claim. An interruption can leave the requested grant
+with the old key, or the new key with the requested grant; it cannot issue a
+replacement with the old permissions. A failed handover write reports the
+saved key change; recover using the current fingerprint. An unchanged repeat
+with the old fingerprint is refused, like REKEY.
+
+The CLI is `malak reissue NAME_OR_ID --grant PATTERN:ACTIONS --out HANDOVER
+[--session PID] [--fingerprint EXPECTED] [--json]`. Repeat `--grant` for multiple
+rules. With no explicit fingerprint, the CLI reads the current one first.
+The shared caller policy allows the board's bound lead to reissue its own subs;
+reissuing `lead` requires the unseated owner at a terminal. Allowed and refused
+attempts record their caller in `state/launches/attempts.jsonl`. The owner wire
+event is `REISSUE` with the actual connection's sender trace.
+
+`REKEY` keeps its existing meaning: change the recorded ID's key/session while
+preserving its grant. Owner-reader slots continue to reuse their recorded IDs
+through REKEY. Guest and adopt recipes use REISSUE when explicitly reusing an
+existing participant; `worker-start --again` still revokes and enrols a new ID.
 
 ## Move or restore a local board
 

@@ -4,7 +4,7 @@ use super::LocalOpening;
 use crate::link::Segments;
 use crate::{Error, Outcome};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::{frame_fields::Fields, grant::read_grant};
+use crate::{Grant, frame_fields::Fields, grant::read_grant};
 use bytes::Bytes;
 use malak_layers::Transport;
 use malak_proto::{
@@ -183,6 +183,7 @@ impl LocalEntrances {
             OwnerOperation::Status => self.operation_status(frame),
             OwnerOperation::Enrol => self.operation_enrol(frame),
             OwnerOperation::Rekey => self.operation_rekey(frame),
+            OwnerOperation::Reissue => self.operation_reissue(frame),
             OwnerOperation::Grant => self.operation_grant(frame).and_then(|()| ok(ticket)),
             OwnerOperation::Revoke => self.operation_revoke(frame).and_then(|()| ok(ticket)),
             OwnerOperation::WorkerExit => self.operation_worker_exit(frame, sender),
@@ -236,6 +237,7 @@ impl LocalEntrances {
             OwnerOperation::Release => ("RELEASE", id()),
             OwnerOperation::WorkerExit => ("WORKER_EXIT", id()),
             OwnerOperation::Rekey => ("REKEY", id()),
+            OwnerOperation::Reissue => ("REISSUE", id()),
             OwnerOperation::Trim => {
                 let record = fields.as_ref().and_then(|fields| {
                     let creation = fields.required("creation").ok()?.parse().ok()?;
@@ -297,37 +299,14 @@ impl LocalEntrances {
             .map_err(|_| Error::refused("invalid handover account"))?
             .unwrap_or(self.settings.board_user);
         let session = self.session_field(&fields)?;
-        let previous = session.as_ref().and_then(|_| {
-            self.board
-                .status(None, None)
-                .participants
-                .into_iter()
-                .find(|person| {
-                    !person.id.is_lead()
-                        && !person.revoked
-                        && person.name.as_str() == name
-                        && person
-                            .claim
-                            .as_ref()
-                            .is_some_and(|claim| claim.state != crate::ClaimState::Bound)
-                })
-        });
-        let id = if let Some(previous) = previous {
-            let fingerprint = previous
-                .fingerprint
-                .ok_or_else(|| Error::refused("participant has no current key"))?;
-            self.rekey_local(&previous.id, &fingerprint, path.as_ref(), session)?;
-            previous.id
-        } else {
-            self.enrol_at(
-                name,
-                grant,
-                path.as_ref(),
-                account,
-                only_user.map(malak_layers::Source::LocalUser),
-                session,
-            )?
-        };
+        let id = self.enrol_at(
+            name,
+            grant,
+            path.as_ref(),
+            account,
+            only_user.map(malak_layers::Source::LocalUser),
+            session,
+        )?;
         encode_frame(
             frame.rid(),
             "OK",
@@ -410,6 +389,18 @@ impl LocalEntrances {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn operation_rekey(&self, frame: &Frame) -> Result<Bytes, Error> {
+        self.operation_replace_key(frame, None)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn operation_reissue(&self, frame: &Frame) -> Result<Bytes, Error> {
+        let fields = owner_fields(frame)?;
+        fields.only(&["id", "fingerprint", "grant", "path", "session"])?;
+        self.operation_replace_key(frame, Some(request_grant(&fields)?))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn operation_replace_key(&self, frame: &Frame, grant: Option<Grant>) -> Result<Bytes, Error> {
         let fields = owner_fields(frame)?;
         let id = fields.required("id")?.parse()?;
         let expected = fields.required("fingerprint")?;
@@ -418,7 +409,7 @@ impl LocalEntrances {
             return Err(Error::refused("key replacement path must be absolute"));
         }
         let session = self.session_field(&fields)?;
-        self.rekey_local(&id, expected, path.as_ref(), session)?;
+        self.replace_local(&id, expected, path.as_ref(), session, grant)?;
         encode_frame(
             frame.rid(),
             "OK",

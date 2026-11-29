@@ -55,6 +55,7 @@ def notices(config, participant, caller, previous=None):
     issued = [event["at_ms"] for event in (person.get("claim") or {}).get("history", []) if event["event"] == "issued"]
     if issued:
         values[f"claim-{participant}-{max(issued)}-accepted"] = caller
+        values[f"malak:claim-{participant}-{max(issued)}-accepted"] = caller
     return values
 
 

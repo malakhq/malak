@@ -139,8 +139,10 @@ fn lifecycle_enrolment(board: &str, event: &str, link: &Value, fact: &Value) -> 
         return Some(sender.to_owned());
     }
     if fact["channel"] == "lead" && sender == "malakowner" {
-        let id = fact["id"]
-            .as_str()?
+        let notice = fact["id"].as_str()?;
+        let id = notice
+            .strip_prefix("malak:")
+            .unwrap_or(notice)
             .strip_prefix("claim-")?
             .strip_suffix("-accepted")?
             .split_once('-')?

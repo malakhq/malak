@@ -86,11 +86,13 @@ class AdoptTests(unittest.TestCase):
 
     def test_adopt_again_uses_the_existing_participant_and_new_handover(self):
         issued = []
+        operations = []
         participants = []
         participant = "worker-id"
 
         def malak(_selector, _config, command, *args):
-            if command == "enrol":
+            if command in ("enrol", "reissue"):
+                operations.append(command)
                 pid = int(args[args.index("--session") + 1])
                 handover = args[args.index("--out") + 1]
                 handover.write_bytes(b"secret_key_material")
@@ -106,6 +108,7 @@ class AdoptTests(unittest.TestCase):
                                          identity=(None, "lead", "board-key"),
                                          status=lambda: {"participants": participants})
             first, inbox = adopt["adopt_worker"](connection, "researcher", 24, [])
+            participants[0]["claim"] = {"state": "ended"}
             second, second_inbox = adopt["adopt_worker"](connection, "researcher", 29, [])
             record = adopt["LaunchRecord"](state, participant).load()
 
@@ -113,6 +116,7 @@ class AdoptTests(unittest.TestCase):
         self.assertEqual(second_inbox, inbox)
         self.assertNotEqual(first, second)
         self.assertEqual(issued, [(24, first), (29, second)])
+        self.assertEqual(operations, ["enrol", "reissue"])
         self.assertEqual(record["agent_pid"], 29)
 
     def test_a_refused_session_leaves_no_handover_directory(self):

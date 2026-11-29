@@ -146,13 +146,67 @@ fn adopting_again_reissues_the_existing_worker_handover() {
     let after = board.status();
     let worker = participant(&after, "researcher");
     assert_eq!(worker["id"], id);
-    assert_eq!(worker["grant"], previous["grant"]);
+    // Adoption reissue applies only the new request's grants.
+    assert_ne!(worker["grant"], previous["grant"]);
+    assert!(
+        worker["grant"][1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|rule| rule[0] != "extra")
+    );
     assert_eq!(worker["claim"]["session"]["pid"], second.pid());
     let history = worker["claim"]["history"].as_array().unwrap();
     assert_eq!(history[1]["event"], "ended");
     assert_eq!(history[2]["event"], "issued");
     assert!(reissued.contains(&format!("read --ack to/{id}")));
     assert_ne!(export(&reissued), export(&original));
+}
+
+#[test]
+fn adoption_reissue_refuses_a_still_bound_session() {
+    let board = Fixture::new();
+    board.start();
+    let first = Agent::start(&board);
+    run(adopt(&board, Some(first.pid())));
+    let before = participant(&board.status(), "researcher")["fingerprint"].clone();
+    let second = Agent::start(&board);
+
+    let result = output(adopt(&board, Some(second.pid())));
+
+    assert!(!result.status.success());
+    assert_eq!(
+        participant(&board.status(), "researcher")["fingerprint"],
+        before
+    );
+}
+
+#[test]
+fn an_owner_confirmed_adoption_reissues_without_a_second_prompt() {
+    let board = Fixture::new();
+    board.start();
+    let first = Agent::start(&board);
+    run(owner_actor::command(
+        adopt(&board, Some(first.pid())),
+        Some(BOARD),
+    ));
+    let id = participant(&board.status(), "researcher")["id"].clone();
+    drop(first);
+    wait_for_event("the adopted claim to end", || {
+        (participant(&board.status(), "researcher")["claim"]["state"] == "ended").then_some(())
+    });
+    let second = Agent::start(&board);
+
+    run(owner_actor::command(
+        adopt(&board, Some(second.pid())),
+        Some(BOARD),
+    ));
+
+    assert_eq!(participant(&board.status(), "researcher")["id"], id);
+    assert_eq!(
+        participant(&board.status(), "researcher")["claim"]["session"]["pid"],
+        second.pid()
+    );
 }
 
 #[test]
