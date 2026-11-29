@@ -15,6 +15,20 @@ pub(super) struct BoardChild {
 
 impl BoardChild {
     pub(super) fn spawn(command: &mut Command) -> Self {
+        if !command
+            .get_envs()
+            .any(|(name, _)| name == "MALAK_BOARD_HOME")
+        {
+            let home = command.get_envs().find_map(|(name, value)| {
+                (name == "HOME")
+                    .then_some(value)
+                    .flatten()
+                    .map(std::path::PathBuf::from)
+            });
+            if let Some(home) = home {
+                malak_testkit::unix_socket::isolate_board_inventory(command, &home);
+            }
+        }
         let child = command
             .stdout(Stdio::piped())
             .process_group(0)

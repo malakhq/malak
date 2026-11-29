@@ -18,6 +18,9 @@ const LEAD: &str = "lead";
 pub(super) const OWNER_HEADING: &str = "For the owner";
 
 pub(super) fn run(config: Option<PathBuf>, plain: bool, json: bool) -> Result<(), Error> {
+    if std::env::var_os("MALAK_HANDOVER").is_none() {
+        return super::owner_view::questions(config, plain, json);
+    }
     let status = status(&mut owner(config.clone())?, false)?;
     let Some((mut session, id)) = Session::open_preview(config) else {
         return Err(Error::unavailable("no handover to read the board with"));
@@ -109,7 +112,7 @@ pub(super) fn collect<T: Borrow<Preview>, E>(
     Ok(asked)
 }
 
-fn question(address: Address, message: &Preview, kind: QuestionKind) -> Question {
+pub(super) fn question(address: Address, message: &Preview, kind: QuestionKind) -> Question {
     let first_line = message
         .text
         .as_deref()
@@ -136,7 +139,7 @@ fn question(address: Address, message: &Preview, kind: QuestionKind) -> Question
     }
 }
 
-fn print_open(
+pub(super) fn print_open(
     questions: &[Question],
     names: &HashMap<String, String>,
     now: u64,

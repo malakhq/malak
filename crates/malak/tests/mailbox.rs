@@ -929,17 +929,34 @@ fn down_moves_to_a_participant_outside_the_initial_view() {
 }
 
 #[test]
-fn a_pipe_uses_the_lead_handover_when_the_environment_is_unset() {
+fn a_pipe_without_a_handover_streams_owner_calls_without_borrowing_lead() {
     let board = Board::start();
     board.send("lead", "report", "private report");
+    board.send(
+        "questions",
+        "note",
+        "Owner red call\nFor: owner\nLevel: red",
+    );
     let mut command = command(board.root.path(), &["mailbox"]);
     command.env_remove("MALAK_HANDOVER");
     let (_mailbox, lines) = launch_plain(command);
 
-    let block = block_with(&lines, "    private report");
-
-    assert!(block.starts_with(|character: char| character.is_ascii_digit()));
-    assert!(block.contains("lead sent a report to lead"));
+    loop {
+        let line = lines.recv_timeout(WATCHDOG).unwrap();
+        assert!(!line.contains("private report"), "{line}");
+        if line.contains("Owner red call") {
+            break;
+        }
+    }
+    let status: serde_json::Value =
+        serde_json::from_str(&board.run(&["board", "status", "--json"])).unwrap();
+    let lead = status["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == "lead")
+        .unwrap();
+    assert_eq!(lead["connections"], 0);
 }
 
 #[test]
@@ -955,6 +972,21 @@ fn multiline_plain_bodies_escape_terminal_controls() {
         "{block:?}"
     );
     assert!(!block.contains('\u{1b}'));
+}
+
+#[test]
+fn owner_plain_call_subjects_escape_terminal_controls() {
+    let board = Board::start();
+    board.send(
+        "questions",
+        "note",
+        "Owner \u{1b}[31m marker\nFor: owner\nLevel: red",
+    );
+    let mut command = command(board.root.path(), &["mailbox"]);
+    command.env_remove("MALAK_HANDOVER");
+    let (_mailbox, lines) = launch_plain(command);
+    let line = line_with(&lines, "Owner \\u{1b}[31m marker");
+    assert!(!line.contains('\u{1b}'), "{line}");
 }
 
 #[test]

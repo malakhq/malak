@@ -37,6 +37,14 @@ impl Home {
         Fixture::start(|path| spawn_board(self.command(&[]), path))
     }
 
+    fn board_in(&self, inventory: &Path) -> Fixture {
+        Fixture::start(|path| {
+            let mut command = self.command(&[]);
+            command.env("MALAK_BOARD_HOME", inventory);
+            spawn_board(command, path)
+        })
+    }
+
     fn default_alias(&self, board: &Fixture) -> PathBuf {
         let path = self.path().join(".config/malak/board.toml");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -65,6 +73,176 @@ fn board_start_records_an_external_config_once_in_a_private_list() {
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
     assert_eq!(listed, [board.config.clone()]);
+}
+
+#[test]
+fn a_private_board_start_does_not_enter_the_shared_inventory() {
+    let shared = Home::new();
+    let private = Home::new();
+    let board = shared.board_in(private.path());
+
+    assert!(!shared.list().exists());
+    let listed: Vec<PathBuf> = fs::read_to_string(private.path().join("boards.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert_eq!(listed.as_slice(), std::slice::from_ref(&board.config));
+}
+
+#[test]
+fn a_private_inventory_does_not_discover_the_shared_default_config() {
+    let shared = Home::new();
+    let board = shared.board();
+    shared.default_alias(&board);
+    let private = Home::new();
+
+    let output = run(shared
+        .command(&["board", "list", "--json"])
+        .env("MALAK_BOARD_HOME", private.path()));
+
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap(),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn a_private_inventory_discovers_a_default_config_inside_its_root() {
+    let home = Home::new();
+    let board = home.board();
+    home.default_alias(&board);
+
+    let output = run(home
+        .command(&["board", "list", "--json"])
+        .env("MALAK_BOARD_HOME", home.path()));
+
+    let boards: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(boards.as_array().unwrap().len(), 1);
+    assert_eq!(boards[0]["name"], "default");
+}
+
+#[test]
+fn private_board_names_resolve_through_the_private_inventory() {
+    let shared = Home::new();
+    let private = Home::new();
+    let board = shared.board_in(private.path());
+    let name = board
+        .config
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+
+    let output = run(shared
+        .command(&["--board", name, "board", "status", "--json"])
+        .env("MALAK_BOARD_HOME", private.path()));
+
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap()["run"],
+        board.status()["run"]
+    );
+}
+
+#[test]
+fn a_board_can_be_selected_by_its_full_id_or_unique_eight_digit_prefix() {
+    let home = Home::new();
+    let board = home.board();
+    let id: String = malak_core::OwnerCredential::read(board.socket.path().join("st"))
+        .unwrap()
+        .board_key()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let expected = board.status()["run"].clone();
+    for selector in [&id, &id[..8]] {
+        let output = run(&mut home.command(&["--board", selector, "board", "status", "--json"]));
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap()["run"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn an_ambiguous_board_name_lists_the_matching_board_ids() {
+    let home = Home::new();
+    let first = home.board();
+    let second = home.board();
+    for board in [&first, &second] {
+        let mut config = fs::read_to_string(&board.config).unwrap();
+        config.push_str("name = \"shared-name\"\n");
+        fs::write(&board.config, config).unwrap();
+    }
+    let output = home
+        .command(&["--board", "shared-name", "board", "status"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    for board in [&first, &second] {
+        let id: String = malak_core::OwnerCredential::read(board.socket.path().join("st"))
+            .unwrap()
+            .board_key()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(error.contains(&id), "{error}");
+    }
+}
+
+#[test]
+fn a_private_inventory_excludes_a_default_alias_pointing_outside() {
+    let shared = Home::new();
+    let board = shared.board();
+    shared.default_alias(&board);
+    let private = Home::new();
+    let alias = private.path().join("config");
+    symlink(shared.path().join(".config"), &alias).unwrap();
+
+    let output = run(shared
+        .command(&["board", "list", "--json"])
+        .env("MALAK_BOARD_HOME", private.path())
+        .env("XDG_CONFIG_HOME", alias));
+
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap(),
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn a_relative_inventory_override_is_refused() {
+    let home = Home::new();
+
+    let output = home
+        .command(&["board", "list"])
+        .env("MALAK_BOARD_HOME", "relative")
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("MALAK_BOARD_HOME must be an absolute path")
+    );
+}
+
+#[test]
+fn stop_all_in_a_private_inventory_leaves_the_shared_board_running() {
+    let shared = Home::new();
+    let control = shared.board();
+    let private = Home::new();
+    let mut board = shared.board_in(private.path());
+
+    run(shared
+        .command(&["board", "stop", "--all"])
+        .env("MALAK_BOARD_HOME", private.path()));
+
+    assert!(board.board.wait().unwrap().success());
+    assert!(control.status()["run"].is_string());
 }
 
 #[test]
@@ -316,6 +494,36 @@ fn uninstall_deletes_data_after_a_terminal_yes() {
     assert!(!board.socket.path().join("st").exists());
     assert!(!board.socket.path().join("d").exists());
     assert!(!home.list().exists());
+}
+
+#[test]
+fn uninstall_deletes_owner_reader_records_and_handovers() {
+    let home = Home::new();
+    let board = home.board();
+    run(&mut board.without_handover(&["mailbox", "--questions", "--json"]));
+    let state = board.socket.path().join("st");
+    assert!(state.join("mailbox/readers/reader-1.handover").is_file());
+    assert!(state.join("reader-seats.json").is_file());
+
+    let output = run(&mut home.command(&["uninstall", "--delete-data", "--yes"]));
+
+    assert!(!state.exists(), "{output}");
+}
+
+#[test]
+fn uninstall_keeps_unmanaged_files_beside_owner_reader_records() {
+    let home = Home::new();
+    let board = home.board();
+    run(&mut board.without_handover(&["mailbox", "--questions", "--json"]));
+    let readers = board.socket.path().join("st/mailbox/readers");
+    let unrelated = readers.join("notes.txt");
+    fs::write(&unrelated, "keep these notes").unwrap();
+    fs::set_permissions(&unrelated, Permissions::from_mode(0o600)).unwrap();
+
+    run(&mut home.command(&["uninstall", "--delete-data", "--yes"]));
+
+    assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep these notes");
+    assert!(!readers.join("reader-1.handover").exists());
 }
 
 #[test]

@@ -37,6 +37,16 @@ pub(in crate::cli) fn at(
     let creation = channel["creation"]
         .as_str()
         .ok_or_else(|| Error::unavailable("channel has no creation"))?;
+    at_creation(session, name, creation, position)
+}
+
+/// Read one qualified link through an already authenticated reader.
+pub(in crate::cli) fn at_creation(
+    session: &mut Session,
+    name: &str,
+    creation: &str,
+    position: u64,
+) -> Result<Option<Value>, Error> {
     Ok(session
         .get_record_with_body(name, creation, position, false, true)?
         .map(|(record, body)| participant::json_message(record.label, &body)))
@@ -67,10 +77,8 @@ pub(in crate::cli) fn retained(
         for position in
             channel["floor"].as_u64().unwrap_or(1)..channel["head"].as_u64().unwrap_or(1)
         {
-            if let Some((record, body)) =
-                session.get_record_with_body(name, creation, position, false, true)?
-            {
-                records.push(participant::json_message(record.label, &body));
+            if let Some(record) = at_creation(session, name, creation, position)? {
+                records.push(record);
             }
         }
     }

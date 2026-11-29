@@ -3,7 +3,7 @@ use crate::cli::board::{GENERAL_FOLDER, LEAD_FOLDER, LOG_FILE, OWNER_FOLDER, SOC
 use crate::cli::board_version::RECORD;
 use crate::cli::config::{LEAD_HANDOVER_FILE, MARKDOWN_FOLDER, SQLITE_FOLDER};
 use crate::cli::mailbox::LEAD_TICK;
-use malak_core::OwnerCredential;
+use malak_core::{HandoverTarget, OwnerCredential};
 use malak_journal::StateFolder;
 use malak_store_markdown::MarkdownStore;
 use malak_store_sqlite::SqliteStore;
@@ -20,6 +20,8 @@ pub(super) enum Kind {
     Door,
     Markdown,
     Sqlite,
+    Mailbox,
+    MailboxReaders,
     RecipeFolder(recipe_data::Folder),
     TrustedFile,
     PrivateFile,
@@ -35,6 +37,17 @@ impl Kind {
             (Self::OwnerDoor, RECORD | LEAD_TICK) => Some(Self::PrivateFile),
             (Self::StateTree, MARKDOWN_FOLDER) => Some(Self::Markdown),
             (Self::StateTree, SQLITE_FOLDER) => Some(Self::Sqlite),
+            (Self::StateTree, "mailbox") => Some(Self::Mailbox),
+            (Self::Mailbox, "readers") => Some(Self::MailboxReaders),
+            (Self::MailboxReaders, file)
+                if crate::cli::mailbox::reader::manages_file(file)
+                    || HandoverTarget::manages_temporary(file) =>
+            {
+                Some(Self::PrivateFile)
+            }
+            (Self::StateTree, "reader-seats.json" | "reader-seats.tmp" | "reader-seats.lock") => {
+                Some(Self::PrivateFile)
+            }
             (Self::StateTree, OwnerCredential::FILE_NAME | LEAD_HANDOVER_FILE | LOG_FILE) => {
                 Some(Self::PrivateFile)
             }
@@ -55,6 +68,8 @@ impl Kind {
             | Self::Door
             | Self::Markdown
             | Self::Sqlite
+            | Self::Mailbox
+            | Self::MailboxReaders
             | Self::RecipeFolder(_) => SFlag::S_IFDIR,
             Self::TrustedFile | Self::PrivateFile => SFlag::S_IFREG,
             Self::Socket => SFlag::S_IFSOCK,
@@ -67,7 +82,13 @@ impl Kind {
         }
         matches!(
             self,
-            Self::StateTree | Self::OwnerDoor | Self::Markdown | Self::Sqlite | Self::PrivateFile
+            Self::StateTree
+                | Self::OwnerDoor
+                | Self::Markdown
+                | Self::Sqlite
+                | Self::Mailbox
+                | Self::MailboxReaders
+                | Self::PrivateFile
         )
     }
 }

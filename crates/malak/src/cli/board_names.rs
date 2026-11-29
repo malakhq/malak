@@ -1,6 +1,7 @@
 use super::{board_group, board_list, config};
 use malak::Error;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The name displayed for a discovered entry, including an unreadable board.
@@ -48,6 +49,34 @@ pub(super) fn list() -> Result<Vec<board_group::Entry>, Error> {
 
 pub(super) fn list_quiet() -> Result<Vec<board_group::Entry>, Error> {
     list_with(|root| group(board_list::discover_quiet(root)))
+}
+
+pub(super) fn groups_quiet() -> Result<Vec<LocalBoard>, Error> {
+    Ok(group(board_list::discover_quiet(&board_list::directory()?)))
+}
+
+/// A board's stable identity is its pinned public handshake key.
+pub(super) fn id(entry: &board_group::Entry) -> Option<String> {
+    let settings = entry.board.as_ref().ok()?;
+    let credential = super::owner_credential(settings).ok()?;
+    super::board::check_owner_address(settings, &credential).ok()?;
+    let mut id = String::with_capacity(64);
+    for byte in credential.board_key() {
+        write!(id, "{byte:02x}").unwrap();
+    }
+    Some(id)
+}
+
+pub(super) fn matching_ids<'a>(
+    selector: &str,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let prefix = selector.len() >= 8
+        && selector.len() <= 64
+        && selector.bytes().all(|byte| byte.is_ascii_hexdigit());
+    ids.into_iter()
+        .filter(|id| prefix && id.starts_with(selector))
+        .collect()
 }
 
 fn list_with(
@@ -149,17 +178,24 @@ pub(super) fn resolve(requested: &str) -> Result<PathBuf, ResolveError> {
     let mut matches = Vec::new();
     let root = board_list::directory().map_err(ResolveError::Other)?;
     let boards = discover(&root, None);
-    for board in &boards {
+    let ids: Vec<_> = boards.iter().map(|board| id(board.primary())).collect();
+    let matching_ids = matching_ids(requested, ids.iter().flatten().map(String::as_str));
+    let by_id = !matching_ids.is_empty();
+    for (board, id) in boards.iter().zip(&ids) {
         let mut matching = None;
         for entry in board.configs() {
             let label = name(entry);
-            if label == requested {
+            if if by_id {
+                id.as_deref().is_some_and(|id| matching_ids.contains(&id))
+            } else {
+                label == requested
+            } {
                 matching.get_or_insert(&entry.path);
             }
             known.insert(label);
         }
         if let Some(path) = matching {
-            matches.push((path, &board.primary().path));
+            matches.push((path, &board.primary().path, id.as_deref()));
         }
     }
     match matches.len() {
@@ -177,7 +213,9 @@ pub(super) fn resolve(requested: &str) -> Result<PathBuf, ResolveError> {
         _ => {
             let paths = matches
                 .iter()
-                .map(|(path, _)| path.to_string_lossy())
+                .map(|(path, _, id)| {
+                    format!("{} (ID {})", path.display(), id.unwrap_or("unavailable"))
+                })
                 .collect::<Vec<_>>();
             Err(ResolveError::Other(Error::refused(format!(
                 "ambiguous board name {requested:?}. Matching configurations: {}",

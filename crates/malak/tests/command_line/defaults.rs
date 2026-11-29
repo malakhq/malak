@@ -125,7 +125,7 @@ fn a_plain_mailbox_works_on_a_first_run() {
     let result = mailbox.wait_with_output().unwrap();
 
     assert!(
-        heading.is_some_and(|line| line.starts_with("Mailbox activity")),
+        heading.is_some_and(|line| line.starts_with("Owner mailbox · calls and pulse")),
         "{}",
         stderr(&result)
     );

@@ -30,6 +30,7 @@ mod output;
 mod owner_commands;
 mod participant;
 mod presentation;
+mod reader_seats;
 mod recipe;
 mod uninstall;
 mod upgrade;
@@ -50,7 +51,8 @@ struct Args {
     /// Use the board configuration file at PATH.
     #[arg(long, global = true, value_name = "PATH")]
     config: Option<PathBuf>,
-    /// Select a named board. Use either --board or --config.
+    /// Select by board name, full ID or unique ID prefix (at least 8 hex digits).
+    /// Use either --board or --config.
     #[arg(long, global = true, value_name = "NAME", conflicts_with = "config")]
     board: Option<String>,
     #[command(subcommand)]
@@ -130,6 +132,9 @@ enum Command {
         unbound: bool,
         #[arg(long, hide = true, requires = "session")]
         launch_program: Option<String>,
+        /// Internal registration for an organisation or owner reader.
+        #[arg(long, hide = true)]
+        reader_seat: bool,
         #[arg(long)]
         out: PathBuf,
         /// Print the participant ID and handover path as JSON.
@@ -189,9 +194,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Watch inbox acknowledgements and live activity at the owner door.
+    /// Watch the owner's Calls and Pulse, or your own agent's activity.
     ///
+    /// Without MALAK_HANDOVER, use a private read-only owner reader on each board.
+    /// Calls show red ticks and orange items; press d for the blue digest,
+    /// 3 for Briefs, 4 for Rail, or o to open a qualified message link.
+    /// --config and --board show one board: other boards' calls are not shown.
+    /// Use malak mailbox without a selector for all boards and global counts.
+    /// [board.mailbox] defaults: reader_name_prefix="owner-reader", reader_slots=4.
     /// With --plain --for lead, follow the lead inbox, questions, orders and stuck work.
+    /// MALAK_BOARD_HOME sets the inventory/discovery root (default: ~/.malak).
+    /// With an override, an unregistered default config outside that root is omitted.
     #[command(after_help = examples::help(&[
         "mailbox", "mailbox --plain", "mailbox --next", "mailbox --for", "mailbox --who",
         "mailbox --questions", "mailbox --orders", "mailbox --waiting", "mailbox --trace",
@@ -200,7 +213,7 @@ enum Command {
         /// Show activity involving one enrolled participant by name.
         #[arg(long = "for", value_name = "NAME")]
         name: Option<String>,
-        /// Write one live line per event without opening the alternate screen.
+        /// Stream Calls and Pulse as the owner, or events with your own handover.
         #[arg(long)]
         plain: bool,
         /// Wait for a message in your inbox, or a lead event with --plain --for lead.
@@ -264,6 +277,7 @@ enum Command {
 #[derive(Subcommand)]
 enum Board {
     /// List known local boards, their status and lead inbox counts.
+    /// Uses MALAK_BOARD_HOME when set (default: ~/.malak).
     #[command(after_help = examples::help(&["board list"]))]
     List {
         /// Print the board list as JSON.
@@ -271,6 +285,9 @@ enum Board {
         json: bool,
     },
     /// Start or reopen a board in the foreground.
+    ///
+    /// Register in MALAK_BOARD_HOME when set (default: ~/.malak).
+    /// Keep this environment setting for mailbox, board names, lists and cleanup.
     #[command(after_help = examples::help(&["board start"]))]
     Start {
         #[arg(long)]
@@ -686,23 +703,49 @@ impl Args {
                 session,
                 unbound: _,
                 launch_program,
+                reader_seat,
                 out,
                 json,
             } => {
                 let account = account.as_deref().map(user_id).transpose()?;
                 let only_user = only_from.as_deref().map(user_id).transpose()?;
                 let grant = grant(&grants)?;
+                if reader_seat && !reader_seats::valid(&grant, None) {
+                    return Err(Error::refused(
+                        "reader-seat enrol requires reader grants only",
+                    ));
+                }
                 let path = std::path::absolute(out).map_err(config::io_error)?;
                 let path = path
                     .to_str()
                     .ok_or_else(|| Error::refused("output path must be UTF-8"))?;
+                // Every CLI ENROL shares the lock: core ENROL may otherwise
+                // reuse an ended same-name seat with its previous authority.
+                // Org activation, when applicable, must be locked first.
+                let mut registration = reader_seats::Registry::open(self.config.clone())?;
                 let mut client = owner(self.config)?;
+                if reader_seat {
+                    let status = owner_commands::status(&mut client, &[])?;
+                    if status["participants"].as_array().is_some_and(|people| {
+                        people
+                            .iter()
+                            .any(|person| person["name"] == name && person["revoked"] == false)
+                    }) {
+                        return Err(Error::refused(
+                            "fresh reader-seat enrol requires an unused name; reuse your recorded participant ID with rekey",
+                        ));
+                    }
+                }
                 let (id, path) = if let Some(launch) = session.zip(launch_program.as_deref()) {
                     client
                         .enrol_starting_session(&name, &grant, path, account, only_user, launch)?
                 } else {
                     client.enrol_with_session(&name, &grant, path, account, only_user, session)?
                 };
+                if reader_seat && let Err(error) = registration.register(&id) {
+                    owner_commands::revoke(&mut client, id.as_str())?;
+                    return Err(error);
+                }
                 if json {
                     let receipt = serde_json::json!({ "id": id.as_str(), "handover": path });
                     output::line(format_args!("{receipt}"))
@@ -718,7 +761,10 @@ impl Args {
                 }
             }
             Command::Grant { id, grants } => {
-                owner(self.config)?.replace_grant(&id, &grant(&grants)?)?;
+                let grant = grant(&grants)?;
+                let mut client = owner(self.config.clone())?;
+                reader_seats::check_grant(self.config, &mut client, &id, &grant)?;
+                client.replace_grant(&id, &grant)?;
                 let rules = if grants.is_empty() {
                     "No channel access".into()
                 } else {

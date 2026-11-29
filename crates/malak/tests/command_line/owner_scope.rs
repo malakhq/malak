@@ -120,6 +120,50 @@ fn owner_commands_refuse_a_copied_owner_credential() {
 }
 
 #[test]
+fn a_copied_owner_credential_cannot_supply_an_id_selector() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut source = Fixture::new();
+    let copy = CopiedBoard::from(&mut source);
+    let id: String = malak_core::OwnerCredential::read(source.socket.path().join("st"))
+        .unwrap()
+        .board_key()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let inventory = copy.socket.path().join(".malak");
+    std::fs::create_dir(&inventory).unwrap();
+    std::fs::set_permissions(&inventory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let list = inventory.join("boards.jsonl");
+    std::fs::write(
+        &list,
+        format!("{}\n", serde_json::to_string(&copy.config).unwrap()),
+    )
+    .unwrap();
+    std::fs::set_permissions(list, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let command = |words: &[&str]| {
+        let mut command = Command::new(MALAK);
+        command
+            .env("HOME", copy.socket.path())
+            .env("MALAK_BOARD_HOME", &inventory)
+            .env_remove("MALAK_HANDOVER")
+            .env_remove("XDG_CONFIG_HOME")
+            .args(words);
+        command
+    };
+    let listed: Value =
+        serde_json::from_str(&run(&mut command(&["board", "list", "--json"]))).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+
+    let output = command(&["--board", &id, "board", "status"])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown board name"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn starting_copied_state_at_a_different_socket_is_refused() {
     let mut source = Fixture::new();
     let copy = CopiedBoard::from(&mut source);

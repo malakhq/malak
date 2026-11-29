@@ -1226,6 +1226,36 @@ fn a_lead_server_started_before_lead_up_works_after_it() {
         let before = seat.ok("inbox", json!({})).await;
         // The agent's own lead-up: the claim lands on the agent, this process.
         bind_lead_to(&board, std::process::id());
+        // Consume only the asynchronous claim-accepted setup notice through
+        // this process's own lead seat. The MCP connection remains stale.
+        let setup = super::messages(&call(
+            &board.lead(),
+            &["read", "--json", "--wait", "5", "--limit", "1", "lead"],
+        ));
+        assert_eq!(setup.len(), 1, "{setup:?}");
+        let notice = &setup[0];
+        assert_eq!(notice["sender"], "malakowner");
+        assert_eq!(notice["grade"], "proven");
+        assert_eq!(notice["kind"], "note");
+        assert!(
+            notice["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("claim-lead-") && id.ends_with("-accepted"))
+        );
+        assert!(notice["text"].as_str().unwrap().starts_with(&format!(
+            "lead is on the board (PID {},",
+            std::process::id()
+        )));
+        call(
+            &board.lead(),
+            &[
+                "ack",
+                "lead",
+                &notice["position"].as_u64().unwrap().to_string(),
+                "--creation",
+                notice["creation"].as_str().unwrap(),
+            ],
+        );
         let after = seat.ok("inbox", json!({})).await;
         (before.value().clone(), after.value().clone())
     });

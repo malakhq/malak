@@ -34,6 +34,11 @@ enum Update {
 }
 
 pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Result<(), Error> {
+    if std::env::var_os("MALAK_HANDOVER").is_none() {
+        return Err(Error::refused(
+            "the lead watcher requires the lead's own MALAK_HANDOVER; use malak mailbox for the owner's calls and pulse",
+        ));
+    }
     let deadline = timeout.map(|seconds| Instant::now() + Duration::from_secs(seconds.into()));
     let started = now_ms();
     check_preview_board(config.clone())?;

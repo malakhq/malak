@@ -153,7 +153,7 @@ fn projection(seat: &mut super::org::seats::ReadSeat) -> Result<Vec<model::Brief
     project(&seat.board, &messages)
 }
 
-fn project(board: &str, messages: &[Value]) -> Result<Vec<model::Brief>, Error> {
+pub(super) fn project(board: &str, messages: &[Value]) -> Result<Vec<model::Brief>, Error> {
     let inputs = messages
         .iter()
         .filter(|record| record["channel"] == "briefs")

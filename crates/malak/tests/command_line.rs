@@ -42,6 +42,8 @@ mod output;
 mod owner_scope;
 #[path = "command_line/read_ack.rs"]
 mod read_ack;
+#[path = "command_line/reader_seats.rs"]
+mod reader_seats;
 #[path = "command_line/session_binding.rs"]
 mod session_binding;
 #[path = "command_line/tail_shutdown.rs"]

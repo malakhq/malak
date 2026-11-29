@@ -391,25 +391,27 @@ examples! {
         assert!(output.is_empty(), "{output}");
     }
 
-    mailbox_opens_a_live_board_and_activity_view: "mailbox" [running] |example| {
+    mailbox_opens_the_owner_calls_and_pulse_view: "mailbox" [running] |example| {
         let (child, mut screen) = example.terminal();
-        screen.wait_for("BOARDS");
-        screen.wait_for("Activity");
-        example.board.lead(&["send", "lead", "Live example note."]);
-        screen.wait_for("@lead → @lead · note #1");
+        screen.wait_for("Boards");
+        screen.wait_for("Calls");
+        screen.wait_for("Pulse");
+        example.board.lead(&["send", "questions", "Live example question.\nFor: owner\nLevel: red"]);
+        screen.wait_for("Live example question.");
         quit_mailbox(child, screen);
     }
 
-    mailbox_plain_streams_a_note_without_opening_the_alternate_screen: "mailbox --plain" [running] |example| {
+    mailbox_plain_streams_calls_without_opening_the_alternate_screen: "mailbox --plain" [running] |example| {
         let (_child, mut screen) = example.terminal();
-        screen.wait_for("Mailbox activity");
-        example.board.lead(&["send", "lead", "Plain example note."]);
-        screen.wait_for("Plain example note.");
+        screen.wait_for("Owner mailbox · calls and pulse");
+        example.board.lead(&["send", "questions", "Plain example question.\nFor: owner\nLevel: red"]);
+        screen.wait_for("Plain example question.");
         assert!(!screen.bytes.windows(b"\x1b[?1049h".len()).any(|window| window == b"\x1b[?1049h"));
     }
 
-    mailbox_next_can_wait_for_a_second: "mailbox --next" [running] |example| {
-        assert_eq!(example.run(), "No events.\n");
+    mailbox_next_shows_the_callers_join_notice: "mailbox --next" [running] |example| {
+        let output = example.run();
+        assert!(output.contains("owner sent a note to lead") && output.contains("lead is on the board"), "{output}");
     }
 
     mailbox_for_filters_activity_to_alice: "mailbox --for" [running] |example| {
