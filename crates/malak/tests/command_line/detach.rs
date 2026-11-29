@@ -1,7 +1,7 @@
 //! `board start --detach` runs in the background and exits once the board is ready.
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 struct Detached {
     config: PathBuf,
@@ -12,6 +12,7 @@ impl Detached {
     fn new() -> Self {
         let socket = BoardHome::new();
         let config = write_config(socket.path(), "markdown");
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).unwrap();
         Self { config, socket }
     }
 
@@ -196,27 +197,53 @@ fn detach_refuses_a_link_at_the_log_path() {
     let board = Detached::new();
     let target = board.socket.path().join("outside.log");
     std::fs::write(&target, "unchanged\n").unwrap();
-    std::fs::create_dir(board.log().parent().unwrap()).unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(board.log().parent().unwrap())
+        .unwrap();
     std::os::unix::fs::symlink(&target, board.log()).unwrap();
 
     let started = board.start();
+    let message = stderr(&started);
 
-    assert_eq!(std::fs::read_to_string(target).unwrap(), "unchanged\n");
-    assert_eq!(started.status.code(), Some(2), "{}", stdout(&started));
-    assert!(stderr(&started).contains(board.log().to_str().unwrap()));
+    assert_eq!(
+        std::fs::read_to_string(target).unwrap(),
+        "unchanged\n",
+        "{message}"
+    );
+    assert_eq!(
+        started.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {message}",
+        stdout(&started)
+    );
+    assert!(message.contains(board.log().to_str().unwrap()), "{message}");
 }
 
 #[test]
 fn detach_refuses_a_log_writable_by_other_accounts() {
     let board = Detached::new();
     let log = board.log();
-    std::fs::create_dir(log.parent().unwrap()).unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(log.parent().unwrap())
+        .unwrap();
     std::fs::write(&log, "unchanged\n").unwrap();
     std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o622)).unwrap();
 
     let started = board.start();
+    let message = stderr(&started);
 
-    assert_eq!(started.status.code(), Some(2), "{}", stdout(&started));
-    assert!(stderr(&started).contains(log.to_str().unwrap()));
-    assert_eq!(std::fs::read_to_string(log).unwrap(), "unchanged\n");
+    assert_eq!(
+        started.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {message}",
+        stdout(&started)
+    );
+    assert!(message.contains(log.to_str().unwrap()), "{message}");
+    assert_eq!(
+        std::fs::read_to_string(log).unwrap(),
+        "unchanged\n",
+        "{message}"
+    );
 }
