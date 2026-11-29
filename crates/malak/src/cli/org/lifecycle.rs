@@ -12,7 +12,7 @@ use nix::{fcntl::OFlag, unistd::geteuid};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-mod state;
+pub(in crate::cli) mod state;
 
 static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -50,7 +50,24 @@ pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
             super::seats::primary_home(None)?.0
         };
         let settings = Config::read(Some(path.clone()))?;
-        if !settings.board.state.join("launches").exists() && super::seats::load(&path)?.is_none() {
+        let launches = settings.board.state.join("launches");
+        let records = std::fs::read_dir(&launches).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+                    && entry
+                        .path()
+                        .file_stem()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.parse::<malak::ParticipantId>().is_ok())
+            })
+        });
+        if !records && super::seats::load(&path)?.is_none() {
+            return Ok(None);
+        }
+        if !crate::cli::caller_policy::bound_lead(&path)? {
             return Ok(None);
         }
         let mut session = Session::open(Some(path.clone()))?;

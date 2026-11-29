@@ -434,7 +434,10 @@ fn revoking_a_candidate_frees_the_candidate_slot() {
     let top = placeholder(&board);
     seated(&top);
     let old = roster(&top)["candidate"]["id"].as_str().unwrap().to_owned();
-    run(top.owner(&["revoke", &old]));
+    run(owner_actor::command(
+        top.owner(&["revoke", &old]),
+        Some("top"),
+    ));
     seated(&top);
     assert_ne!(roster(&top)["candidate"]["id"], old);
 }
@@ -829,6 +832,7 @@ fn worker_sends_cross_the_switch_with_one_registered_top_lead_key() {
     let old = current_fingerprint(&top);
     let worker = top.enrol("sender", &["lead:send"]);
     let config = top.config.clone();
+    let home = top.home.path().to_path_buf();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = Arc::clone(&stop);
     let race = std::thread::spawn(move || {
@@ -845,12 +849,15 @@ fn worker_sends_cross_the_switch_with_one_registered_top_lead_key() {
                 .output()
                 .unwrap();
             assert!(result.status.success(), "{result:?}");
-            let result = Command::new(MALAK)
+            let mut inspect = Command::new(MALAK);
+            inspect
                 .arg("--config")
                 .arg(&config)
-                .args(["board", "status", "--json"])
-                .output()
-                .unwrap();
+                .env("HOME", &home)
+                .env("MALAK_BOARD_HOME", home.join(".malak"))
+                .args(["board", "status", "--json"]);
+            let result = owner_actor::command(inspect, Some("top")).output().unwrap();
+            assert!(result.status.success(), "{result:?}");
             let status: Value = serde_json::from_slice(&result.stdout).unwrap();
             let leads: Vec<_> = status["participants"]
                 .as_array()

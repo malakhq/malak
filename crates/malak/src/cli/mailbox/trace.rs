@@ -122,6 +122,10 @@ impl Message {
     fn into_preview(self) -> (Address, Preview) {
         let reply_to = reply_to(&self.label);
         let preview = Preview {
+            proven: self
+                .label
+                .get("grade")
+                .is_some_and(|grade| grade == "proven"),
             sender: self.label["sender"].as_str().unwrap_or_default().to_owned(),
             sender_trace: SenderTrace::from_label(&self.label),
             kind: self.label["kind"].as_str().unwrap_or("message").to_owned(),

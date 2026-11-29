@@ -16,13 +16,13 @@ impl Detached {
     }
 
     fn start_with(&self, extra: &[&str]) -> std::process::Output {
-        Command::new(MALAK)
+        let mut command = Command::new(MALAK);
+        command
             .env("HOME", self.socket.path())
             .args(["board", "start", "--detach", "--config"])
             .arg(&self.config)
-            .args(extra)
-            .output()
-            .unwrap()
+            .args(extra);
+        owner_actor::board_plan(command).output().unwrap()
     }
 
     fn start(&self) -> std::process::Output {
@@ -34,19 +34,21 @@ impl Detached {
     }
 
     fn status(&self) -> std::process::Output {
-        Command::new(MALAK)
+        let mut command = Command::new(MALAK);
+        command
+            .env("HOME", self.socket.path())
             .args(["board", "status", "--json", "--config"])
-            .arg(&self.config)
-            .output()
-            .unwrap()
+            .arg(&self.config);
+        owner_actor::board_plan(command).output().unwrap()
     }
 
     fn stop(&self) -> std::process::Output {
-        Command::new(MALAK)
+        let mut command = Command::new(MALAK);
+        command
+            .env("HOME", self.socket.path())
             .args(["board", "stop", "--config"])
-            .arg(&self.config)
-            .output()
-            .unwrap()
+            .arg(&self.config);
+        owner_actor::board_plan(command).output().unwrap()
     }
 }
 

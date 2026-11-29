@@ -13,10 +13,10 @@ mod recipe_data;
 
 #[derive(Args)]
 pub(super) struct Options {
-    /// Delete board data without a terminal, or preview its deletion with --dry-run.
+    /// Include board data in the owner-confirmed deletion plan.
     #[arg(long)]
     delete_data: bool,
-    /// Confirm uninstall when running without a terminal.
+    /// Accepted for compatibility; terminal owner confirmation is still required.
     #[arg(long)]
     yes: bool,
     /// Show what would happen without changing anything.
@@ -28,17 +28,8 @@ pub(super) struct Options {
 }
 
 pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCode, Error> {
+    let caller = super::caller_policy::account::Account::prepare(explicit.clone(), "uninstall")?;
     let interactive = !options.dry_run && io::stdin().is_terminal();
-    if interactive {
-        if !confirm("Uninstall Malak?")? {
-            output::result("Uninstall cancelled.")?;
-            return Ok(ExitCode::SUCCESS);
-        }
-    } else if !options.dry_run && !options.yes {
-        return Err(Error::refused(
-            "uninstall requires --yes without a terminal. Run malak uninstall --yes to keep the data, or add --delete-data to remove it",
-        ));
-    }
     let root = board_list::directory()?;
     let exe = std::env::current_exe().map_err(config::io_error)?;
     let list = if interactive || options.delete_data {
@@ -69,18 +60,34 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     } else {
         options.delete_data
     };
-    board_group::stop(&boards, options.dry_run, |board, status, detail| {
-        if interactive {
-            let name = board_names::name(board.primary());
-            if let Some(("Reason", reason)) = detail {
-                output::details(&format!("{status} {name}"), &[("Reason", reason)])
+    output::details(
+        "Uninstall plan",
+        &[
+            ("Executable", &exe.to_string_lossy()),
+            ("Delete data", if delete_data { "yes" } else { "no" }),
+        ],
+    )?;
+    let stops = board_group::StopPlan::prepare(&boards);
+    stops.show()?;
+    let proof = caller.confirm()?;
+    board_group::stop_confirmed(
+        &boards,
+        options.dry_run,
+        &proof.caller,
+        &stops,
+        |board, status, detail| {
+            if interactive {
+                let name = board_names::name(board.primary());
+                if let Some(("Reason", reason)) = detail {
+                    output::details(&format!("{status} {name}"), &[("Reason", reason)])
+                } else {
+                    output::result(&format!("{status} {name}"))
+                }
             } else {
-                output::result(&format!("{status} {name}"))
+                inventory::show(board, options.verbose, Some(status), detail)
             }
-        } else {
-            inventory::show(board, options.verbose, Some(status), detail)
-        }
-    })?;
+        },
+    )?;
     if let Some(home) = std::env::home_dir() {
         recipe::remove_agents(&home, options.dry_run)?;
     }
@@ -104,9 +111,9 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
             data::show_external(path)?;
         }
         output::result(if options.dry_run {
-            "Would keep the data. To delete it, answer yes to the data prompt or use malak uninstall --yes --delete-data."
+            "Would keep the data. To delete it, run malak uninstall --delete-data at a terminal and type uninstall."
         } else {
-            "Data kept. To delete it later, answer yes to the data prompt, run malak uninstall --yes --delete-data without a terminal, or remove the listed paths by hand."
+            "Data kept. To delete it later, run malak uninstall --delete-data at a terminal and type uninstall."
         })?;
     }
     if !boards.is_empty() {

@@ -32,8 +32,22 @@ impl NamedBoard {
             .current_dir(self.fixture.home.path())
             .args(["--board", self.name])
             .args(words);
-        if words.first() == Some(&"enrol") {
-            owner_actor::command(command, Some(self.name))
+        if words.first() == Some(&"board") {
+            owner_actor::board_plan(command)
+        } else if matches!(
+            words.first(),
+            Some(
+                &"enrol"
+                    | &"rekey"
+                    | &"revoke"
+                    | &"grant"
+                    | &"channel"
+                    | &"trim"
+                    | &"tail"
+                    | &"recover"
+            )
+        ) {
+            owner_actor::command(command, Some(&recipe_board_name(&self.fixture)))
         } else {
             command
         }
@@ -186,6 +200,7 @@ fn board_recipes_run_against_each_named_board() {
         board.run(&["board", "start", "--detach"]);
     }
     for board in &boards {
+        board.fixture.start();
         let setup = output(board.recipe("lead-up", &[]));
         let diagnostics = String::from_utf8_lossy(&setup.stderr).into_owned();
         assert!(stdout(setup).contains(board.fixture.state.to_str().unwrap()));
@@ -394,11 +409,8 @@ fn positional_lead_up_creates_a_project_board_and_takeover_reuses_it() {
         if takeover {
             lead_up.arg("--");
         }
-        let result = lead_up
-            .arg(board.name)
-            .env_remove("MALAK_HANDOVER")
-            .output()
-            .unwrap();
+        lead_up.arg(board.name);
+        let result = own_terminal_output(lead_up, board.name);
         let diagnostic = String::from_utf8_lossy(&result.stderr).into_owned();
         assert!(stdout(result).contains("new-project/state/lead.handover"));
         assert!(diagnostic.contains("Pass --board new-project on every board command"));
@@ -429,7 +441,7 @@ fn the_default_config_resolves_as_default() {
     let mut start = Command::new(MALAK);
     board.fixture.recipe_environment(&mut start);
     start.args(["board", "start", "--detach"]);
-    run(start);
+    run(owner_actor::command(start, Some("malak")));
     board.fixture.config = board.fixture.home.path().join(".malak/malak/board.toml");
     assert!(
         board
@@ -448,7 +460,7 @@ fn a_named_board_can_be_found_from_the_recorded_config() {
     board.fixture.config = config;
     let mut start = board.fixture.owner(&["board", "start", "--detach"]);
     board.fixture.recipe_environment(&mut start);
-    run(start);
+    run(owner_actor::command(start, Some(board.name)));
     assert!(
         board
             .run(&["board", "status", "--json"])

@@ -1,9 +1,22 @@
 # CLI caller policy
 
-Local caller checks are implemented in `cli/caller_policy.rs`. Enrolment
-uses this shared native policy for raw CLI ENROL, worker-start/queue, adopt,
-guest, top add/switch, organisation reader enrolment and lead-up on a roster's
-top board. The follow-up lane applies it to the remaining owner-door handlers.
+Participant selection and owner operations share one native rule in `cli/caller_policy.rs`.
+Raw enrol, grant, revoke, release, rekey, reissue, channel creation/removal,
+trim, board start/stop/status, tail, offline recovery and the enrolment recipes
+use it. A bound lead acts on its own board and its own subs. Changing the
+lead's key or grant and organisation owner transactions require the unseated
+owner at a terminal. The CLI makes board start/stop, upgrade and uninstall
+owner-only. An unseated owner starts a brand-new board with no state, or upgrades
+with no running boards, without a prompt. Existing-board starts, stopping running
+boards, upgrades while any board is running, and uninstall require typed terminal
+confirmation. `--yes` is accepted but grants no authority. Every target of `board stop --all`
+is checked before any board is stopped. A held Seat cannot become the owner
+by opening a terminal or clearing its handover environment while its board
+serves STATUS. Offline binding detection has a limitation: when all relevant
+boards are offline and a seated caller clears `MALAK_HANDOVER`, the CLI cannot
+discover that native binding. An explicit offline Seat refuses owner fallback;
+an apparently unseated terminal owner can still confirm recovery. A read-only
+offline claim API is a separate core item.
 The explicit `reissue` command also calls the shared check: a bound
 lead may reissue its own subs, while reissuing `lead` is owner-only. Each allowed
 or refused request records its caller. Registered reader grants must still
@@ -30,6 +43,11 @@ An unseated owner must type the handler's confirmation at a terminal.
 file lock. The caller snapshot includes native PID/start time, held participant
 and home board, current directory and command. Recipe preflight passes that
 snapshot into launch records before detached launchers lose their ancestry.
+Requests before a state directory exists and account-wide actions use the
+private `MALAK_BOARD_HOME/launches/attempts.jsonl` instead (default board home:
+`~/.malak`). The audit directory is created without creating board state, so a
+refusal cannot consume the fresh-state exception. The successful
+unprompted start atomically reserves its absent state before starting it.
 The existing accepted-claim notice is enriched by its exact ID from the local
 owner-only record, without editing its body. The same caller accompanies the
 lead-authored `started` rail event. `recipe workers --who NAME` returns the
@@ -121,7 +139,9 @@ keyed by those roles plus `cleanup`, and `planned_root`/`control` paths. Only
 audit and private control files are created during authorisation. A held Seat
 cannot confirm as owner.
 
-After creating and starting the board, call
+The startup child selects the cleanup permit through `MALAK_CALLER_PERMIT` for
+one exact start of that new, confined board; it cannot start an existing board
+or change lead-account/handover arguments. After starting the board, call
 `caller.bind_created(config, proof["permits"]["cleanup"])`. It returns
 `{"bound": true, "config": ...}` and records the board public key. State and
 sockets must be inside the new board directory; a pre-existing credential or a
@@ -159,3 +179,64 @@ cleanup_permit)` expires and removes the private token files and returns
 including for `--keep`. Planned runs start before a board config exists, so use
 the shipped ten-minute maximum. Every allowed or refused checked action is
 audited. These are local private recipe bridges, not new owner-wire authority.
+
+
+## Scoped recipe metadata
+
+The private `recipe __board-status` bridge authenticates the selected Seat or
+native binding and returns only that participant and channels its grant reaches.
+A bound home lead retains its own board and sub metadata. A foreign home key
+never substitutes for a receiving reader Seat. The bridge opens only that
+caller's recorded receiving reader, validates its pin and authentication, and
+filters by its grant without publishing lifecycle facts. An active owner-written roster
+also permits inspection of the exact old reader rows that the lead may replace;
+it does not expose other participants or a foreign channel inventory. Channel
+reader counters are filtered to returned participant IDs. The bridge audits its
+caller and cannot issue mutations. Board-list counts use this scoped view too.
+
+## Compound operations
+
+A confirmed compound recipe displays its finite child plan before the owner
+types. Private action permits bind the original caller, native session and live
+run to an operation, receiving board, participant and exact grant/channel/run
+parameters. They use the existing `reader_permit_minutes` limit. A different
+board, participant, changed parameters, expired run or replay is refused. New
+IDs in a displayed registration plan are bound to the ID the native enrolment
+actually issued. Only its exact stock final grant, any declared additional
+adoption grants, helper channels and cleanup revoke are permitted. Additional
+grants are displayed before confirmation; reader templates stay exact. These
+tokens are removed from worker command environments.
+They are private CLI continuations, not owner-wire capabilities or an environment
+variable exemption.
+
+A launcher receives only its own worker's exit-report continuation, bound to its
+native PID/start time, result path and trace. It stays pending while that exact
+launcher lives, so a long-running job can still report. The first report attempt
+starts the fixed `reader_permit_minutes` window and fixes the exit status;
+retries cannot restart the window. Generic compound actions keep issuance-time
+expiry. A connection failure leaves that same logical report pending for the
+existing bounded retry loop; it cannot change the report's parameters. A saved
+receipt can be returned without replaying an owner operation. Every attempt keeps
+the original caller. The board's reserved lifecycle ID supplies report retry
+identity; no wire or journal format is changed.
+
+For `org trim`, the native retention host captures the caller before opening
+reading seats. An unseated terminal owner uses its own narrow automatic reader
+leases on pinned roster boards, computes and displays exact rail creation and
+position cuts, confirms once, and consumes those single-use trim permits. The
+leases stay live through execution and close afterward. A bound lead trims its
+own board. Retention uses the existing publication-history lock and saves only
+authenticated lifecycle source links before their rail copies are trimmed.
+No path borrows a lead key or gives a T3 reader mutation authority.
+
+## Message authority
+
+A message body cannot generate reissue metadata or a notice deduplication key.
+Those require a proven board lifecycle identity matching its sender and named
+participant. CLI and MCP views share the check. Reusing a live guest with another
+requested PID/start time refuses and points to explicit `malak reissue`.
+
+Orders require the proven lead and kind `note`, the exact kind emitted by
+`recipe order`. Their `Until` time, or the existing eight-hour default, still
+applies. Other message kinds are information. Withdrawal and scope checks are
+deferred; no new syntax or matching rule is introduced.

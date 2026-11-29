@@ -36,17 +36,10 @@ impl Example {
     }
 
     fn running(name: &str) -> Self {
-        let example = Self::unclaimed(name);
+        let example = Self::stopped(name);
+        example.board.start();
         // The documented recipes run as their bound lead.
         run(example.shell("malak recipe lead-up"));
-        wait_for_event("the example lead's accepted-claim notice", || {
-            example.read("lead").into_iter().find(|record| {
-                record["id"].as_str().is_some_and(|id| {
-                    id.starts_with("malak:claim-lead-") && id.ends_with("-accepted")
-                })
-            })
-        });
-        run(example.shell("malak channel remove lead\nmalak channel create lead"));
         example
     }
 
@@ -91,6 +84,20 @@ impl Example {
 
     fn owner_run(&self) -> String {
         run(owner_actor::command(self.shell(self.code), None))
+    }
+
+    fn confirmed_owner(&self, code: &str, words: &str) -> String {
+        run(owner_actor::command(self.shell(code), Some(words)))
+    }
+
+    fn own_terminal_input(&self, code: &str, words: &str) -> String {
+        let (mut master, slave) = terminal_pair(25, 160);
+        master.write_all(words.as_bytes()).unwrap();
+        let mut command = self.shell(code);
+        command.stdin(slave);
+        let shown = run(command);
+        drop(master);
+        shown
     }
 
     fn owner_terminal(&self) -> (Watched, TerminalOutput) {
@@ -174,7 +181,7 @@ fn a_guest_posts_to_the_receiving_lead_as_itself() {
     run(sender.shell(send));
     run(owner_actor::command(
         sender.shell(owner_cleanup),
-        Some("team-to-review"),
+        Some("review"),
     ));
 
     let status = receiver.status();
@@ -227,8 +234,7 @@ examples! {
         let mut ready = example.shell("malak --board top recipe top ramp --step asking\nmalak --board top recipe top ramp --step ready");
         ready.env("MALAK_HANDOVER",key);
         run(ready);
-        let (success, text) = super::top::confirmed(example.shell(example.code), "switch", "candidate");
-        assert!(success, "{text}");
+        let text = example.confirmed_owner(example.code, "top\ncandidate");
         assert!(text.contains("Top lead switched"), "{text}");
     }
     top_daily_stores_a_short_index: "recipe top daily" [stopped] |example| {
@@ -349,13 +355,13 @@ examples! {
     }
 
     board_stop_releases_the_store: "board stop" [running] |example| {
-        example.run();
-        run(example.shell("malak recover"));
+        example.confirmed_owner(example.code,BOARD);
+        example.confirmed_owner("malak recover",BOARD);
     }
 
     board_stop_all_stops_the_disposable_board: "board stop --all" [running] |example| {
-        assert!(example.run().contains("Board stopped."));
-        run(example.shell("malak recover"));
+        assert!(example.confirmed_owner(example.code,BOARD).contains("Board stopped."));
+        example.confirmed_owner("malak recover",BOARD);
     }
 
     upgrade_previews_the_source_and_board: "upgrade" [running] |example| {
@@ -367,7 +373,7 @@ examples! {
         fs::copy(package.join("Cargo.toml"), root.join("crates/malak/Cargo.toml")).unwrap();
         let before = example.board.status()["run"].clone();
 
-        let output = example.run();
+        let output = example.confirmed_owner(example.code,"upgrade");
 
         assert!(output.contains("Malak upgrade plan"), "{output}");
         assert!(output.contains("Cargo must finish installing"), "{output}");
@@ -376,7 +382,7 @@ examples! {
     }
 
     uninstall_dry_run_leaves_the_disposable_board_running: "uninstall" [running] |example| {
-        let output = example.run();
+        let output = example.confirmed_owner(example.code,"uninstall\nuninstall");
         assert!(output.contains("Would stop board."), "{output}");
         assert_eq!(output.matches("Will delete").count(), 2, "{output}");
         assert!(example.board.status()["run"].is_string());
@@ -450,7 +456,7 @@ examples! {
     }
 
     recover_inspects_the_stopped_markdown_board: "recover" [running] |example| {
-        let output = example.run();
+        let output = example.confirmed_owner(example.code,&format!("{BOARD}\n{BOARD}"));
         assert!(output.contains("No stopped channels."), "{output}");
     }
 
@@ -484,7 +490,7 @@ examples! {
     }
 
     mailbox_next_shows_the_callers_join_notice: "mailbox --next" [unclaimed] |example| {
-        let output = example.run();
+        let output = example.own_terminal_input(example.code,&format!("{BOARD}\n"));
         assert!(output.contains("owner sent a note to lead") && output.contains("lead is on the board"), "{output}");
     }
 
@@ -601,7 +607,7 @@ examples! {
     }
 
     lead_up_loads_a_working_lead_handover: "recipe lead-up" [stopped] |example| {
-        let output = example.run();
+        let output = example.own_terminal_input(example.code,&format!("{BOARD}\n"));
         let handover = example.board.state.join("lead.handover");
         assert_eq!(output.trim(), format!("Lead handover: {}", handover.display()));
         assert!(example.board.status()["run"].is_string());
@@ -631,7 +637,7 @@ examples! {
     }
 
     org_setup_creates_the_unclaimed_top_board: "recipe org" [stopped] |example| {
-        let output = run(owner_actor::command(example.shell(example.code),Some("top")));
+        let output = run(owner_actor::command(example.shell(example.code),Some("top\ntop")));
         assert!(output.contains("Organisation ready"), "{output}");
         let value:Value=serde_json::from_str(output.lines().last().unwrap()).unwrap();
         assert!(value["lead_session"].is_null());

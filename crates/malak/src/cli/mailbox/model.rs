@@ -236,6 +236,7 @@ impl Event {
 }
 
 pub(super) struct Preview {
+    pub proven: bool,
     pub sender: String,
     pub sender_trace: Option<Sender>,
     pub kind: String,

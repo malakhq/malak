@@ -331,6 +331,21 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             output::line(format_args!("{value}"))?;
             return Ok(ExitCode::SUCCESS);
         }
+        Some("__org-trim") => {
+            if !arguments.is_empty() && arguments != ["--all"] {
+                return Err(Error::refused("invalid retention request"));
+            }
+            super::caller_policy::retention::run(
+                config.map_or_else(super::config::default_path, Ok)?,
+                !arguments.is_empty(),
+            )?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__board-status") if arguments.is_empty() => {
+            let value = super::caller_policy::metadata::status(config)?;
+            output::line(format_args!("{value}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Some("__reader-replacement") => {
             let [input] = arguments else {
                 return Err(Error::refused("supply one reader replacement request"));
@@ -457,10 +472,17 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
                     .ok_or_else(|| Error::refused("worker exit report requires UTF-8 arguments"))
             };
             let [id, status, path, trace] = [utf8(id)?, utf8(status)?, utf8(path)?, utf8(trace)?];
-            let report = (|| {
-                let mut owner = super::owner(config)?;
-                super::owner_commands::worker_exit(&mut owner, &id, &status, &path, &trace)
-            })();
+            let report = super::caller_policy::worker_exit(
+                config.clone(),
+                &id,
+                &status,
+                &path,
+                &trace,
+                || {
+                    let mut owner = super::owner(config.clone())?;
+                    super::owner_commands::worker_exit(&mut owner, &id, &status, &path, &trace)
+                },
+            );
             if let Err(ref error) = report
                 && (participant::report_connection_failed(error)
                     || error.outcome() == malak::Outcome::Unavailable)
@@ -468,8 +490,30 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
                 eprintln!("{error}");
                 return Ok(ExitCode::from(participant::REPORT_CONNECTION_EXIT));
             } else {
-                report?;
+                output::line(format_args!("{}", report?))?;
             }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__worker-exit-authorise") => {
+            let [id, path, trace, launcher] = arguments else {
+                return Err(Error::refused("invalid worker exit authority request"));
+            };
+            let text = |arg: &OsString| {
+                arg.to_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| Error::refused("worker exit authority requires UTF-8 arguments"))
+            };
+            let launcher = text(launcher)?
+                .parse()
+                .map_err(|_| Error::refused("invalid worker launcher PID"))?;
+            let value = super::caller_policy::authorise_exit(
+                config,
+                &text(id)?,
+                &text(path)?,
+                &text(trace)?,
+                launcher,
+            )?;
+            output::line(format_args!("{value}"))?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(SESSION_PROCESS) if arguments.is_empty() => {
@@ -506,9 +550,10 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             return Ok(ExitCode::SUCCESS);
         }
         Some(BOARD_CONFIG) => {
-            let (name, create) = match arguments {
-                [name] => (name, false),
-                [name, mode] if mode == "--create" => (name, true),
+            let (name, create, plan) = match arguments {
+                [name] => (name, false, false),
+                [name, mode] if mode == "--create" => (name, true, false),
+                [name, mode] if mode == "--plan" => (name, false, true),
                 _ => return Err(Error::refused("supply one board name")),
             };
             let name = name
@@ -516,6 +561,9 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
                 .ok_or_else(|| Error::refused("board name must be UTF-8"))?;
             let path = match board_names::resolve(name) {
                 Err(board_names::ResolveError::Unknown(_)) if create => create_named_board(name)?,
+                Err(board_names::ResolveError::Unknown(_)) if plan => {
+                    named_board_folder(name)?.join("board.toml")
+                }
                 result => result?,
             };
             let path = path
@@ -599,13 +647,22 @@ fn observe_reminder(
 }
 
 fn create_named_board(name: &str) -> Result<PathBuf, Error> {
+    let folder = named_board_folder(name)?;
+    super::caller_policy::command(
+        Some(folder.join("board.toml")),
+        "create board",
+        name,
+        super::caller_policy::Scope::OwnerOnly,
+    )?;
+    config::create_named_board(&folder)?;
+    Ok(board_names::resolve(name)?)
+}
+
+fn named_board_folder(name: &str) -> Result<PathBuf, Error> {
     if matches!(name, "" | "." | "..") || name.contains('/') {
         return Err(Error::refused("use one board name without a slash"));
     }
-    let folder = board_list::directory()?.join(name);
-    config::create_named_board(&folder)?;
-    // Another setup may have created the config after the first lookup.
-    Ok(board_names::resolve(name)?)
+    Ok(board_list::directory()?.join(name))
 }
 
 pub(super) fn agents_installed(root: &Path) -> Result<bool, Error> {

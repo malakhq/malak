@@ -11,6 +11,7 @@ sys.path.insert(0,sys.argv[2])
 import caller
 import board_data as board
 
+os.environ['MALAK_CALLER_RUN'] = str(os.getpid())
 root=Path(sys.argv[1]); config=root/'planned-demo'/'board.toml'
 names=['first','second','third','fourth','fifth']
 plan=[{'role':name,'boards':[str(config)],'name':name,'reader':False} for name in names]

@@ -219,7 +219,7 @@ class RunningBoardsTests(unittest.TestCase):
                 f"socket_folder = {json.dumps(str(socket))}\n"
             )
             cls.enterClassContext(start_test_board(
-                [cls.malak, "--config", config, "board", "start"], env=cls.env,
+                [cls.owner_actor, "--confirm", name, cls.malak, "--config", config, "board", "start"], env=cls.env,
             ))
             cls.configs.append(config)
             cls.sockets.append(socket)
@@ -230,7 +230,7 @@ class RunningBoardsTests(unittest.TestCase):
     @classmethod
     def owner(cls, config, *words, check=True):
         command = [cls.malak, "--config", config, *words]
-        if words[0] == "enrol":
+        if words[0] in ("enrol", "grant", "rekey", "revoke", "channel", "trim", "board"):
             # Reader registration is performed by a separate native
             # owner with genuine PTY confirmation, before the observer runs.
             command = [cls.owner_actor, "--confirm", config.stem, *command]

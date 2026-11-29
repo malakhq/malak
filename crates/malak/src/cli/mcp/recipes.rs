@@ -239,6 +239,7 @@ fn workers(seat: &Seat, name: Option<&str>) -> Result<Vec<Value>, Error> {
 pub(super) fn run(seat: &Seat, recipe: &[String], input: &[u8]) -> Result<String, Error> {
     let executable = std::env::current_exe().map_err(super::super::config::io_error)?;
     let mut command = Command::new(executable);
+    command.env("MALAK_HANDOVER", &seat.handover_path);
     if let Some(config) = &seat.config {
         command.arg("--config").arg(config);
     }

@@ -152,7 +152,8 @@ fn another_boards_lead_cannot_start_a_worker_and_the_attempt_names_it() {
             .any(|person| person["name"] == "wrong-board")
     );
     let mut who = other.owner(&["recipe", "workers", "--who", "wrong-board", "--json"]);
-    lead.recipe_environment(&mut who);
+    other.start();
+    other.recipe_environment(&mut who);
     let value: Value = serde_json::from_str(&run(who)).unwrap();
     assert_eq!(value["attempts"][0]["allowed"], false);
     assert_eq!(value["attempts"][0]["caller"]["home_board"], BOARD);

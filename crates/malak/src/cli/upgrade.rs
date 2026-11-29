@@ -33,7 +33,7 @@ pub(super) struct Options {
     /// Show the plan without installing or restarting anything.
     #[arg(long)]
     dry_run: bool,
-    /// Accepted for compatibility. Upgrades run without a prompt.
+    /// Accepted for compatibility; terminal owner confirmation is still required.
     #[arg(long = "yes")]
     _yes: bool,
     /// Allow installation of an older version.
@@ -77,6 +77,7 @@ enum Completion {
 }
 
 pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCode, Error> {
+    let caller = super::caller_policy::account::Account::prepare(explicit.clone(), "upgrade")?;
     let source = source::Source::find(options.path, options.version)?;
     let current = source::Version::parse(board_version::VERSION)?;
     let target = source.version();
@@ -94,6 +95,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         agents_need_attention(&root)
     };
     if !installing && boards.running.is_empty() && !refresh_agents {
+        caller.confirm()?;
         return up_to_date();
     }
     output::details(
@@ -127,14 +129,22 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         if installing {
             show_notice_preview(&source)?;
         }
+        caller.confirm()?;
         return Ok(ExitCode::SUCCESS);
     }
+    let proof = caller.confirm()?;
     let exe = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(config::io_error)?;
     let previous = board_version::build_at(&exe).map_err(config::io_error)?;
     if !installing {
-        return finish_pending(&exe, &previous, refresh_agents, &boards.running);
+        return finish_pending(
+            &exe,
+            &previous,
+            refresh_agents,
+            &boards.running,
+            &proof.caller,
+        );
     }
     let (install_root, cargo) = cargo_install::cargo_for(&exe, &cargo_install::search_path())
         .filter(|_| exe.file_name().is_some_and(|name| name == "malak"))
@@ -144,7 +154,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     if installed == previous {
         boards.running.retain(|board| board.outdated);
         let refresh = refresh_agents && agents_need_attention(&root);
-        return finish_pending(&exe, &installed, refresh, &boards.running);
+        return finish_pending(&exe, &installed, refresh, &boards.running, &proof.caller);
     }
     let notices = supports_handoff(&exe, "probe-notice", NOTICE_HANDOFF)?;
     if !notices && !supports_handoff(&exe, "probe", HANDOFF)? {
@@ -156,6 +166,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
             refresh_agents,
             &boards.running,
             Completion::Legacy,
+            &proof.caller,
         );
     }
     let mut next = Command::new(&exe);
@@ -169,9 +180,30 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         next.arg("--previous")
             .arg(serde_json::to_string(&previous).map_err(|error| config::io_error(error.into()))?);
     }
+    let continuation_config = boards
+        .running
+        .first()
+        .map(|board| board.config.clone())
+        .map_or_else(config::default_path, Ok)?;
     for board in boards.running {
         next.arg(serde_json::to_string(&board).map_err(|error| config::io_error(error.into()))?);
     }
+    let arguments = next
+        .get_args()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let permits = caller.continuation(&[super::caller_policy::ChildAction {
+        config: continuation_config,
+        operation: "upgrade finish".into(),
+        participant: installed.clone(),
+        parameters: serde_json::json!(arguments),
+    }])?;
+    next.env_remove("MALAK_CALLER_ACTION");
+    next.env(
+        "MALAK_CALLER_PERMITS",
+        serde_json::to_string(&permits).map_err(|error| config::io_error(error.into()))?,
+    );
     Err(Error::unavailable(format!(
         "could not hand over to the installed Malak at {}: {}",
         exe.display(),
@@ -224,6 +256,7 @@ fn finish_pending(
     build: &str,
     refresh: bool,
     boards: &[Restart],
+    caller: &serde_json::Value,
 ) -> Result<ExitCode, Error> {
     if !refresh && boards.is_empty() {
         return up_to_date();
@@ -238,6 +271,7 @@ fn finish_pending(
         refresh,
         boards,
         Completion::Pending,
+        caller,
     )
 }
 
@@ -394,6 +428,21 @@ pub(super) fn finish(arguments: &[OsString]) -> Result<ExitCode, Error> {
     let build = build
         .to_str()
         .ok_or_else(|| Error::refused("invalid installed build ID"))?;
+    let config = boards
+        .first()
+        .map(|board| board.config.clone())
+        .map_or_else(config::default_path, Ok)?;
+    let proof = super::caller_policy::account::continuation(
+        config.clone(),
+        build,
+        serde_json::json!(
+            arguments
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        ),
+    )?;
+    let _cleanup = super::caller_policy::account::Cleanup(Some(config));
     complete(
         &exe,
         build,
@@ -401,6 +450,7 @@ pub(super) fn finish(arguments: &[OsString]) -> Result<ExitCode, Error> {
         refresh,
         &boards,
         Completion::Upgrade(previous),
+        &proof.caller,
     )
 }
 
@@ -411,6 +461,7 @@ fn complete(
     refresh: bool,
     boards: &[Restart],
     completion: Completion,
+    caller: &serde_json::Value,
 ) -> Result<ExitCode, Error> {
     if board_version::build_at(exe).map_err(config::io_error)? != build {
         return Err(Error::unavailable(
@@ -460,7 +511,15 @@ fn complete(
     }
     let mut restarted = Vec::new();
     for plan in boards {
-        match restart(exe, build, plan) {
+        let result = restart(exe, build, plan, caller);
+        super::caller_policy::account::record(
+            &plan.config,
+            "upgrade restart",
+            &plan.run,
+            caller,
+            result.as_ref().map(|_| ()),
+        )?;
+        match result {
             Ok(board) => {
                 restarted.push(board);
                 output::result(&format!("Restarted {}.", plan.name))?;
@@ -546,7 +605,12 @@ fn publish_notices(
     Ok(failed)
 }
 
-fn restart<'a>(exe: &Path, build: &str, plan: &'a Restart) -> Result<Restarted<'a>, Error> {
+fn restart<'a>(
+    exe: &Path,
+    build: &str,
+    plan: &'a Restart,
+    caller: &serde_json::Value,
+) -> Result<Restarted<'a>, Error> {
     let settings = config::Config::read(Some(plan.config.clone()))?.board;
     check_lead_account(&settings)?;
     let (mut client, version, _) = owner_for_board_quiet(&settings)?;
@@ -554,8 +618,26 @@ fn restart<'a>(exe: &Path, build: &str, plan: &'a Restart) -> Result<Restarted<'
     if owner_commands::current_run(&mut client)? != plan.run {
         return Err(Error::refused("the board run changed after the plan"));
     }
-    board_group::stop_board(&settings, client, &plan.run)?;
+    let stopped = board_group::stop_board(&settings, client, &plan.run);
+    super::caller_policy::account::record(
+        &plan.config,
+        "upgrade stop",
+        &plan.run,
+        caller,
+        stopped.as_ref().map(|_| ()),
+    )?;
+    stopped?;
+    let permits = super::caller_policy::start_child(
+        &plan.config,
+        caller,
+        serde_json::json!({"lead_handover":null,"lead_account":null}),
+    )?;
     let status = Command::new(exe)
+        .env_remove("MALAK_CALLER_ACTION")
+        .env(
+            "MALAK_CALLER_PERMITS",
+            serde_json::to_string(&permits).map_err(|error| config::io_error(error.into()))?,
+        )
         .arg("--config")
         .arg(&plan.config)
         .args(["board", "start", "--detach"])

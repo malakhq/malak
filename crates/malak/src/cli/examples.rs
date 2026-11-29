@@ -17,10 +17,37 @@ pub(crate) fn snippet(command: &str) -> &'static str {
 }
 
 pub(super) fn help(commands: &[&str]) -> String {
+    let policy = if commands.iter().any(|command| {
+        matches!(
+            *command,
+            "board list"
+                | "board start"
+                | "board status"
+                | "board stop"
+                | "board stop --all"
+                | "enrol"
+                | "grant"
+                | "rekey"
+                | "reissue"
+                | "release"
+                | "revoke"
+                | "channel create"
+                | "channel remove"
+                | "trim"
+                | "tail"
+                | "recover"
+                | "upgrade"
+                | "uninstall"
+        )
+    }) {
+        "A bound lead may act only on its own board and subs. A sub has no owner authority. Board start/stop, upgrade and uninstall require an unseated owner; --yes grants no authority. A new board with no state, or upgrade with no running boards, needs no prompt. Other owner actions require typed terminal confirmation. Attempts record their caller. This is CLI policy: isolating the owner door from agents requires separate users or sandboxes.\n\n"
+    } else {
+        ""
+    };
     let snippets = commands
         .iter()
         .map(|command| snippet(command))
         .collect::<Vec<_>>()
         .join("\n\n");
-    format!("Example:\n{snippets}")
+    format!("{policy}Example:\n{snippets}")
 }

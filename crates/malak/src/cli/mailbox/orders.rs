@@ -117,7 +117,7 @@ pub(super) fn end_times<'a, E>(
     let mut ends = Vec::new();
     for address in channel.addresses() {
         if let Some(message) = read(&address)?
-            && message.sender == LEAD
+            && is_order(message)
         {
             ends.push(order_end(message));
         }
@@ -139,7 +139,7 @@ pub(super) fn live(model: &Model) -> Vec<LiveOrder<'_>> {
         .addresses()
         .filter_map(|address| {
             let message = model.resolved_preview(&address).flatten()?;
-            (message.sender == LEAD).then_some((
+            (is_order(message)).then_some((
                 address.position,
                 LiveOrder {
                     address,
@@ -166,8 +166,12 @@ pub(super) fn live(model: &Model) -> Vec<LiveOrder<'_>> {
     entries.into_values().collect()
 }
 
+fn is_order(message: &Preview) -> bool {
+    message.sender == LEAD && message.proven && message.kind == "note"
+}
+
 fn decision_under(message: &Preview, orders: &Channel) -> Option<u64> {
-    if message.sender != LEAD {
+    if message.sender != LEAD || !message.proven {
         return None;
     }
     let (creation, position) = marked_order(message.text.as_deref()?)?;
@@ -182,7 +186,7 @@ fn posted<'a>(
     channel
         .addresses()
         .filter_map(move |address| match read_message(session, &address, text) {
-            Ok(Some(message)) if message.sender == LEAD => Some(Ok((address, message))),
+            Ok(Some(message)) if is_order(&message) => Some(Ok((address, message))),
             Ok(_) => None,
             Err(error) => Some(Err(error)),
         })
@@ -353,6 +357,21 @@ mod tests {
     use super::*;
 
     const HOUR: u64 = 3_600_000;
+
+    #[test]
+    fn an_order_requires_the_proven_lead_and_the_recipe_kind() {
+        for (sender, grade, kind, expected) in [
+            ("lead", "proven", "note", true),
+            ("lead", "link_only", "note", false),
+            ("worker", "proven", "note", false),
+            ("lead", "proven", "task", false),
+            ("lead", "proven", "report", false),
+        ] {
+            let record = serde_json::json!({"channel":"orders","creation":"creation","position":1,"sender":sender,"grade":grade,"kind":kind,"sent_at":[0,0],"headers":{},"body":b"Until: 2099-01-01T00:00:00Z"});
+            let preview = super::super::messages::preview_json(&record).unwrap();
+            assert_eq!(is_order(&preview), expected, "{sender}/{grade}/{kind}");
+        }
+    }
 
     #[test]
     fn an_order_with_no_end_time_ends_8_hours_after_it_was_posted() {

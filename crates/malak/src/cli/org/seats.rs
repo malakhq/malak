@@ -185,12 +185,24 @@ pub(in crate::cli) struct Reader {
 pub(in crate::cli) struct ReadSeat {
     pub board: String,
     pub config: PathBuf,
+    pub id: malak::ParticipantId,
     pub session: Session,
 }
 
 /// A foreign read uses the caller's own recorded reader seat. The selector
 /// names the board; it never supplies a handover or another lead's authority.
 pub(in crate::cli) fn foreign(config: &Option<PathBuf>) -> Result<Option<ReadSeat>, Error> {
+    foreign_with(config, true)
+}
+
+/// Resolve the same owned receiving Seat without publishing lifecycle facts.
+pub(in crate::cli) fn foreign_metadata(
+    config: &Option<PathBuf>,
+) -> Result<Option<ReadSeat>, Error> {
+    foreign_with(config, false)
+}
+
+fn foreign_with(config: &Option<PathBuf>, reconcile: bool) -> Result<Option<ReadSeat>, Error> {
     let Some(path) = config else { return Ok(None) };
     let handover = primary_handover(
         config.clone(),
@@ -203,7 +215,7 @@ pub(in crate::cli) fn foreign(config: &Option<PathBuf>) -> Result<Option<ReadSea
     {
         return Ok(None);
     }
-    let reader = Reader::open(config.clone())?;
+    let reader = Reader::open_with(config.clone(), reconcile)?;
     let id = board_id::read(path)?;
     let name = reader
         .name_for_id(&id)
@@ -322,10 +334,16 @@ pub(in crate::cli) fn primary_home(
 
 impl Reader {
     pub fn open(config: Option<PathBuf>) -> Result<Self, Error> {
+        Self::open_with(config, true)
+    }
+
+    fn open_with(config: Option<PathBuf>, reconcile: bool) -> Result<Self, Error> {
         let (home, _) = primary_home(config)?;
         // Validate the caller's session before consulting its roster.
         let mut session = Session::open(Some(home.clone()))?;
-        let _ = super::lifecycle::reconcile(&home, &mut session);
+        if reconcile {
+            let _ = super::lifecycle::reconcile(&home, &mut session);
+        }
         let home_id = board_id::read(&home)?;
         let mut home_name = board_names::name(&crate::cli::board_group::Entry::read(home.clone()));
         let identity = participant::preview_handover(Some(home.clone()))?;
@@ -425,6 +443,9 @@ impl Reader {
             return Ok(ReadSeat {
                 board: name.to_owned(),
                 config: self.home.clone(),
+                id: participant::preview_handover(Some(self.home.clone()))?
+                    .id()
+                    .clone(),
                 session: Session::open(Some(self.home.clone()))?,
             });
         }
@@ -482,6 +503,7 @@ impl Reader {
         Ok(ReadSeat {
             board: name.to_owned(),
             config,
+            id: handover.id().clone(),
             session: Session::open_guest(handover, Duration::from_secs(2))?,
         })
     }

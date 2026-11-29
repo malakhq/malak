@@ -55,7 +55,10 @@ impl Board {
             .arg(&config)
             .args(["board", "start"])
             .env("HOME", root.path());
-        let mut process = board_child::BoardChild::spawn(&mut command);
+        let mut process = board_child::BoardChild::spawn(&mut owner_actor::command(
+            command,
+            root.path().file_name().unwrap().to_str(),
+        ));
         process.wait_ready();
         let authority = Authority::capture(Some(config.clone())).unwrap();
         Self {
@@ -78,7 +81,11 @@ impl Board {
         if let Some(path) = handover {
             command.env("MALAK_HANDOVER", path);
         }
-        if words.first() == Some(&"enrol") && handover.is_none() {
+        if matches!(
+            words.first().copied(),
+            Some("enrol" | "rekey" | "revoke" | "grant" | "channel" | "trim" | "board")
+        ) && handover.is_none()
+        {
             owner_actor::command(command, self.root.path().file_name().unwrap().to_str())
         } else {
             command

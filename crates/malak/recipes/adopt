@@ -198,7 +198,7 @@ inbox messages after re-issue.
 def main():
     args = arguments()
     config = (selected_config(args.board, args.config) or board_config()).absolute()
-    proof = caller.authorise(config,args.name,"adopt",["malak","recipe","adopt",*sys.argv[1:]])
+    proof = caller.authorise(config,args.name,"adopt",["malak","recipe","adopt",*sys.argv[1:]],additional_grants=args.grant)
     selector = board_selector(config, board_name(config))
     with config.open("rb") as source:
         connection = QueueBoard(config, board.board_state(source).absolute())

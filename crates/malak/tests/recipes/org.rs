@@ -8,7 +8,7 @@ fn org(top: &Fixture, words: &[&str]) -> Command {
     command.args(words);
     if words
         .first()
-        .is_some_and(|word| ["setup", "add-lead", "reseat"].contains(word))
+        .is_some_and(|word| ["setup", "add-lead", "reseat", "remove-lead"].contains(word))
     {
         let confirmation = if words.first() == Some(&"setup") {
             recipe_board_name(top)
@@ -16,6 +16,10 @@ fn org(top: &Fixture, words: &[&str]) -> Command {
             words[1].to_owned()
         };
         owner_actor::command(command, Some(&confirmation))
+    } else if words.first() == Some(&"trim")
+        && participant(&top.status(), "lead")["claim"]["state"] != "bound"
+    {
+        owner_actor::command(command, Some(&recipe_board_name(top)))
     } else {
         command
     }
@@ -208,7 +212,9 @@ fn org_read_seat_refuses_cross_board_send() {
 #[test]
 fn org_remove_lead_requires_an_interactive_typed_confirmation() {
     let (top, _, _) = organisation();
-    let output = org(&top, &["remove-lead", "second"])
+    let mut command = top.recipe("org");
+    command.args(["remove-lead", "second"]);
+    let output = owner_actor::command(command, None)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -390,7 +396,9 @@ fn a_chief_reads_its_top_board_by_the_board_name() {
 
 #[test]
 fn org_trim_applies_rail_age_and_preserves_briefs() {
-    let (top, _, _) = organisation();
+    let (top, a, b) = organisation();
+    a.lead(&["send", "rail", "old first-board rail note"]);
+    b.lead(&["send", "rail", "old second-board rail note"]);
     top.lead(&["send", "rail", "old rail note"]);
     top.lead(&[
         "send",
@@ -401,7 +409,9 @@ fn org_trim_applies_rail_age_and_preserves_briefs() {
     let mut roster: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     roster["rail_age_days"] = json!(0);
     fs::write(path, serde_json::to_vec(&roster).unwrap()).unwrap();
-    run(org(&top, &["trim"]));
+    let mut trim = top.recipe("org");
+    trim.arg("trim");
+    run(owner_actor::command(trim, Some(&recipe_board_name(&top))));
     let status = top.status();
     let channels = status["channels"].as_array().unwrap();
     assert_eq!(
@@ -412,6 +422,72 @@ fn org_trim_applies_rail_age_and_preserves_briefs() {
         channels.iter().find(|c| c["name"] == "briefs").unwrap()["floor"],
         1
     );
+    for board in [&a, &b] {
+        let status = board.status();
+        let rail = status["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|channel| channel["name"] == "rail")
+            .unwrap();
+        assert_eq!(rail["floor"], rail["head"]);
+        assert_eq!(
+            attempt_for(board, "trim")["caller"]["participant"],
+            Value::Null
+        );
+    }
+}
+
+fn attempt_for(board: &Fixture, operation: &str) -> Value {
+    fs::read_to_string(board.state.join("launches/attempts.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .rfind(|record| record["recipe"] == operation)
+        .unwrap()
+}
+
+#[test]
+fn a_bound_leads_default_org_trim_keeps_foreign_rail() {
+    let (top, a, b) = organisation();
+    a.lead(&["send", "rail", "old own fact"]);
+    b.lead(&["send", "rail", "old foreign fact"]);
+    let path = top.state.join("org/roster.json");
+    let mut roster: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    roster["rail_age_days"] = json!(0);
+    fs::write(path, serde_json::to_vec(&roster).unwrap()).unwrap();
+    let before = b.status()["channels"].clone();
+    let mut trim = a.recipe("org");
+    trim.arg("trim");
+    run(trim);
+    assert_eq!(b.status()["channels"], before);
+    let status = a.status();
+    let rail = status["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["name"] == "rail")
+        .unwrap();
+    assert_eq!(rail["floor"], rail["head"]);
+    assert_eq!(attempt_for(&a, "trim")["caller"]["participant"], "lead");
+}
+
+#[test]
+fn a_sub_cannot_open_private_retention_or_change_rail_history() {
+    let (top, a, _) = organisation();
+    let sub = a.enrol("no-retention", &["lead:send"]);
+    let before = top.status()["channels"].clone();
+    let result = output(lead_retention_command(&top, &a, &sub));
+    assert!(!result.status.success());
+    assert_eq!(top.status()["channels"], before);
+    assert_eq!(attempt_for(&top, "org trim")["allowed"], false);
+}
+
+fn lead_retention_command(target: &Fixture, home: &Fixture, key: &Path) -> Command {
+    let mut command = target.owner(&["recipe", "__org-trim", "--all"]);
+    home.recipe_environment(&mut command);
+    command.env("MALAK_HANDOVER", key);
+    command
 }
 
 #[test]

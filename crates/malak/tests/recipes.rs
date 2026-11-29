@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 #[path = "recipes/adopt.rs"]
 mod adopt;
+#[path = "recipes/authz_audit.rs"]
+mod authz_audit;
 #[path = "recipes/briefs.rs"]
 mod briefs;
 #[path = "recipes/callers.rs"]
@@ -25,6 +27,8 @@ mod calls;
 mod core_fixes;
 #[path = "recipes/org.rs"]
 mod org;
+#[path = "recipes/owner_commands.rs"]
+mod owner_commands;
 #[path = "recipes/reader_issue.rs"]
 mod reader_issue;
 #[path = "fixtures/retained.rs"]
@@ -130,8 +134,9 @@ impl Fixture {
             .arg(&self.config)
             .env("HOME", self.home.path())
             .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
+            .env_remove("MALAK_HANDOVER")
             .args(words);
-        if words.first() == Some(&"enrol") {
+        if matches!(words.first(), Some(&"enrol" | &"rekey" | &"board")) {
             owner_actor::command(command, Some(&recipe_board_name(self)))
         } else {
             command
@@ -362,6 +367,16 @@ fn stdout(output: Output) -> String {
 
 fn run(command: Command) -> String {
     stdout(output(command))
+}
+
+/// Confirm setup in this test's own native session; keep stdout capturable.
+fn own_terminal_output(mut command: Command, confirmation: &str) -> Output {
+    let (mut input, terminal) = terminal::terminal_pair(32, 180);
+    writeln!(input, "{confirmation}").unwrap();
+    command.env_remove("MALAK_HANDOVER").stdin(terminal);
+    let result = output(command);
+    drop(input);
+    result
 }
 
 fn participant_command(handover: &Path, words: &[&str]) -> Command {
@@ -745,7 +760,7 @@ fn a_renamed_cli_runs_its_recipe_with_the_same_executable() {
         .args(["recipe", "lead-up", "--config"])
         .arg(&board.config);
 
-    assert!(run(command).starts_with("export MALAK_HANDOVER="));
+    assert!(run(owner_actor::command(command, Some(BOARD))).starts_with("export MALAK_HANDOVER="));
 }
 
 #[test]
@@ -1076,7 +1091,7 @@ fn demo_does_not_touch_the_existing_bound_board() {
     board.start_unclaimed();
     let mut bind = board.owner(&["recipe", "lead-up"]);
     board.recipe_environment(&mut bind);
-    run(bind);
+    stdout(own_terminal_output(bind, BOARD));
     let notices = messages(&board.lead(&["read", "--json", "--wait", "5", "lead"]));
     assert!(notices.iter().any(|message| {
         message["id"]
@@ -1915,7 +1930,7 @@ fn uninstall_removes_stock_recipe_state_and_keeps_unrelated_files() {
     uninstall
         .env("CARGO_HOME", board.home.path().join("cargo-home"))
         .env_remove("CARGO_INSTALL_ROOT");
-    let output = run(uninstall);
+    let output = run(owner_actor::command(uninstall, Some("y\nuninstall")));
 
     let retained: Vec<_> = fs::read_dir(&board.state)
         .unwrap()
@@ -2028,6 +2043,7 @@ fn assert_demo_worker_outcome(
         .env("MALAK_TEST_LEAD_EXIT", lead_exit.to_string());
 
     let result = output(demo);
+    assert!(find_demo_workspace(&board).is_some(), "{result:?}");
     let recorded = demo_outcome(&board);
     assert!(
         recorded.contains(&format!("Lead exit  {lead_exit}")),
@@ -2126,7 +2142,7 @@ fn lead_up_starts_a_board_from_an_explicit_config() {
         .arg(&board.config);
 
     assert_eq!(
-        run(shell),
+        stdout(own_terminal_output(shell, BOARD)),
         board.state.join("lead.handover").to_str().unwrap()
     );
     assert!(board.status()["run"].is_string());
@@ -2135,7 +2151,7 @@ fn lead_up_starts_a_board_from_an_explicit_config() {
 #[test]
 fn lead_up_prints_the_required_watcher_and_ack_steps_before_the_guide() {
     let board = Fixture::new();
-    let result = output(board.recipe("lead-up"));
+    let result = own_terminal_output(board.recipe("lead-up"), BOARD);
     assert!(result.status.success(), "{result:?}");
     let diagnostics = String::from_utf8(result.stderr).unwrap();
     assert!(
@@ -2161,7 +2177,7 @@ fn lead_up_prints_the_required_watcher_and_ack_steps_before_the_guide() {
 #[test]
 fn lead_up_reuses_a_running_board() {
     let board = Fixture::new();
-    run(board.recipe("lead-up"));
+    stdout(own_terminal_output(board.recipe("lead-up"), BOARD));
     let before = board.status()["run"].clone();
 
     let mut command = board.recipe("lead-up");
@@ -2183,12 +2199,36 @@ fn checking_a_handover_leaves_its_call_budget_intact_on_a_loaded_board() {
     board.lead(&["send", "questions", "Still open?"]);
     let handover = board.enrol("reader", &["shared:get", "questions:get"]);
 
-    let mut command = board.recipe("lead-up");
+    let mut command = board.recipe("__check-board");
     command.env("MALAK_HANDOVER", &handover);
     run(command);
 
     // The board admits 600 calls per minute for this participant. The
     // check needs an attachment, but should spend none of those calls.
+    let mut reader = retained::connect(&handover);
+    for rid in 2..602 {
+        assert_eq!(retained::get(&mut reader, rid, "shared"), "OK");
+    }
+}
+
+#[test]
+fn refusing_reader_lead_up_preserves_its_call_budget_on_a_loaded_board() {
+    let board = Fixture::new();
+    board.configure(r#"persistence = "sqlite""#);
+    board.start();
+    run(board.owner(&["channel", "create", "shared"]));
+    let lead = board.state.join("lead.handover");
+    retained::seed(&lead, "lead", 2_000);
+    retained::seed(&lead, "shared", 100);
+    board.lead(&["send", "questions", "Still open?"]);
+    let handover = board.enrol("reader", &["shared:get", "questions:get"]);
+
+    let mut command = board.recipe("lead-up");
+    command.env("MALAK_HANDOVER", &handover);
+    let refused = output(command);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("sub Seat"));
+
     let mut reader = retained::connect(&handover);
     for rid in 2..602 {
         assert_eq!(retained::get(&mut reader, rid, "shared"), "OK");
@@ -2263,7 +2303,10 @@ fn lead_up_acknowledges_the_probe_without_consuming_lead_mail() {
 fn lead_up_reports_a_failed_ack_without_printing_ready() {
     let board = Fixture::new();
     board.start();
-    run(board.owner(&["grant", "lead", "selftest/lead:send,read"]));
+    run(owner_actor::command(
+        board.owner(&["grant", "lead", "selftest/lead:send,read"]),
+        Some(BOARD),
+    ));
 
     let result = output(board.recipe("lead-up"));
 
@@ -2417,76 +2460,94 @@ fn lead_up_with_parent(child: &Fixture) -> Command {
 }
 
 #[test]
-fn lead_up_writes_parent_in_the_board_table() {
+fn a_parent_sub_cannot_prepare_child_state_or_change_its_config() {
     let parent = Fixture::new();
     parent.start();
     let handover = parent.enrol("alice", &["lead:send"]);
     let child = parent.sibling("review", "e");
     child.configure("[board.inbox_limits]\nenabled = true");
+    let before = fs::read(&child.config).unwrap();
+    let id = parent.worker_id();
     let mut command = lead_up_with_parent(&child);
-    command
-        .args(["--id", &parent.worker_id(), "--handover"])
-        .arg(handover);
+    command.args(["--id", &id, "--handover"]).arg(handover);
 
-    run(command);
+    let refused = output(command);
 
-    let config = fs::read_to_string(&child.config).unwrap();
-    let settings: toml::Value = toml::from_str(&config).unwrap();
-    assert_eq!(settings["board"]["parent"].as_str(), Some(BOARD));
-    assert_eq!(
-        settings["board"]["inbox_limits"]["enabled"].as_bool(),
-        Some(true)
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("sub Seat"));
+    assert_eq!(fs::read(&child.config).unwrap(), before);
+    assert!(!child.state.exists());
+    assert!(
+        messages(&parent.lead(&["read", "lead", "--json"]))
+            .iter()
+            .all(|record| record["kind"] != "report")
     );
+    let entries =
+        fs::read_to_string(parent.home.path().join(".malak/launches/attempts.jsonl")).unwrap();
+    let refusal = entries
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .rfind(|record| {
+            record["recipe"] == "lead-up"
+                && record["target_config"] == child.config.to_str().unwrap()
+        })
+        .unwrap();
+    assert_eq!(refusal["allowed"], false);
+    assert_eq!(refusal["caller"]["participant"], id);
 }
 
 #[test]
-fn lead_up_reports_the_child_board_from_its_enrolled_manager() {
+fn a_parent_worker_cannot_change_a_running_child_or_send_its_roster() {
     let parent = Fixture::new();
     parent.start();
     let child = parent.sibling("review", "e");
     child.start();
     child.enrol("researcher", &[]);
+    let before = child.status();
+    let config = fs::read(&child.config).unwrap();
+    let key = fs::read(child.state.join("lead.handover")).unwrap();
 
-    run(parent.worker_start(
-        &[],
-        &[
-            "sh",
-            "-ec",
-            "setup=$(malak recipe lead-up review --parent malak); test -n \"$setup\"",
-        ],
-    ));
+    run(parent.worker_start(&[], &["sh", "-ec",
+        "if malak recipe lead-up review --parent malak; then exit 90; fi; printf 'CHILD LEAD-UP REFUSED\n'",
+    ]));
 
+    let after = child.status();
+    for field in ["run", "participants", "channels"] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+    assert_eq!(fs::read(&child.config).unwrap(), config);
+    assert!(fs::read(child.state.join("lead.handover")).unwrap() == key);
     let reports = messages(&parent.lead(&["read", "lead", "--json"]));
-    let board_report = &reports[0];
-    assert_eq!(board_report["sender"], parent.worker_id());
-    assert_eq!(board_report["kind"], "report");
-    let expected = format!(
-        "Board review\nConfig {}\nParticipants lead, researcher\n",
-        child.config.display()
-    );
-    assert_eq!(body(board_report), expected.as_bytes());
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["sender"], parent.worker_id());
+    assert_eq!(reports[0]["kind"], "report");
+    let text = String::from_utf8(body(&reports[0])).unwrap();
+    assert!(text.contains("CHILD LEAD-UP REFUSED"), "{text}");
+    assert!(!text.contains("Board review\nConfig"), "{text}");
 }
 
 #[test]
-fn lead_up_guides_a_manager_with_no_active_enrolment_on_the_parent() {
+fn a_revoked_parent_manager_cannot_prepare_child_state() {
     let parent = Fixture::new();
     parent.start();
     let handover = parent.enrol("alice", &["lead:send"]);
     let id = parent.worker_id();
     run(parent.owner(&["revoke", &id]));
     let child = parent.sibling("review", "e");
+    let before = fs::read(&child.config).unwrap();
     let mut command = lead_up_with_parent(&child);
     command.args(["--id", &id, "--handover"]).arg(handover);
 
-    let result = output(command);
+    let refused = output(command);
 
-    assert!(!result.status.success());
-    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(!refused.status.success(), "{refused:?}");
+    let error = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        error.contains("is not enrolled on parent 'malak'"),
+        error.contains("metadata Seat could not be proven"),
         "{error}"
     );
-    assert!(error.contains("worker-start NAME --board malak"), "{error}");
+    assert_eq!(fs::read(&child.config).unwrap(), before);
+    assert!(!child.state.exists());
 }
 
 #[test]
@@ -4405,7 +4466,7 @@ mod board_names;
 #[test]
 fn a_bound_worker_gets_one_claim_notice_and_one_combined_exit_report() {
     let board = Fixture::new();
-    run(board.recipe("lead-up"));
+    board.start();
     let mut launcher = board.recipe("worker-start");
     launcher.args([
         "bound",

@@ -389,7 +389,10 @@ fn command(root: &Path, words: &[&str]) -> Command {
         .env_remove("MALAK_BOARD_HOME")
         .env("MALAK_HANDOVER", root.join("st/lead.handover"))
         .args(words);
-    if words.first() == Some(&"enrol") {
+    if matches!(
+        words.first().copied(),
+        Some("enrol" | "rekey" | "revoke" | "grant" | "channel" | "trim" | "board")
+    ) {
         let name = Command::new(MALAK)
             .arg("--config")
             .arg(root.join("board.toml"))
@@ -2829,6 +2832,7 @@ fn the_default_interactive_mailbox_points_a_worker_to_its_inbox() {
         .arg("mailbox")
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root)
+        .env_remove("MALAK_BOARD_HOME")
         .env("MALAK_HANDOVER", &worker);
     let (mailbox, mut terminal) = launch_terminal(command, 30, 120);
 

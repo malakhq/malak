@@ -28,7 +28,6 @@ def emit(config, event, subject, link, other_board=None, handover=None, work_lin
         if not event_link({"Link": json.dumps(work_link)}):
             raise board.RecipeError("work link must name board, channel, creation and position")
         body += "Work link: " + json.dumps(work_link, separators=(",", ":")) + "\n"
-    board.malak("--config", config, "channel", "create", "rail")
     identifier = (f"rail-finished-{link[2]}-{link[3]}" if event == "finished"
                   else "rail-" + hashlib.sha256(body.encode()).hexdigest())
     return json.loads(board.malak("--config", config, "send", "--json", "--id", identifier, "--kind", "note", "rail", "-",
@@ -36,63 +35,13 @@ def emit(config, event, subject, link, other_board=None, handover=None, work_lin
 
 
 def trim(config, roster, all_boards=False):
-    import os
-    import org_state
-    from recipe_board import board_id, config_for_socket, handover_identity
-
-    cutoff = int(time.time() * 1000) - roster["rail_age_days"] * 86_400_000
-    credential = Path(os.environ.get("MALAK_HANDOVER") or Path(board_settings(Path(config))["state"]) / "lead.handover")
-    socket, holder, _ = handover_identity(credential)
-    if holder != "lead":
-        raise board.RecipeError("org trim needs the invoking lead's or chief of staff's reading Seat")
-    home = config_for_socket(socket)
-    if home is None:
-        raise board.RecipeError("cannot find the invoking reader's home board")
-    board.check_board(home, credential)
-    home_id = board_id(home)
-    reader = next((f"lead:{name}" for name, lead in roster["leads"].items()
-                   if lead["active"] and org_state.identity(lead) == home_id), None)
-    chief = roster.get("top_lead", roster.get("chief_of_staff"))
-    if roster["top_board_id"] == home_id and chief:
-        reader = ("top:" if "top_lead" in roster else "chief_of_staff:") + chief["name"]
-    seats = roster["seats"].get(reader, [])
-    configs = ([org_state.config_for({"board_id": roster["top_board_id"], "config": roster["top"]}),
-                *(org_state.config_for(lead) for lead in roster["leads"].values()
-                  if lead["active"])] if all_boards else [Path(config)])
-    # Check every read path before any owner mutation.
-    readers = []
-    for target in configs:
-        target_id = board_id(target)
-        handover = credential if target_id == home_id else next(
-            (Path(seat["handover"]) for seat in seats if org_state.identity(seat) == target_id), None)
-        if handover is None:
-            raise board.RecipeError(f"no authorised read seat for rail on {target}; org trim did not run")
-        board.check_board(target, handover)
-        readers.append((target, handover))
-    for target, handover in readers:
-        status = board.board_status(target)
-        channel = board.channel_status(status, "rail")
-        if channel is None:
-            continue
-        with org_state.publication(target, channel["floor"]) as published:
-            before = channel["floor"]
-            for position in range(channel["floor"], channel["head"]):
-                record = board.get_message("rail", str(position), config=target, handover=handover, allow_missing=True)
-                if record is None:
-                    continue
-                seconds, nanos = record["sent_at"]
-                if seconds * 1000 + nanos // 1_000_000 >= cutoff:
-                    break
-                fields = rail_fields(record)
-                if fields and "Subject" in fields and fields.get("Event") in ("started", "finished"):
-                    link = event_link(fields)
-                    if link and enrolment(target, fields["Event"], link, handover):
-                        published.remember(fields["Event"], link)
-                before = position + 1
-            if before > channel["floor"]:
-                # Save exact source links before removing their rail notes.
-                published.save()
-                board.malak("--config", target, "trim", "--creation", channel["creation"], "rail", str(before))
+    # The native host keeps the caller's own reading seats alive, displays its
+    # exact cuts, confirms once and consumes only those private trim permits.
+    flags = ("--all",) if all_boards else ()
+    import subprocess
+    result = subprocess.run(board.malak_command("--config", config, "recipe", "__org-trim", *flags))
+    if result.returncode:
+        raise board.RecipeError("native rail retention refused or failed", result.returncode)
 
 
 def rail_fields(record):

@@ -86,7 +86,7 @@ pub(super) fn worker_exit(
     status: &str,
     path: &str,
     trace: &str,
-) -> Result<(), Error> {
+) -> Result<Value, Error> {
     let mut args = vec![("id", id), ("status", status), ("path", path)];
     if !trace.is_empty() {
         args.push(("trace", trace));
@@ -100,41 +100,25 @@ pub(super) fn worker_exit(
     );
     receipt["trace"] = record["headers"]["trace"].clone();
     receipt["report"] = record;
-    output::line(format_args!("{receipt}"))
+    Ok(receipt)
 }
 
-pub(super) fn release(client: &mut Client, target: &str) -> Result<(), Error> {
-    use std::io::{IsTerminal, Write};
-
+pub(super) fn release(
+    client: &mut Client,
+    target: &str,
+    owner_confirmed: bool,
+) -> Result<(), Error> {
     let reply = status(client, &[])?;
     let people = reply["participants"].as_array().ok_or_else(invalid)?;
     let id = revoke_id(people, target)?;
-    if let Err(error) = request(client, "RELEASE", &[("id", id.as_str())]) {
-        if error.to_string() != "session release requires interactive owner confirmation"
-            || !std::io::stdin().is_terminal()
-        {
-            return Err(error);
-        }
-        let mut terminal = std::io::stderr().lock();
-        write!(
-            &mut terminal,
-            "Type {target} to release its session claim: "
-        )
-        .map_err(config::io_error)?;
-        terminal.flush().map_err(config::io_error)?;
-        drop(terminal);
-        let mut reply = String::new();
-        std::io::stdin()
-            .read_line(&mut reply)
-            .map_err(config::io_error)?;
-        if reply.trim() != target {
-            return Err(Error::refused("session release confirmation did not match"));
-        }
+    if owner_confirmed {
         request(
             client,
             "RELEASE",
             &[("id", id.as_str()), ("confirmation", id.as_str())],
         )?;
+    } else {
+        request(client, "RELEASE", &[("id", id.as_str())])?;
     }
     output::result(&format!("Session claim released for {target}."))
 }

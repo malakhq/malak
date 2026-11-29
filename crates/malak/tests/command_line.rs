@@ -107,8 +107,23 @@ impl Fixture {
             .arg(&self.config)
             .env("HOME", self.socket.path())
             .env("MALAK_BOARD_HOME", self.socket.path().join(".malak"))
+            .env_remove("MALAK_HANDOVER")
             .args(words);
-        if matches!(words.first(), Some(&"enrol" | &"reissue")) {
+        if matches!(
+            words.first(),
+            Some(
+                &"enrol"
+                    | &"reissue"
+                    | &"rekey"
+                    | &"revoke"
+                    | &"grant"
+                    | &"channel"
+                    | &"trim"
+                    | &"tail"
+                    | &"recover"
+            )
+        ) || words.first() == Some(&"board")
+        {
             let name = crate_board_name(&self.config);
             owner_actor::command(command, Some(&name))
         } else {
@@ -124,6 +139,18 @@ impl Fixture {
 
     fn status(&self) -> Value {
         serde_json::from_str(&run(&mut self.owner_command(&["board", "status", "--json"]))).unwrap()
+    }
+
+    fn bind_own_lead(&self) {
+        run(self
+            .owner_command(&[
+                "rekey",
+                "lead",
+                "--session",
+                &std::process::id().to_string(),
+                "--out",
+            ])
+            .arg(self.lead()));
     }
 
     fn enrol(&self, name: &str) -> (String, PathBuf) {
@@ -143,15 +170,7 @@ impl Fixture {
         let receipt: Value = serde_json::from_str(&output).unwrap();
         let id = receipt["id"].as_str().unwrap();
         let inbox = format!("to/{id}");
-        run(Command::new(MALAK)
-            .args([
-                "grant",
-                id,
-                "lead:send",
-                &format!("{inbox}:read,get,ack"),
-                "--config",
-            ])
-            .arg(&self.config));
+        run(&mut self.owner_command(&["grant", id, "lead:send", &format!("{inbox}:read,get,ack")]));
         (inbox, path)
     }
 }
@@ -200,7 +219,8 @@ fn spawn_board(mut command: Command, config: &Path) -> BoardChild {
         command.env("HOME", config.parent().unwrap());
     }
     command.args(["board", "start", "--config"]).arg(config);
-    BoardChild::spawn(&mut command)
+    let name = crate_board_name(config);
+    BoardChild::spawn(&mut owner_actor::command(command, Some(&name)))
 }
 
 fn write_config(root: &Path, persistence: &str) -> PathBuf {
@@ -546,6 +566,7 @@ fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
             &inbox,
         ])
         .env("HOME", board.socket.path())
+        .env("MALAK_BOARD_HOME", board.socket.path().join(".malak"))
         .env("MALAK_HANDOVER", board.lead())
         .output()
         .unwrap();
@@ -1389,7 +1410,10 @@ mod separate_accounts {
                     .arg(self.root.path().join("lead"));
             }
             let mut fixture = Fixture {
-                board: BoardChild::spawn(&mut command),
+                board: BoardChild::spawn(&mut owner_actor::command(
+                    command,
+                    self.root.path().file_name().unwrap().to_str(),
+                )),
                 config: self.config,
                 socket: self.root,
             };

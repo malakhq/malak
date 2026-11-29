@@ -10,7 +10,7 @@ use malak::{CreationId, Error, Kind, Limits};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     mem,
     path::PathBuf,
     sync::Mutex,
@@ -26,8 +26,9 @@ const POLL: Duration = Duration::from_millis(500);
 struct Returned {
     /// Channel, creation and position of each message returned.
     messages: HashSet<(String, String, u64)>,
-    /// The text of each ended-session notice returned.
+    /// Board-reserved claim identities of ended-session notices returned.
     notices: HashSet<String>,
+    notice_ids: HashMap<(String, String, u64), String>,
     calls: std::collections::BTreeMap<String, String>,
 }
 
@@ -48,11 +49,13 @@ pub(super) struct Seat {
     pub(super) config: Option<PathBuf>,
     board: crate::cli::config::Board,
     handover: Option<String>,
+    pub(super) handover_path: PathBuf,
 }
 
 impl Seat {
     /// Attach with the handover `MALAK_HANDOVER` or the board names, as the CLI does.
     pub(super) fn open(config: Option<PathBuf>) -> Result<Self, Error> {
+        let handover_path = participant::handover_path(config.clone())?;
         let id = participant::preview_handover(config.clone())?.id().clone();
         let session = Session::open(config.clone())?;
         Ok(Self {
@@ -62,7 +65,8 @@ impl Seat {
             lead: id.is_lead(),
             board: Config::read(config.clone())?.board,
             config,
-            handover: std::env::var("MALAK_HANDOVER").ok(),
+            handover: handover_path.to_str().map(str::to_owned),
+            handover_path,
         })
     }
 
@@ -153,7 +157,7 @@ impl Seat {
     /// One read of the inbox: the messages not yet returned by this process,
     /// the notes and answers that count as new, and how many repeats it left out.
     fn read_new(&self, args: &InboxArgs, wait: u64) -> Result<(String, Value, usize), Error> {
-        let returned = self
+        let mut returned = self
             .returned
             .lock()
             .unwrap_or_else(|held| held.into_inner());
@@ -181,7 +185,7 @@ impl Seat {
             }
             if !args.all {
                 let key = (channel.to_owned(), creation.to_owned(), position);
-                let notice = message.ended_session_notice();
+                let notice = message.ended_session_identity();
                 if returned.messages.contains(&key)
                     || notice.is_some_and(|notice| {
                         returned.notices.contains(notice)
@@ -195,6 +199,12 @@ impl Seat {
                     return false;
                 }
                 taken += 1;
+            }
+            if let Some(identity) = message.ended_session_identity() {
+                returned.notice_ids.insert(
+                    (channel.to_owned(), creation.to_owned(), position),
+                    identity.to_owned(),
+                );
             }
             true
         })?;
@@ -228,9 +238,12 @@ impl Seat {
                     .insert((channel.to_owned(), creation.to_owned(), position));
             }
             if message.get("reissue").is_some()
-                && let Some(body) = message["body"].as_str()
+                && let Some(identity) = returned
+                    .notice_ids
+                    .get(&(channel.to_owned(), creation.to_owned(), position))
+                    .cloned()
             {
-                returned.notices.insert(body.to_owned());
+                returned.notices.insert(identity);
             }
         }
     }

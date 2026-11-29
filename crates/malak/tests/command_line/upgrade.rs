@@ -56,6 +56,15 @@ fn command(fixture: &CargoInstall, args: &[&str]) -> Command {
 }
 
 fn installed_command(fixture: &CargoInstall, exe: &Path, args: &[&str]) -> Command {
+    let command = installed_raw_command(fixture, exe, args);
+    if matches!(args.first(), Some(&"upgrade" | &"__upgrade-finish")) {
+        owner_actor::command(command, Some("upgrade"))
+    } else {
+        command
+    }
+}
+
+fn installed_raw_command(fixture: &CargoInstall, exe: &Path, args: &[&str]) -> Command {
     let mut command = fixture.command(exe, args);
     let path = std::env::var_os("PATH").unwrap_or_default();
     let folders = std::iter::once(fixture.tools.clone()).chain(std::env::split_paths(&path));
@@ -152,7 +161,7 @@ fn upgrade_preview_lists_connected_workers() {
 }
 
 #[test]
-fn upgrade_restarts_with_an_active_detached_worker_without_prompting() {
+fn upgrade_restarts_with_an_active_detached_worker_after_owner_confirmation() {
     let fixture = upgrade_fixture();
     change_build(&fixture);
     cargo(&fixture, INSTALL);
@@ -219,7 +228,12 @@ fn unattended_upgrade_without_boards_runs_without_yes() {
     cargo(&fixture, INSTALL);
     let source = checkout(&fixture.home, VERSION);
 
-    run(command(&fixture, &["upgrade", "--path"]).arg(source));
+    let result = installed_raw_command(&fixture, &fixture.exe, &["upgrade", "--path"])
+        .arg(source)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stderr.is_empty(), "{result:?}");
 
     assert!(fixture.called.exists());
 }
@@ -346,7 +360,8 @@ fn upgrade_posts_one_owner_note_with_new_changes_to_each_running_board() {
         finish.arg(plan.to_string());
     }
 
-    run(&mut finish);
+    let result = finish.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
 
     let expected = format!(
         "Malak upgraded (build {previous} -> {installed}). Re-read the malak skill.\n{}\n{}",
@@ -498,13 +513,18 @@ fn upgrade_leaves_a_replacement_run_started_during_installation_alone() {
     let source = checkout(&fixture.home, VERSION);
     let board = old_board(&fixture);
     let before = board.status();
+    let owner = owner_actor::board_plan(Command::new(MALAK))
+        .get_program()
+        .to_string_lossy()
+        .into_owned();
+    let owner = format!("'{}'", owner.replace('\'', "'\\''"));
     cargo(
         &fixture,
         &format!(
             r#"
 old="$CARGO_INSTALL_ROOT/bin/malak"
-"$old" --config "$MALAK_TEST_BOARD" board stop
-"$old" --config "$MALAK_TEST_BOARD" board start --detach
+{owner} --confirm-board-plan "$old" --config "$MALAK_TEST_BOARD" board stop
+{owner} --confirm-board-plan "$old" --config "$MALAK_TEST_BOARD" board start --detach
 {INSTALL}
 "#,
         ),

@@ -89,7 +89,7 @@ struct Record {
     start_time: u64,
 }
 
-pub(super) struct Reader {
+pub(in crate::cli) struct Reader {
     pub config: PathBuf,
     pub id: ParticipantId,
     handover: PathBuf,

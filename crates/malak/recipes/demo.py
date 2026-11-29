@@ -79,6 +79,7 @@ def running_board(board, marker, stopping, proof, *, keep):
     log = board.state / "board.log"
     env = {**os.environ}
     env.pop("MALAK_HANDOVER", None)
+    env["MALAK_CALLER_PERMIT"] = proof["permits"]["cleanup"]
     ready = False
     with log.open("xb") as output:
         process = subprocess.Popen(
@@ -270,7 +271,7 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
            if not key.startswith(("MALAK_DEMO_", "MALAK_HOOK_", "MALAK_REPORT_", "MALAK_TASK_"))}
     for key in ("MALAK_PARTICIPANT_ID", "MALAK_RECIPE_CONFIG", "MALAK_RECIPE_HOOK_STATE",
                 "MALAK_RECIPE_NATIVE_HOOK", "MALAK_RECIPE_NATIVE_ONLY", "MALAK_WORKER_HANDOVER",
-                "MALAK_HANDOVER", "MALAK_CALLER_PERMIT", "MALAK_CALLER_PERMITS",
+                "MALAK_HANDOVER", "MALAK_CALLER_PERMIT", "MALAK_CALLER_PERMITS", "MALAK_CALLER_ACTION",
                 "MALAK_CALLER_RUN", "MALAK_RECIPE_CALLER", "MALAK_OWNER_LAUNCH_TOKEN"):
         env.pop(key, None)
     lead_env = {**env, "MALAK_HANDOVER": str(state / "lead.handover")}

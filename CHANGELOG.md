@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Refuse parent-sub `lead-up --parent` before creating child state, changing a
+  running child or sending a child-board report. The parser remains compatible;
+  the owner activates a child board separately. Subs do tasks and do not run
+  boards.
+- Apply the shared caller rule to owner CLI commands and compound recipe steps.
+  Bound leads stay on their own board and subs; subs cannot use the owner door
+  through the CLI. Full owner operations require an unseated terminal owner and
+  typed confirmation. The CLI permits an unseated owner to start a new
+  board with no state or upgrade with no running boards without a prompt;
+  existing-board starts, stopping running boards, upgrades while boards run and
+  uninstall remain typed owner actions, with seated callers refused. `--yes`
+  grants no authority. Allowed/refused attempts keep
+  their caller. Private metadata is scoped to the authenticated Seat, and exact
+  child-action permits preserve confirmed workflows. This CLI policy does not
+  isolate same-user raw owner clients; use separate users or sandboxes for that
+  boundary.
+- Refuse live guest reuse with a different requested session. Require
+  proven board lifecycle identity before generating reissue suggestions or
+  suppressing duplicate notices in CLI/MCP views. Orders require the
+  proven lead and kind `note`, matching the order recipe; expiry stays unchanged.
+
 - Reserve `malak:` and legacy `claim-` message IDs for board-generated
   lifecycle and notice messages. Participant SEND refuses these IDs before
   storage, so a worker cannot preempt its exit report. Exact board report

@@ -140,7 +140,8 @@ malak upgrade --path . --dry-run
 The plan shows the current and target versions, each board to restart and its
 connected workers. Cargo produces the local build ID during installation.
 Run `malak upgrade` to install the latest release tag and restart running
-boards without a prompt.
+boards. With any running board, type `upgrade` at the terminal prompt. With no
+running boards, an unseated owner needs no prompt. `--yes` grants no authority.
 
 ## `malak uninstall`
 

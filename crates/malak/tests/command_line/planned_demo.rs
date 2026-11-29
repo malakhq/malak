@@ -14,6 +14,7 @@ fn a_planned_owner_launch_uses_only_its_worker_key_and_rejects_replay() {
         .arg(home.path())
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("recipes"))
         .env("HOME", home.path())
+        .env("MALAK_BOARD_HOME", home.path().join(".malak"))
         .env("XDG_CONFIG_HOME", home.path().join(".malak"))
         .env("MALAK_RECIPE_EXE", MALAK)
         .env("MALAK_CALLER_RUN", std::process::id().to_string());

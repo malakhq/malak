@@ -10,20 +10,20 @@ use std::{fs::File, fs::TryLockError, io, path::Path};
 const FILE: &str = "rail-published.json";
 const STAGED: &str = "rail-published.tmp";
 
-pub(super) enum Open {
+pub(in crate::cli) enum Open {
     Ready(State),
     Busy,
     Paused(&'static str),
 }
 
-pub(super) struct State {
+pub(in crate::cli) struct State {
     folder: Directory,
     _lock: File,
     links: Vec<Value>,
 }
 
 impl State {
-    pub(super) fn open(state: &Path, rail_floor: u64) -> Result<Open, Error> {
+    pub(in crate::cli) fn open(state: &Path, rail_floor: u64) -> Result<Open, Error> {
         let root = Directory::open(state).map_err(io_error)?;
         let (folder, created) = root.child_or_create("org".as_ref()).map_err(io_error)?;
         check_user_permissions(folder.file(), geteuid().as_raw(), true).map_err(io_error)?;
@@ -76,7 +76,7 @@ impl State {
         self.links.contains(&key(event, link))
     }
 
-    pub(super) fn remember(&mut self, event: &str, link: &Value) -> bool {
+    pub(in crate::cli) fn remember(&mut self, event: &str, link: &Value) -> bool {
         let key = key(event, link);
         if !valid(&key) || self.links.contains(&key) {
             return false;
@@ -85,7 +85,7 @@ impl State {
         true
     }
 
-    pub(super) fn save(&self) -> Result<(), Error> {
+    pub(in crate::cli) fn save(&self) -> Result<(), Error> {
         let mut staged = self
             .folder
             .open_file(STAGED, OFlag::O_WRONLY | OFlag::O_CREAT)
