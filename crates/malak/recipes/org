@@ -8,9 +8,10 @@ import sys
 sys.dont_write_bytecode = True
 
 import board_data as board
+import caller
 import org_seats
 import org_state
-from recipe_board import _board_query, board_config, board_name, config_for_socket, handover_identity, selected_config
+from recipe_board import _board_query, board_config, board_name, board_id, config_for_socket, handover_identity, recorded_lead_session, selected_config
 import recipe_output as out
 
 
@@ -34,7 +35,7 @@ def lead_entry(name):
     org_seats.session_of({"config": str(config)})
     for channel in ("rail", "briefs", "calls"):
         board.malak("--config", config, "channel", "create", channel)
-    return {"config": str(config), "active": True}
+    return {"config": str(config), "board_id": board_id(config), "active": True}
 
 
 def main():
@@ -55,9 +56,12 @@ def main():
         config = Path(_board_query("recipe", "__board-config", "top", "--create")) if args.action == "setup" else board_config("top")
     config = Path(config).absolute()
     if args.action == "setup":
+        planned={"top":str(config),"leads":{name:{"config":str(board_config(name).absolute()),"active":True} for name in args.names},"seats":{}}
+        caller.authorise(config,board_name(config),"org setup",["malak","recipe","org",*sys.argv[1:]],owner=True,
+                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned))
         board.start_board(config)
         status = board.board_status(config)
-        if status.get("lead_session"):
+        if recorded_lead_session(status):
             name = board_name(config)
             raise board.RecipeError(
                 f"top board {name!r} already has a bound lead; choose an unclaimed board "
@@ -65,18 +69,23 @@ def main():
                 "the owner-approved COS add/switch workflow"
             )
         # Starting the board leaves its lead credential unclaimed with the owner.
-        for channel in ("rail", "briefs", "calls", "top/leads", "cos/ramp"):
+        for channel in ("rail", "briefs", "calls", "top/leads", "cos/ramp", "top/ramp"):
             board.malak("--config", config, "channel", "create", channel)
         with org_state.locked(config) as existing:
             if existing is not None:
                 raise board.RecipeError("organisation already set up; use org add-lead")
-            roster = {"top": str(config), "leads": {}, "chief_of_staff": None, "candidate": None,
+            roster = {"top": str(config), "top_board_id": board_id(config), "leads": {}, "chief_of_staff": None, "candidate": None,
                       "seats": {}, "rail_age_days": 30, "lead_silent_minutes": 60,
                       "work_stale_minutes": 30, "ramp_minutes": 10}
+            if len(set(args.names)) > org_state.limits(roster)["lead"]:
+                raise board.RecipeError("active lead limit reached (default 10 per organisation)")
             for name in args.names:
-                if board_name(config) == name:
+                entry = lead_entry(name)
+                if entry["board_id"] == roster["top_board_id"]:
                     raise board.RecipeError("the top board cannot also be a lead board")
-                roster["leads"][name] = lead_entry(name)
+                if any(previous["board_id"] == entry["board_id"] for previous in roster["leads"].values()):
+                    raise board.RecipeError("this board ID already belongs to the organisation")
+                roster["leads"][name] = entry
             org_state.save(config, roster)
             for name in org_state.readers(roster):
                 org_seats.issue(config, roster, name)
@@ -98,15 +107,24 @@ def main():
         if roster is None:
             raise board.RecipeError("no organisation roster on this board; run org setup first")
         name = args.names[0]
-        if args.action in ("add-lead", "remove-lead"):
+        if args.action == "remove-lead":
             confirm(name, args.action)
         if args.action == "add-lead":
-            if board_name(config) == name:
+            planned={**roster,"leads":{**roster["leads"],name:{"config":str(board_config(name).absolute()),"active":True}}}
+            caller.authorise(config,name,"org add-lead",["malak","recipe","org",*sys.argv[1:]],owner=True,
+                             confirmation=name,prompt=f"Type {name} to add-lead: ",plan=caller.reader_plan(config,planned))
+            entry = lead_entry(name)
+            if entry["board_id"] == roster["top_board_id"]:
                 raise board.RecipeError("the top board cannot also be a lead board")
+            if any(previous["active"] and previous["board_id"] == entry["board_id"] for previous in roster["leads"].values()):
+                raise board.RecipeError("this board ID already belongs to the organisation")
             if roster["leads"].get(name, {}).get("active"):
                 raise board.RecipeError(f"lead {name!r} already belongs to this organisation")
-            roster["leads"][name] = lead_entry(name)
-            org_state.save(config, roster)
+            with org_state.activation(config):
+                if org_state.active_leads(roster) >= org_state.limits(roster)["lead"]:
+                    raise board.RecipeError("active lead limit reached (default 10 per organisation)")
+                roster["leads"][name] = entry
+                org_state.save(config, roster)
             for reader in org_state.readers(roster):
                 org_seats.issue(config, roster, reader)
         elif args.action == "remove-lead":
@@ -118,13 +136,16 @@ def main():
             org_state.save(config, roster)
             for reader, seats in roster["seats"].items():
                 for seat in seats:
-                    if reader == f"lead:{name}" or Path(seat["config"]) == Path(removed["config"]):
+                    if reader == f"lead:{name}" or org_state.identity(seat) == removed["board_id"]:
                         org_seats.revoke_seat(seat)
             # Keep identities for retry and audit; issue only consults active roster boards.
         else:
             matching = [key for key, reader in org_state.readers(roster).items() if reader["name"] == name]
             if not matching:
                 raise board.RecipeError(f"{name!r} is not an active reader on the roster")
+            plan=[role for role in caller.reader_plan(config,roster) if role["role"] in matching]
+            caller.authorise(config,name,"org reseat",["malak","recipe","org",*sys.argv[1:]],owner=True,
+                             confirmation=name,prompt=f"Type {name} to reseat: ",plan=plan)
             for key in matching:
                 org_seats.issue(config, roster, key)
         org_state.save(config, roster)

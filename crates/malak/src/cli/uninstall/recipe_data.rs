@@ -11,6 +11,8 @@ pub(super) enum Folder {
     Demo,
     DemoBriefs,
     Launches,
+    CallerPermits,
+    Organisation,
     Scratch,
     Extraction,
     Bundle,
@@ -23,6 +25,8 @@ pub(super) fn state_child(name: &str) -> Option<Kind> {
     // worker.py, demo.py and worker_queue.py write these directly into state.
     match name {
         "launches" => Some(Kind::RecipeFolder(Folder::Launches)),
+        "caller-permits" => Some(Kind::RecipeFolder(Folder::CallerPermits)),
+        "org" => Some(Kind::RecipeFolder(Folder::Organisation)),
         // Older worker-start scripts used mktemp instead of Python's tempfile.
         _ if python_temporary(name, "worker") || native_temporary(name, "worker") => {
             Some(Kind::RecipeFolder(Folder::Worker))
@@ -72,6 +76,25 @@ impl Folder {
                 Some(Kind::PrivateFile)
             }
             (Self::Launches, name) if launch_record(name) => Some(Kind::PrivateFile),
+            (Self::Launches, "attempts.jsonl") => Some(Kind::PrivateFile),
+            (Self::CallerPermits, name)
+                if name.strip_suffix(".json").is_some_and(|id| hex(id, 32)) =>
+            {
+                Some(Kind::PrivateFile)
+            }
+            (
+                Self::Organisation,
+                "roster.json"
+                | "roster.lock"
+                | "switch.json"
+                | "rail-published.json"
+                | "rail-published.lock",
+            ) => Some(Kind::PrivateFile),
+            (Self::Organisation, name)
+                if organisation_handover(name) || HandoverTarget::manages_temporary(name) =>
+            {
+                Some(Kind::PrivateFile)
+            }
             (Self::Scratch, name) => scratch_child(name),
             (Self::Extraction, BUNDLE_FOLDER) => Some(Kind::RecipeFolder(Self::Bundle)),
             (Self::Bundle, "__pycache__") => Some(Kind::RecipeFolder(Self::PythonCache)),
@@ -95,6 +118,16 @@ impl Folder {
         // Python can create its bytecode cache with group read access.
         !matches!(self, Self::PythonCache)
     }
+}
+
+fn organisation_handover(name: &str) -> bool {
+    name.strip_suffix(".handover").is_some_and(|stem| {
+        hex(stem, 64)
+            || stem
+                .strip_prefix("candidate-")
+                .or_else(|| stem.strip_prefix("top-"))
+                .is_some_and(|id| hex(id, 32))
+    })
 }
 
 fn scratch_child(name: &str) -> Option<Kind> {

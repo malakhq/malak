@@ -119,7 +119,7 @@ def pending_guests(config, handover):
 
 
 def guest_label(message):
-    channel = " " + message["channel"] if message.get("channel") in ("top/leads", "cos/ramp") else ""
+    channel = " " + message["channel"] if message.get("channel") in ("top/leads", "cos/ramp", "top/ramp") else ""
     return f"guest · {message['guest_board']}{channel} #{message['position']}"
 
 

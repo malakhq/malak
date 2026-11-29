@@ -10,6 +10,7 @@ mod catalog;
 mod org;
 mod recipes;
 mod seat;
+mod top;
 
 use crate::cli::{board_names, board_version, client_transport, participant};
 use malak::Error;
@@ -129,17 +130,18 @@ struct Server {
 }
 
 impl Server {
-    fn attached(&self) -> Option<Arc<Seat>> {
-        self.seat
-            .lock()
-            .unwrap_or_else(|held| held.into_inner())
-            .clone()
+    fn is_candidate(&self) -> bool {
+        self.target
+            .config()
+            .ok()
+            .is_some_and(crate::cli::org::ramp::is_candidate)
     }
-
     /// The Seat, attached now if no call has attached it yet.
     fn seat(&self) -> Result<Arc<Seat>, Error> {
         let mut slot = self.seat.lock().unwrap_or_else(|held| held.into_inner());
-        if let Some(seat) = slot.as_ref() {
+        if let Some(seat) = slot.as_ref()
+            && seat.is_lead() == self.target.is_lead()
+        {
             return Ok(Arc::clone(seat));
         }
         let seat = Arc::new(Seat::open(self.target.config()?)?);
@@ -163,8 +165,7 @@ impl Server {
     }
 
     fn is_lead(&self) -> bool {
-        self.attached()
-            .map_or_else(|| self.target.is_lead(), |seat| seat.is_lead())
+        self.target.is_lead()
     }
 
     /// Run one tool. A call that fails because the board closed the attachment
@@ -188,6 +189,8 @@ impl Server {
                 "report"
                     | "delegate"
                     | "brief_put"
+                    | "daily_brief"
+                    | "ramp"
                     | "raise_call"
                     | "call_level"
                     | "call_merge"
@@ -255,10 +258,18 @@ impl ServerHandler for Server {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let server = self.clone();
-        let lead = tokio::task::spawn_blocking(move || server.is_lead())
-            .await
-            .map_err(|_| ErrorData::internal_error("tool listing was interrupted", None))?;
-        Ok(ListToolsResult::with_all_items(catalog::tools(lead)))
+        let (lead, candidate) =
+            tokio::task::spawn_blocking(move || (server.is_lead(), server.is_candidate()))
+                .await
+                .map_err(|_| ErrorData::internal_error("tool listing was interrupted", None))?;
+        let mut tools = catalog::tools(lead || candidate);
+        if candidate && !lead {
+            tools.retain(|tool| top::candidate_tool(&tool.name));
+        }
+        if candidate {
+            tools.extend(top::tools().into_iter().filter(|tool| tool.name == "ramp"));
+        }
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(
@@ -274,10 +285,11 @@ impl ServerHandler for Server {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
         let server = self.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            if !server.is_lead() && briefs::NAMES.contains(&name.as_str()) {
+            let candidate = server.is_candidate() && top::candidate_tool(&name);
+            if !server.is_lead() && !candidate && briefs::NAMES.contains(&name.as_str()) {
                 return Some(Err("Briefs require a lead or chief of staff Seat; subs receive needed brief text in their task.".to_owned()));
             }
-            if !catalog::offered(&name, server.is_lead()) {
+            if !candidate && !catalog::offered(&name, server.is_lead()) {
                 if catalog::offered(&name, true) && (matches!(name.as_str(),"rail"|"pulse"|"briefs"|"brief"|"brief_view"|"rail_wait"|"rail_handover") || calls::NAMES.contains(&name.as_str())) {
                     return Some(Err("organisation tools require a lead or chief of staff Seat; subs cannot use them".to_owned()));
                 }

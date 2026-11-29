@@ -25,6 +25,9 @@ use board_home::BoardHome;
 mod board_child;
 use board_child::BoardChild;
 
+#[path = "fixtures/owner_actor.rs"]
+mod owner_actor;
+
 const MALAK: &str = env!("CARGO_BIN_EXE_malak");
 const QUESTION_INBOX_HINT: &str = "Answers arrive in your inbox";
 // An upper bound for a missing event, independent of when the board is expected to respond.
@@ -383,9 +386,24 @@ fn command(root: &Path, words: &[&str]) -> Command {
         .arg("--config")
         .arg(root.join("board.toml"))
         .env("HOME", root)
+        .env_remove("MALAK_BOARD_HOME")
         .env("MALAK_HANDOVER", root.join("st/lead.handover"))
         .args(words);
-    command
+    if words.first() == Some(&"enrol") {
+        let name = Command::new(MALAK)
+            .arg("--config")
+            .arg(root.join("board.toml"))
+            .args(["recipe", "__board-name"])
+            .env("HOME", root)
+            .env_remove("MALAK_BOARD_HOME")
+            .env_remove("MALAK_HANDOVER")
+            .output()
+            .unwrap();
+        assert!(name.status.success(), "{name:?}");
+        owner_actor::command(command, Some(String::from_utf8_lossy(&name.stdout).trim()))
+    } else {
+        command
+    }
 }
 
 fn run(command: &mut Command) -> String {

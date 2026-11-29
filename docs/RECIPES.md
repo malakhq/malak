@@ -76,16 +76,25 @@ pages the original body through the same reader seat.
 ## Run the five-worker demo
 
 Run `malak recipe demo claude "GOAL"` or `malak recipe demo codex "GOAL"`.
+Use an owner terminal without a held Malak seat. Before creating anything,
+the demo lists its private board and five worker names and asks you to type
+`start demo`. Non-interactive input, a declined confirmation, and callers
+holding a lead or sub seat are refused. This one confirmation authorises five
+single-use ordinary worker registration permits and an owner reader seat,
+bound to this run and session. The reader has GET on linked raw messages and
+READ on calls, questions, briefs and rail; it cannot send, acknowledge or create.
+
 Each run starts a fresh board and prints a mailbox command for a second
-terminal. The lead divides the goal into five short tasks, launches
-separate workers with their own inboxes, answers their questions and collects
-their reports. The command shows startup progress, then prints the lead's
+terminal. The lead divides the goal into five short tasks. The host enrols and
+starts separate workers without briefs, then gives their IDs to the lead.
+The lead posts the tasks with its own seat, answers questions and collects
+reports. The command shows startup progress, then prints the lead's
 summary, the success and delivery counts, and the lead's and demo's exit
 statuses. A worker counts as successful when its command succeeds and its
 report is delivered. Before sending, the launcher records
 the sender ID, message ID and exit status in a host-private directory.
-The host verifies each delivery against retained reports on the board,
-including reports the lead has already acknowledged. If a report is
+The host uses its owner reader seat to verify each delivery by its exact receipt
+on the board, including reports the lead has already acknowledged. If a report is
 missing after the worker launchers finish, the host stops a lead that is
 still waiting.
 When the lead exits before the workers finish, the host gives launchers a
@@ -105,18 +114,34 @@ Pass `--keep` to leave the board running and retain its logs and
 `malak recipe demo --remove NAME` to remove the board after stopping it.
 Kept boards are excluded from automatic crash cleanup. Press `q` to close a
 terminal mailbox or Ctrl-C to stop a redirected feed.
+Explicit removal names the board and folder and requires the owner to type
+the board name at a terminal. A held lead or sub seat cannot remove it.
 
 The recipe also accepts `--sandbox on|off` and `--yes` after the goal.
 `--sandbox on` is the default and keeps each CLI’s own protections.
 `--sandbox off` prints a warning and gives the lead and workers full
 access as your user. Codex prints the four Malak hook commands and asks
 once whether to trust them for the demo. Pass `--yes` to give that
-approval without a prompt. Codex receives trust for the four exact hooks
+approval without a prompt. It does not skip the owner confirmation.
+Codex receives trust for the four exact hooks
 in the worker invocations. The demo saves no trust decision.
 
 The lead publishes the five briefs in a private demo workspace. The host
-runs the five fixed `malak recipe worker-start` commands and counts their
-reports. The worker launchers extract their support files into a host-private
+runs the five fixed `malak recipe worker-start` commands without `--brief`;
+an owner-confirmed supervisor cannot post tasks using the lead's key.
+The host publishes enrolled IDs in `workers.json`. The lead sends each task
+and saves its JSON receipt in `task-N.receipt.json`. The host verifies those
+exact proven lead tasks through its reader seat, and saves them with the
+ordinary caller launch records in `receipts.json`. These receipts show who
+posted each task and who started each worker. The reader is revoked at the
+end of the run. `--keep` retains these files alongside `outcome.txt`.
+The host normally uses the launcher's authenticated `report_receipt`. The
+lead also keeps the report links it observes in `report-receipts.json`, covering
+a launcher stopped after SEND but before it saved its receipt. Each saved link
+must match a proven report from the expected worker and message ID; a failed
+check is shown as unverified and does not count as delivered. The host never
+scans the lead channel. Run permits close before any board files are removed.
+The worker launchers extract their support files into a host-private
 directory outside the agents' writable workspace. The tools use their
 workspace scratch directory. In Codex, a lead shell command runs
 inside its sandbox, where a second signed-in Codex process can be unable
@@ -198,6 +223,10 @@ on takeover. `malak recipe lead-up --config /path/to/board.toml` selects a file
 directly. With no arguments, the recipe uses Malak's default config location.
 Run `malak board start --detach` to create the default config if needed.
 See how to ask your agent in the [quickstart](QUICKSTART.md).
+
+For a roster's top board, the owner uses `top add` and `top switch` to seat or
+replace its top lead. `lead-up` refuses activation and takeover there; an
+already matching bound top-lead session may rerun it.
 
 Run `malak recipe NAME help` or `malak recipe NAME --help` for a recipe's
 arguments. Board-aware commands and recipes accept `--board NAME` or
@@ -456,13 +485,14 @@ from their private test home.
 
 ## Message another board's lead
 
-As the owner of the receiving board, run `recipe guest` and give the handover
-privately to the sending lead. Here `review` is the receiving board and
-`team-to-review` is the guest.
+At an interactive terminal, the unseated owner of the receiving board runs
+`recipe guest` and confirms its board name. Set `SENDING_SESSION_PID` to the
+sending lead's native session PID and give that lead the printed handover
+privately. Here `review` is the receiving board and `team-to-review` is the guest.
 
 ```sh
 guest_handover="$HOME/.malak/team-to-review.handover"
-malak --board review recipe guest team-to-review --out "$guest_handover"
+malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_handover"
 ```
 
 The recipe prints the guest ID, inbox, handover path, and `Send`, `Watch`, and
@@ -472,8 +502,9 @@ replies. Read and handle each reply, then run `Ack` with its `Creation` value
 and position in place of `CREATION` and `POSITION`. Run `Watch` again as needed.
 All three commands select the receiving board through the guest handover.
 
-When the recipe can identify the issuing lead's home board, it registers the
-guest handover path there. The home lead's `read lead`, plain `mailbox --for lead`
+The sending lead registers its assigned guest handover on its own home board
+with `recipe guest --register-home`. A held foreign lead cannot create the
+guest on the receiving board. The home lead's `read lead`, plain `mailbox --for lead`
 and `mailbox --for lead --next` show waiting guest replies as `guest · BOARD #N`.
 Structured reads identify the receiving board in `guest_board`. On the home
 board, run `malak --board HOME ack --creation CREATION lead POSITION` with the
@@ -483,8 +514,7 @@ acknowledge the reply on the receiving board.
 Register a handover you already hold with
 `malak --board HOME recipe guest --register-home HANDOVER`. The home board
 stores the path to the private handover. Keep the file available while you
-watch its replies. If a home board could not be identified when issuing the
-handover, you can register it explicitly or use the printed guest commands.
+watch its replies. If you have no home board, use the printed guest commands.
 
 The receiving lead sees the proven guest name and its `Reply inbox`. Send to
 that inbox as you would to a worker. Add `--reply-to lead CREATION POSITION` to
@@ -492,7 +522,7 @@ link the reply to the guest's original message.
 
 Run the same `recipe guest` command with the original handover path to upgrade
 a guest enrolled with `lead:send` only. The guest keeps its ID and handover and
-can read replies already in its inbox. When access is no longer needed, run
+can read replies already in its inbox. When access is no longer needed, the owner runs
 `malak --board review revoke team-to-review`.
 
 ### The agent's mailbox
@@ -585,6 +615,20 @@ revoked. After a relaunch the older enrolments stay hidden unless you add
 enrolment, active first, and each record has an `active` flag.
 
 ## Enrol and launch a worker
+
+Run enrolment recipes as that board's bound lead. An inherited Seat or a bound
+participant session determines the caller: a lead may start its own subs, while
+a sub or another board's lead is refused, including at a terminal. An unseated
+owner may confirm by typing the board name at an interactive terminal. Piped
+confirmation is refused. Owner starts with `--brief` are refused before enrolment;
+the board's lead must post its task with its own Seat.
+
+Each successful start and refusal records the native caller PID/start time,
+participant/home board when held, working folder and command. Use
+`malak recipe workers --who NAME --json` to inspect the caller and attempts.
+The first accepted-claim notice and the lead's `started` rail event include the
+caller from the owner-only local launch record. That provenance has the local
+owner's trust; it does not change the message body or the board's wire authority.
 
 `worker-start` and `queue` refuse when no lead watcher is running on that board. Scripts and tests can pass `--no-watcher`.
 
@@ -684,6 +728,12 @@ stderr, wait for the report, revoke access with `malak revoke ID`, and send
 `SIGTERM` to the process group. To stop and retire the worker, run both the
 printed stop and revoke commands. A revoked worker loses permission to post
 its report.
+
+An unbound detached launcher saves its authenticated worker SEND receipt.
+`await`, queue handoff and rail publication fetch and verify the original as
+the actual bound lead. A board outage leaves receipt verification pending;
+queue deadlines still use the original server timestamp. See the private
+[launch completion fields](CALLER-POLICY.md#launch-completion-records).
 
 ### Check worker status
 
@@ -1486,3 +1536,159 @@ their raw name and use the most severe current level's delivery and pulse.
 `ready_level` defaults to orange, configurable on the roster (or a board with no roster) and validated against its level names at start. A board inside a roster cannot override it. A top-lead note cannot change a candidate ready report's level. Names must be unique and nonempty; maps need at least one level. Invalid names,
 delivery, pulse, digest entries or board overrides refuse board startup with a
 reason. Authority and link validation are fixed safety rules, never settings.
+
+## Seat and switch the top lead
+
+The top lead is the lead of the roster's top board. “Chief of staff” is its
+friendly name. The owner seats one candidate at a time with a typed confirmation
+at an interactive terminal. Piped input and an absent or mismatched confirmation
+are refused. A held lead or sub Seat cannot gain owner power through a terminal.
+The CLI prints the complete reader-role plan and its named receiving boards
+before asking for confirmation.
+
+```sh
+malak --board top recipe top add candidate --session 12345
+```
+
+Use the running candidate's session PID. In the unseated owner's interactive
+shell, `malak --board top recipe top add candidate --claim-self` seats that session
+and records `Type: ramp` / `Step: seated` immediately. Otherwise give that
+candidate the printed private handover and have it set `MALAK_HANDOVER`, then:
+
+```sh
+malak --board top recipe top ramp --step seated
+malak --board top recipe top ramp --step asking
+malak --board top briefs --json
+malak --board top rail --since 7d --json
+malak --board top calls --all --json
+```
+
+The candidate is registered through `recipe guest` and bound to its own session.
+On the top board it can send only to `top/ramp`, `lead` and `questions`; it can
+read/get `rail`, `briefs`, `calls`, `questions`, `top/ramp` and its own inbox,
+and acknowledge its own inbox. Every lead board supplies a separate read/get-only
+T3 seat. A copied handover cannot attach from another session or home board.
+Leads see `Step: asking` through their registered top seats and write their own
+handover with `malak recipe brief put --title Handover --kind handover`.
+The outgoing top lead writes `--kind exit` on the top board.
+
+After the configured ramp window, record absent briefs and proceed from the
+available artifacts. The candidate never writes another lead's handover.
+
+```sh
+malak --board top recipe top ramp --step gaps
+malak --board top recipe top ramp --step ready
+```
+
+`gaps` records `Step: gap LEAD` for every missing handover, and
+`Step: exit-brief missing` when an outgoing top lead did not leave an exit brief.
+`ready` refuses until every active lead has a current handover or a recorded
+gap, and the exit brief has arrived or been recorded missing. It posts the
+linked ready report on `questions`, addressed to the owner, and records
+`Step: ready` on `top/ramp`. Retries reuse the logical step's message ID.
+A seated candidate's ready report is a call at the configured ready level
+(default orange); outgoing `call-level` changes cannot alter it. It remains in
+the owner's mailbox. Pulse computes “onboarding: N of M leads briefed”, yellow
+overdue handovers, and ramp-up overdue directly from authenticated messages and
+current briefs. Forged ramp lines remain ordinary text.
+
+Inspect the current fingerprint with `malak --board top board status --json`,
+then switch with one typed confirmation:
+
+```sh
+malak --board top recipe top switch candidate --expect-lead FINGERPRINT
+```
+
+A stale fingerprint is refused. The atomic owner-door REKEY replaces the top
+lead key and binds it to the candidate's session, then the candidate's worker
+seat is revoked, then its T3 seats are replaced and the old top lead's seats
+revoked. A partial switch reports completed boards and can be run again.
+The new top lead publishes `Type: rail` / `Event: top lead switched` from its
+own session. Old-agent calls print “your seat moved to the new chief of staff”.
+A lead promoted to top lead uses a second handover for that role; its original
+lead board continues independently.
+
+Switch retry state is stored privately in `state/org/switch.json`. Re-run the
+same candidate and original expected fingerprint after a partial failure; the
+result names completed boards. The new lead key is installed at both the old
+candidate handover path and the standard lead path, so an MCP connection can
+reopen the same path. The bound lead claim drives discovery before its first
+SEND updates the board's older sent-session metadata. If the interrupted
+candidate ends, the owner may seat a replacement; this retires the retry record
+without changing the current key and records `interrupted switch superseded`
+with the previous candidate/session/step and the confirming caller.
+
+## Keep a daily archive and index
+
+The current top lead writes short briefs on the top board. The archive captures
+key outcomes; the index points to decisions, goals and what it learned about
+the owner. Keep links and a few useful lines, rather than a transcript.
+
+```sh
+printf '%s\n' 'Today: agreed the retry contract; top briefs #12.' | malak --board top recipe top daily --kind archive
+printf '%s\n' 'Retry decision: top briefs #12. Owner prefers short reports.' | malak --board top recipe top daily --kind index --date 2026-11-27
+malak --board top briefs --kind index --json
+```
+
+The date defaults to today in the owner's local time zone. Each kind and date
+has one current brief: a later daily write uses the existing brief store's
+`Replaces` link. Earlier versions stay retrievable unchanged with `brief get`.
+Leads read the latest through their own top-board seats. The configurable budget
+covers the complete encoded brief, including its title and replacement link.
+
+### Organisation settings
+
+Edit the top board's owner-only `state/org/roster.json` locally. Omitted new
+settings retain these shipped defaults. The same file already holds rail and
+pulse timing and the `calls` settings. No cloud connection is required.
+
+A board's identity is its board ID: the 32-byte public key pinned by its
+authenticated opening, written as 64 lowercase hexadecimal characters. Every
+config file that opens that board shares its organisation settings, including
+role limits, the top-board lead-up rule, reader recovery and caller provenance.
+The roster records `top_board_id`, a `board_id` for each lead entry and a
+`board_id` for each receiving reader seat. Membership and settings lookup use
+these IDs. Names label the rows; registered config paths locate boards and
+remain visible to the owner. Changing a path or name cannot change a recorded
+board's identity. Older rosters acquire IDs from their existing board pins when
+loaded, and save them on the next roster update.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `ramp_minutes` | `10` | Minutes before an absent exit/handover can be recorded as missing. |
+| `ramp_overdue_minutes` | `30` | Minutes from seating without ready before pulse shows ramp-up overdue. |
+| `active_limits.top_lead` | `1` | Maximum active top leads. A candidate replaces a top lead at switch. |
+| `active_limits.lead` | `10` | Maximum active leads in the organisation roster. |
+| `active_limits.sub` | `20` | Maximum active subs in the configured scope. |
+| `active_limits.sub_scope` | `"lead_board"` | `lead_board` or `organisation`. |
+| `daily_brief_bytes` | `8192` | Complete daily archive/index brief size in UTF-8 bytes. |
+
+Revoked or finished participants free their active slot. Reader guest seats and
+the candidate's ramp seat are separate from subs. Position limits and timing
+are settings; one valid top-board lead key, session/home-board binding, local
+owner access and decision attribution remain safety invariants.
+
+Standalone boards default to 20 active subs. Set `[board.active_limits] sub = 20`
+and `sub_scope = "lead_board"` in `board.toml` to override that default. An
+organisation roster's values win on member boards; a conflicting local value
+prints one warning per activation. `sub_scope = "organisation"` needs a roster.
+Concurrent CLI activation is serialized; revoked, ended or completed subs free
+their slot. Reader and candidate seats remain outside that count after REKEY.
+
+Reader enrolment starts with an empty grant and installs its exact T3, T4 or
+candidate grant afterward. A failed final grant revokes the issued identity;
+there is no temporary cross-board SEND access. Compound owner confirmation
+mints one private permit per shown reader role, usable once per named board and
+bound to the confirming native session. Permits expire when the issuing recipe
+ends, or after the configured maximum if it is interrupted:
+
+```toml
+[board.caller_policy]
+reader_permit_minutes = 10 # Default; accepted range 1–60 minutes.
+```
+
+An active lead's `lead-up` can replace only its own existing roster T3/T4 seats,
+under the same reader names and exact grants, after revoking the old IDs. The
+owner-written roster is the prior authorisation; removal cancels that ability.
+This is local CLI policy. A same-user raw owner-wire client can bypass it;
+separate OS users or sandboxes are needed to isolate owner-door credentials.

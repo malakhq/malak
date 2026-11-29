@@ -33,6 +33,10 @@ pub(super) struct Label {
     trace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sender_trace: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caller: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caller_source: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -405,6 +409,14 @@ pub(super) fn text(
         );
         if view.owner_answer {
             rendered.push_str("Owner answer yes\n");
+        }
+        if let Some(caller) = &view.label.caller {
+            writeln!(
+                rendered,
+                "Caller {} (local owner-only launch record)",
+                super::output::display(&caller.to_string())
+            )
+            .unwrap();
         }
         match (view.decided_by, view.recorded_by) {
             (Some(decider), Some(recorder)) => {

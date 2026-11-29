@@ -168,15 +168,20 @@ class LaunchRecord:
 
 
 class QueueBoard:
-    def __init__(self, config, state):
+    def __init__(self, config, state, own_handover=None):
         self.config = config
         self.state = state
-        self.lead = state / "lead.handover"
-        self.identity = handover_identity(self.lead)
+        self.lead = own_handover or state / "lead.handover"
+        self.own_identity = own_handover is not None
+        self.identity = self._identity()
+
+    def _identity(self):
+        socket, participant, pin = handover_identity(self.lead)
+        return socket, "lead" if self.own_identity else participant, pin
 
     def status(self):
         try:
-            identity = handover_identity(self.lead)
+            identity = self._identity()
         except FileNotFoundError as error:
             raise QueueError("board handover is unavailable", 3) from error
         if identity != self.identity:
@@ -206,6 +211,19 @@ class QueueBoard:
         if not is_worker_report(record, participant):
             raise QueueError("the launcher’s final report does not match the worker")
         return record
+
+    def recorded_report(self, evidence, participant):
+        """Resolve the first result through this lead's own authenticated Seat."""
+        if reference := evidence.get("report"):
+            return self.final_report(reference, participant)
+        if receipt := evidence.get("report_receipt"):
+            record = self.get("lead", receipt["position"])
+            if not from_receipt(record, receipt):
+                raise QueueError(f"required record lead #{receipt['position']} is missing or does not match")
+            if not is_worker_report(record, participant):
+                raise QueueError("the launcher’s final report does not match the worker")
+            return record
+        return None
 
     def send(self, channel, options, body):
         """Retry a lost reply only while the original creation and retry entry can survive."""
@@ -262,18 +280,27 @@ def wait_for_report(connection, predecessor, queued_id, deadline, cancelled):
         expired = time.time_ns() >= deadline
         evidence, live = source.observe()
         accepted = evidence and evidence["phase"] == "complete"
-        reference = evidence["report"] if accepted else None
+        reference = evidence.get("report") if accepted else None
+        receipt = evidence.get("report_receipt") if accepted else None
+        # A receipt needs the original's server timestamp before the deadline
+        # can be decided. Keep it pending through an outage; never release from
+        # local completion time or receipt fields alone.
         timely = reference is not None and accepted_at(reference) <= deadline
+        pending_receipt = reference is None and bool(receipt)
         try:
             status = connection.status()
             if not active(status, queued_id):
                 raise QueueError("the queued enrolment was revoked")
-            if timely:
-                return connection.final_report(reference, predecessor["id"])
+            if timely or pending_receipt:
+                report = connection.recorded_report(evidence, predecessor["id"])
+                timely = accepted_at(report) <= deadline
+                pending_receipt = False
+                if timely:
+                    return report
         except board.RecipeError as error:
             if error.code != 3:
                 raise
-            if expired and not timely:
+            if expired and not (timely or pending_receipt):
                 raise Expired("deadline expired while final-report evidence was unavailable") from error
             time.sleep(TICK)
             continue
@@ -305,10 +332,10 @@ def await_report(connection, name):
         if (evidence is None or evidence["name"] != name or evidence["id"] != participant
                 or evidence["board"] != connection.identity[2]):
             raise QueueError(f"worker {name!r} has no stock launcher")
-        if reference := evidence.get("report"):
+        if evidence.get("report") or evidence.get("report_receipt"):
             try:
                 connection.status()
-                record = connection.final_report(reference, participant)
+                record = connection.recorded_report(evidence, participant)
                 # Older stock launchers only recorded reports for a zero exit.
                 return record, evidence.get("exit_status", 0)
             except board.RecipeError as error:

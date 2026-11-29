@@ -8,6 +8,7 @@ use nix::fcntl::OFlag;
 use nix::poll::{PollFd, PollFlags, poll};
 use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::{Pid, geteuid};
+use sha2::{Digest, Sha256};
 use signal_hook::SigId;
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -205,6 +206,11 @@ const RECIPES: &[(&str, &str, Script)] = &[
         "Raise, level, merge and decide calls.",
         script!("calls"),
     ),
+    (
+        "top",
+        "Seat, onboard and switch the organisation's top lead.",
+        script!("top"),
+    ),
 ];
 
 const SUPPORT: &[Script] = &[
@@ -218,6 +224,7 @@ const SUPPORT: &[Script] = &[
     script!("agent_launch.py"),
     script!("board.sh"),
     script!("board_data.py"),
+    script!("caller.py"),
     script!("delegation.py"),
     script!("demo.py"),
     script!("demo_board.py"),
@@ -227,6 +234,7 @@ const SUPPORT: &[Script] = &[
     script!("malak-skill.md"),
     script!("org_state.py"),
     script!("org_seats.py"),
+    script!("top_switch.py"),
     script!("rail_events.py"),
     script!("question_hooks.py"),
     script!("recipe_board.py"),
@@ -265,6 +273,133 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
         return Ok(ExitCode::SUCCESS);
     };
     match name.to_str() {
+        Some("__demo-authority") => {
+            let [input] = arguments else {
+                return Err(Error::refused("supply one demo authority request"));
+            };
+            let value: serde_json::Value = serde_json::from_str(
+                input
+                    .to_str()
+                    .ok_or_else(|| Error::refused("invalid demo request"))?,
+            )
+            .map_err(|_| Error::refused("invalid demo request"))?;
+            let config = config.map_or_else(super::config::default_path, Ok)?;
+            let permit = PathBuf::from(
+                value["permit"]
+                    .as_str()
+                    .ok_or_else(|| Error::refused("demo permit required"))?,
+            );
+            let result = match value["action"].as_str() {
+                Some("created") => super::caller_policy::bind_created(config, permit)?,
+                Some("launch") => super::caller_policy::authorise_launch(
+                    config,
+                    value["name"]
+                        .as_str()
+                        .ok_or_else(|| Error::refused("launch name required"))?
+                        .to_owned(),
+                    value["id"]
+                        .as_str()
+                        .ok_or_else(|| Error::refused("launch ID required"))?
+                        .to_owned(),
+                    permit,
+                    serde_json::from_value(value["command"].clone())
+                        .map_err(|_| Error::refused("launcher command required"))?,
+                )?,
+                Some("cleanup") => super::caller_policy::cleanup_demo(
+                    config,
+                    permit,
+                    serde_json::from_value(value["ids"].clone())
+                        .map_err(|_| Error::refused("cleanup IDs required"))?,
+                    value["stop"].as_bool().unwrap_or(false),
+                )?,
+                Some("close") => super::caller_policy::close_demo(config, permit)?,
+                _ => return Err(Error::refused("unknown demo authority action")),
+            };
+            output::line(format_args!("{result}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__caller-check") => {
+            let [input] = arguments else {
+                return Err(Error::refused("supply one caller-policy request"));
+            };
+            let value = super::caller_policy::recipe(
+                config,
+                input
+                    .to_str()
+                    .ok_or_else(|| Error::refused("invalid caller request"))?,
+            )?;
+            output::line(format_args!("{value}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__reader-replacement") => {
+            let [input] = arguments else {
+                return Err(Error::refused("supply one reader replacement request"));
+            };
+            let value = super::caller_policy::reader_replacement(
+                config,
+                input
+                    .to_str()
+                    .ok_or_else(|| Error::refused("invalid reader replacement request"))?,
+            )?;
+            output::line(format_args!("{value}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__handover-fingerprint") => {
+            let [path] = arguments else {
+                return Err(Error::refused("supply one handover path"));
+            };
+            let key = malak_core::HandoverFile::read(Path::new(path))?;
+            let public = malak_proto::KeyPair::public_for(key.private_key())
+                .map_err(|_| Error::refused("invalid handover key"))?;
+            let fingerprint: String = Sha256::digest(public)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            output::line(format_args!("{fingerprint}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__top-ramp") => {
+            let [step] = arguments else {
+                return Err(Error::refused("supply one ramp step"));
+            };
+            let step = step
+                .to_str()
+                .ok_or_else(|| Error::refused("invalid ramp step"))?;
+            let value = super::org::bounded::result(
+                vec![super::org::ramp::write(config, step)?],
+                "Read the candidate's records on top/ramp and its linked ready question with get.",
+            );
+            output::line(format_args!("{value}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__top-daily") => {
+            let [kind, date] = arguments else {
+                return Err(Error::refused("supply daily kind and date"));
+            };
+            let kind = kind
+                .to_str()
+                .ok_or_else(|| Error::refused("invalid daily kind"))?
+                .to_owned();
+            let date = date
+                .to_str()
+                .ok_or_else(|| Error::refused("invalid daily date"))?;
+            let mut text = String::new();
+            std::io::stdin()
+                .take((malak::Limits::default().body_bytes + 1) as u64)
+                .read_to_string(&mut text)
+                .map_err(io_error)?;
+            let result = super::briefs::daily::write(
+                config,
+                super::briefs::daily::Args {
+                    kind,
+                    text,
+                    date: (!date.is_empty()).then(|| date.to_owned()),
+                },
+                None,
+            )?;
+            output::line(format_args!("{}", result.text))?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Some("calls") => return super::org::calls::recipe(arguments, config),
         Some("__answer-decision") => return super::org::calls::record_recipe(arguments, config),
         Some("__calls-watch") if arguments.is_empty() => {
@@ -396,6 +531,11 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             };
             let name = board_names::name(&board_group::Entry::read(path));
             output::line(format_args!("{name}"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("__board-id") if arguments.is_empty() => {
+            let path = config.map_or_else(config::default_path, Ok)?;
+            output::line(format_args!("{}", super::board_id::read(&path)?))?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(BOARD_LIST) if arguments.is_empty() => {
@@ -597,6 +737,13 @@ fn launch(
     // and its error output is dropped.
     hook_input: Option<&[u8]>,
 ) -> io::Result<ExitCode> {
+    struct PermitCleanup(Option<PathBuf>);
+    impl Drop for PermitCleanup {
+        fn drop(&mut self) {
+            super::caller_policy::cleanup_run(self.0.as_deref());
+        }
+    }
+    let _permit_cleanup = PermitCleanup(config.map(Path::to_owned));
     let signals = RecipeSignals::register()?;
     let mut bundle = TemporaryDirectory::new(BUNDLE_TEMP_PREFIX)?;
     let (files, _) = bundle.opened.child_or_create(BUNDLE_FOLDER.as_ref())?;
@@ -628,6 +775,7 @@ fn launch(
             config.unwrap_or_else(|| Path::new("")),
         )
         .env("PATH", search_path)
+        .env("MALAK_CALLER_RUN", std::process::id().to_string())
         .args(arguments);
     command
         .env_remove("MALAK_RECIPE_EXAMPLE")
@@ -636,12 +784,87 @@ fn launch(
         .iter()
         .take_while(|argument| *argument != "--")
         .any(|argument| matches!(argument.to_str(), Some("-h" | "--help")));
+    command.env_remove("MALAK_RECIPE_CALLER");
+    let owner_launch =
+        !help && name == "worker-start" && std::env::var_os("MALAK_OWNER_LAUNCH_TOKEN").is_some();
+    if owner_launch {
+        let path = std::path::absolute(
+            config
+                .map(Path::to_owned)
+                .map_or_else(super::config::default_path, Ok)
+                .map_err(io::Error::other)?,
+        )
+        .map_err(io::Error::other)?;
+        match super::caller_policy::consume_launch(&path, &std::env::args().collect::<Vec<_>>()) {
+            Ok(proof) => {
+                command.env("MALAK_RECIPE_CALLER", proof.to_string());
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                return Ok(ExitCode::from(
+                    if error.outcome() == malak::Outcome::Refused {
+                        2
+                    } else {
+                        3
+                    },
+                ));
+            }
+        }
+    }
+    command.env_remove("MALAK_OWNER_LAUNCH_TOKEN");
+    if !help
+        && !owner_launch
+        && name == "worker-start"
+        && arguments
+            .iter()
+            .take_while(|word| *word != "--")
+            .any(|word| word == "--detach")
+    {
+        // Authorise before detached launchers lose their calling ancestry and
+        // terminal. The child consumes this one-command proof before launch.
+        let mut preflight = Command::new(bundle.path.join(BUNDLE_FOLDER).join("caller.py"));
+        preflight.envs(
+            command
+                .get_envs()
+                .filter_map(|(key, value)| value.map(|value| (key, value))),
+        );
+        preflight.env_remove("MALAK_RECIPE_CALLER");
+        let checked = preflight
+            .arg(name)
+            .args(arguments)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .output()?;
+        if !checked.status.success() {
+            return Ok(ExitCode::from(
+                u8::try_from(checked.status.code().unwrap_or(3)).unwrap_or(3),
+            ));
+        }
+        if let Ok(proof) = std::str::from_utf8(&checked.stdout)
+            && proof.trim() != "null"
+        {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(proof)
+                && let Some(permit) = value["permits"]["registration"].as_str()
+            {
+                command.env("MALAK_CALLER_PERMIT", permit);
+            }
+            command.env("MALAK_RECIPE_CALLER", proof.trim());
+        }
+    }
     if help {
+        let example = if name == "top" {
+            arguments
+                .first()
+                .and_then(|word| word.to_str())
+                .filter(|action| ["add", "switch", "ramp", "daily"].contains(action))
+                .map(|action| format!("recipe top {action}"))
+                .unwrap_or_else(|| "recipe top".into())
+        } else {
+            format!("recipe {name}")
+        };
         command
-            .env(
-                "MALAK_RECIPE_EXAMPLE",
-                examples::snippet(&format!("recipe {name}")),
-            )
+            .env("MALAK_RECIPE_EXAMPLE", examples::snippet(&example))
             .env("MALAK_RECIPE_DESCRIPTION", description);
     }
     // The stock worker runs as this account. A launcher that changes accounts

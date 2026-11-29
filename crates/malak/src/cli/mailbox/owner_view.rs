@@ -3,7 +3,9 @@
 use super::{REFRESH, terminal::RestoreTerminal};
 use crate::cli::{
     board_group::Entry,
-    board_names, briefs, config,
+    board_names, briefs,
+    caller_policy::owner_reader::Authority,
+    config,
     org::{calls, pulse, rail, typed},
     output,
 };
@@ -13,7 +15,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::mpsc::{Receiver, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
@@ -133,8 +138,8 @@ fn project(
         .find_map(|(_, board)| board.roster.as_ref());
     let top = roster
         .filter(|r| r.top_lead.is_some())
-        .map(|r| identities.key(&r.top));
-    let ready_board = roster.map(|r| identities.key(&r.top));
+        .and_then(|r| r.top_board_id.clone());
+    let ready_board = roster.and_then(|r| r.top_board_id.clone());
     let candidate = roster
         .and_then(|r| r.candidate.as_ref())
         .and_then(|c| c["id"].as_str());
@@ -494,6 +499,7 @@ fn annotate(items: &mut [Item], snapshots: &[(PathBuf, Snapshot)], identities: &
 fn discover(
     explicit: &Option<PathBuf>,
     watches: &mut BTreeMap<PathBuf, Watch>,
+    authority: &Arc<Authority>,
 ) -> Result<identity::Index, Error> {
     let identities = identity::Index::read(explicit.as_ref())?;
     let entries = match explicit {
@@ -507,7 +513,10 @@ fn discover(
         if let Some(watch) = watches.get(&entry.path) {
             watch.snapshot.lock().unwrap().name = name;
         } else {
-            watches.insert(entry.path.clone(), Watch::start(entry.path, name)?);
+            watches.insert(
+                entry.path.clone(),
+                Watch::start(entry.path, name, authority.clone())?,
+            );
         }
     }
     for watch in watches.values() {
@@ -605,6 +614,7 @@ pub(super) fn run(
     plain: bool,
     trace: Option<String>,
 ) -> Result<(), Error> {
+    let authority = Authority::capture(config.clone())?;
     if plain || config.is_some() {
         check(config.clone())?;
     }
@@ -614,9 +624,9 @@ pub(super) fn run(
         config
     };
     let mut watches = BTreeMap::new();
-    let mut identities = discover(&config, &mut watches)?;
+    let mut identities = discover(&config, &mut watches, &authority)?;
     if plain {
-        return plain_feed(config, watches, trace);
+        return plain_feed(config, watches, trace, authority);
     }
     let mut terminal = ratatui::try_init().map_err(config::io_error)?;
     let _restore = RestoreTerminal { live_view: false };
@@ -630,7 +640,7 @@ pub(super) fn run(
     let mut cached = None;
     loop {
         if Instant::now() >= next {
-            identities = discover(&config, &mut watches)?;
+            identities = discover(&config, &mut watches, &authority)?;
             next = Instant::now() + REFRESH;
         }
         poll_link(&mut view);
@@ -814,11 +824,12 @@ fn plain_feed(
     config: Option<PathBuf>,
     mut watches: BTreeMap<PathBuf, Watch>,
     trace: Option<String>,
+    authority: Arc<Authority>,
 ) -> Result<(), Error> {
     let mut previous = String::new();
     let mut shown = BTreeSet::new();
     loop {
-        let identities = discover(&config, &mut watches)?;
+        let identities = discover(&config, &mut watches, &authority)?;
         let snapshots = snapshots(&watches, &identities);
         let model = project(&snapshots, &identities, output::now_ms())?;
         if let Some(trace) = &trace {

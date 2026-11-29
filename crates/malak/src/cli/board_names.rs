@@ -1,7 +1,6 @@
 use super::{board_group, board_list, config};
 use malak::Error;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The name displayed for a discovered entry, including an unreadable board.
@@ -57,14 +56,7 @@ pub(super) fn groups_quiet() -> Result<Vec<LocalBoard>, Error> {
 
 /// A board's stable identity is its pinned public handshake key.
 pub(super) fn id(entry: &board_group::Entry) -> Option<String> {
-    let settings = entry.board.as_ref().ok()?;
-    let credential = super::owner_credential(settings).ok()?;
-    super::board::check_owner_address(settings, &credential).ok()?;
-    let mut id = String::with_capacity(64);
-    for byte in credential.board_key() {
-        write!(id, "{byte:02x}").unwrap();
-    }
-    Some(id)
+    super::board_id::from_board(entry.board.as_ref().ok()?).ok()
 }
 
 pub(super) fn matching_ids<'a>(

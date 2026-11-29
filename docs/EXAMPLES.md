@@ -221,16 +221,29 @@ malak board status "$id"
 
 ## Message another board's lead
 
-With both local boards running, use the receiving board's name in place of
-`review`. Give the guest handover privately to the sending lead. Send as
-`team-to-review` and use the printed `Watch` command to read replies in the
-guest inbox. The last command revokes access after the exchange.
+With both local boards running, the owner at an interactive terminal first
+creates the guest on `review`. Set `SENDING_SESSION_PID` to the sending lead's
+native session PID, and confirm the receiving board name when asked. Give the
+printed handover privately to that lead.
 
 ```sh
 guest_handover="$HOME/.malak/team-to-review.handover"
-malak --board review recipe guest team-to-review --out "$guest_handover"
+malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_handover"
+```
+
+The sending lead uses its assigned guest handover to send, then follows the
+printed `Watch` command for replies. It may register the handover on its own
+board with `recipe guest --register-home` to include replies in its lead inbox.
+
+```sh
+guest_handover="$HOME/.malak/team-to-review.handover"
 printf '%s\n' 'The team build is ready for review.' |
     MALAK_HANDOVER="$guest_handover" malak send lead -
+```
+
+The owner revokes the guest after the exchange:
+
+```sh
 malak --board review revoke team-to-review
 ```
 
@@ -352,9 +365,7 @@ malak mailbox --who
 ## `malak mailbox --questions`
 
 ```sh
-# Post a question and list it while it is still open.
-setup=$(malak recipe lead-up) && eval "$setup"
-malak send questions "Which build should ship?"
+# As the unseated owner, list the lead's questions while they remain open.
 env -u MALAK_HANDOVER malak mailbox --questions
 ```
 
@@ -420,7 +431,7 @@ on `lead`. The receipt names the channel. Use `answer lead 1` to choose
 `lead` explicitly.
 
 ```sh
-# Reply to questions #1, even if lead #1 exists. Read the linked answer.
+# As the lead with your own handover loaded, answer questions #1 and read it.
 malak send questions "Which build should ship?"
 printf '%s\n' 'Ship the passing build.' | malak recipe answer 1
 malak get questions 2
@@ -470,6 +481,9 @@ malak recipe forward lead 1 alice && malak get "to/$id" 1
 ```
 
 ## `malak recipe guest`
+
+Run this own-board registration as that board's bound lead. A cross-board
+sender asks the terminal owner to create its guest with `--session` first.
 
 ```sh
 # Enrol a guest and print commands to send a note and watch for replies.
@@ -655,4 +669,50 @@ as the top lead. The record always identifies the relay.
 # Relay an owner answer with its source attribution.
 printf '%s\n' 'Use the first option.' | malak --board top recipe calls relay malak 1
 malak --board top calls
+```
+
+## `malak recipe top`
+
+```sh
+# Inspect top-lead onboarding and its local settings.
+malak recipe top --help
+```
+
+## `malak recipe top add`
+
+Run in an interactive terminal in the candidate's own session. Type `candidate`
+at the confirmation prompt. The organisation is already set up on `top`.
+
+```sh
+# Seat one candidate while the existing top lead keeps working.
+malak --board top recipe top add candidate --claim-self
+```
+
+## `malak recipe top ramp`
+
+Run as the seated candidate with its own `MALAK_HANDOVER` on `top`.
+
+```sh
+# Ask every active lead for a handover brief on its own board.
+malak --board top recipe top ramp --step asking
+```
+
+## `malak recipe top switch`
+
+Run as the owner in an interactive terminal. Type `candidate` once at the
+confirmation prompt. The candidate has completed its ramp-up.
+
+```sh
+# Compare the current lead key before switching to the candidate.
+fingerprint=$(malak --board top board status --json | python3 -c 'import json,sys; print(next(p["fingerprint"] for p in json.load(sys.stdin)["participants"] if p["id"] == "lead"))')
+malak --board top recipe top switch candidate --expect-lead "$fingerprint"
+```
+
+## `malak recipe top daily`
+
+Run from the current top lead's session on `top`.
+
+```sh
+# Keep a short index of the day's decisions, goals and owner learnings.
+printf '%s\n' 'Decision: reuse message IDs. Link: top briefs #1.' | malak --board top recipe top daily --kind index --date 2026-11-27
 ```

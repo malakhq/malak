@@ -3,10 +3,11 @@
 use super::*;
 
 fn once(config: Option<PathBuf>) -> Result<(Watch, PathBuf, Snapshot, identity::Index), Error> {
+    let authority = Authority::capture(config.clone())?;
     check(config.clone())?;
     let path = config.map_or_else(config::default_path, Ok)?;
     let entry = Entry::read(path.clone());
-    let watch = Watch::start(path.clone(), board_names::name(&entry))?;
+    let watch = Watch::start(path.clone(), board_names::name(&entry), authority)?;
     let identities = identity::Index::read(Some(&path))?;
     watch.snapshot.lock().unwrap().name_unique = identities.unique(&board_names::name(&entry));
     loop {

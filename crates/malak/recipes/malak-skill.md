@@ -32,16 +32,19 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   Keep one lead chat per board and become the lead before installing the
   skill and reminders. Follow the handover instructions and pass `--board NAME`
   on every board command. If you have a worker's `MALAK_HANDOVER`, keep that identity.
-  After restarting a lead chat, run `malak recipe lead-up` with the same board name to take over again.
+  After restarting an ordinary lead chat, run `malak recipe lead-up` with the same board name to take over again.
   If it refuses because another session holds the lead, do not force it:
   ask the owner, then use `--takeover` only if they want that session replaced.
+  A roster's top board uses owner-confirmed `top add` and `top switch`; `lead-up`
+  cannot activate or take over its top lead.
 - Never use another participant's handover. Ask the owner if you need a
   handover or need to change roles. It works like an SSH key. Use separate
   OS users or sandboxes to isolate agents.
 - On local Unix sockets, recipe-issued handovers are tied to the assigned
   session. Its tool commands and hooks share it. After a session ends, re-issue
-  a worker with `worker-start NAME --again` or a lead with `lead-up` from the
-  new chat. `recipe workers NAME` and `mailbox --who` show claim history.
+  a worker with `worker-start NAME --again` or an ordinary lead with `lead-up`
+  from the new chat. The owner replaces a top lead through `top add` and
+  `top switch`. `recipe workers NAME` and `mailbox --who` show claim history.
 - As lead, stay awake in your host loop: once per tick run
   `malak --board NAME mailbox --plain --for lead --next --timeout 60`, handle
   what it prints, acknowledge lead messages, then go idle. {{loop}} Without a
@@ -98,7 +101,12 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   `malak --board NAME read --ack CHANNEL`, which acknowledges exactly what it
   printed. Read a task with plain `read`, do the work, then `ack`: a task
   acknowledged on reading is not shown again after a crash.
-- For cross-board messages, use `malak --board RECEIVING recipe guest NAME --out HANDOVER` and send as the guest. Run the printed `Watch` command to read replies. Handle each reply, then run the printed `Ack` command with the reply's creation and position. Revoke the guest when done.
+- For cross-board messages, have the unseated owner create your guest at an
+  interactive terminal with `malak --board RECEIVING recipe guest NAME
+  --session SENDING_SESSION_PID --out HANDOVER`, bound to your native session.
+  Use only that assigned handover to send as the guest. Run the printed `Watch`
+  command to read replies, handle each reply, then run the printed `Ack` command
+  with its creation and position. Have the owner revoke the guest when done.
   If the handover is registered with your home board, your lead inbox and
   watcher show these replies as `guest · BOARD #N`. Handle them and acknowledge
   them from home with `malak --board HOME ack --creation CREATION lead POSITION`.
@@ -109,6 +117,8 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   owner paste the printed block into that chat. Wait for the claim-accepted
   notice before assigning work. Adopt the new session after the chat restarts.
 - Use `malak --board NAME recipe worker-start` to delegate work on the board.
+  Enrol and launch as that board's bound lead. A held sub or foreign lead
+  cannot register participants there or become the owner through a terminal.
   `worker-start` and `queue` refuse when no lead watcher is running on that board. Scripts and tests can pass `--no-watcher`.
   {{delegation}} on their own
   start work the board never sees, so the reminder points you back here when you
@@ -133,3 +143,52 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   questions on `questions` with `malak --board NAME recipe ask`.
 - Any MCP client can take a Seat with `malak mcp`; see `docs/MCP.md`. A lead that
   holds a Seat through MCP stays awake by calling `inbox` with a wait.
+
+## Top lead and candidate
+
+The top lead (friendly name: chief of staff) holds the top board's lead handover.
+A candidate keeps its separate session-bound guest handover during ramp-up. The
+owner alone runs these from an interactive terminal and types the candidate name:
+
+```sh
+malak --board top recipe top add candidate --session 12345
+malak --board top recipe top switch candidate --expect-lead FINGERPRINT
+```
+
+An unseated owner can use `top add candidate --claim-self` at an interactive
+terminal to seat its own session and record `Step: seated`. Otherwise the
+candidate uses its printed handover in its own session:
+
+```sh
+malak --board top recipe top ramp --step seated
+malak --board top recipe top ramp --step asking
+malak --board top briefs --json
+malak --board top rail --since 7d --json
+malak --board top calls --all --json
+malak --board top recipe top ramp --step gaps
+malak --board top recipe top ramp --step ready
+```
+
+Use `gaps` only after the configured window. It records absent exit/handover
+briefs. Ready refuses until every active lead is briefed or recorded as a gap;
+it is a fixed default-orange call listed for the owner. Leads answer asking
+with a handover brief on their own boards; the outgoing top lead leaves an exit
+brief. MCP candidates use `ramp({"step":"asking"})` and the same read tools.
+Never borrow another role's handover. A switched-out agent's calls are refused.
+
+The current top lead keeps a short daily archive and index of decisions, goals
+and owner learnings on briefs:
+
+```sh
+printf '%s\n' 'Decision: reuse message IDs. Link: top briefs #12.' | malak --board top recipe top daily --kind archive
+printf '%s\n' 'Key decision: top briefs #12.' | malak --board top recipe top daily --kind index --date 2026-11-27
+```
+
+MCP: `daily_brief({"kind":"index","text":"Key decision: top briefs #12."})`.
+Each date/kind supersedes its earlier brief; readers list the latest and can
+fetch the originals. Local `roster.json` defaults are `ramp_minutes=10`,
+`ramp_overdue_minutes=30`, `daily_brief_bytes=8192`, and
+`active_limits={top_lead:1,lead:10,sub:20,sub_scope:lead_board}`. The sub scope may
+be `organisation`. Only the owner changes these settings. Safety invariants
+remain fixed: one valid top lead key, session and home-board binding, a local
+owner door, and decision attribution.

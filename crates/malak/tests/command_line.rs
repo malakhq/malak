@@ -13,6 +13,8 @@ use std::time::Duration;
 #[path = "fixtures/board_home.rs"]
 mod board_home;
 use board_home::BoardHome;
+#[path = "fixtures/owner_actor.rs"]
+mod owner_actor;
 
 #[path = "fixtures/board_child.rs"]
 mod board_child;
@@ -20,6 +22,8 @@ use board_child::BoardChild;
 
 const MALAK: &str = env!("CARGO_BIN_EXE_malak");
 
+#[path = "command_line/active_limits.rs"]
+mod active_limits;
 #[path = "command_line/board_lifecycle.rs"]
 mod board_lifecycle;
 #[path = "command_line/board_version.rs"]
@@ -40,6 +44,8 @@ mod inbox_names;
 mod output;
 #[path = "command_line/owner_scope.rs"]
 mod owner_scope;
+#[path = "command_line/planned_demo.rs"]
+mod planned_demo;
 #[path = "command_line/read_ack.rs"]
 mod read_ack;
 #[path = "command_line/reader_seats.rs"]
@@ -100,8 +106,14 @@ impl Fixture {
             .arg("--config")
             .arg(&self.config)
             .env("HOME", self.socket.path())
+            .env("MALAK_BOARD_HOME", self.socket.path().join(".malak"))
             .args(words);
-        command
+        if words.first() == Some(&"enrol") {
+            let name = crate_board_name(&self.config);
+            owner_actor::command(command, Some(&name))
+        } else {
+            command
+        }
     }
 
     fn without_handover(&self, words: &[&str]) -> Command {
@@ -116,11 +128,18 @@ impl Fixture {
 
     fn enrol(&self, name: &str) -> (String, PathBuf) {
         let path = self.socket.path().join(name);
-        let output = run(Command::new(MALAK)
+        let mut enrol = Command::new(MALAK);
+        enrol
             .args(["enrol", name, "--json", "--config"])
             .arg(&self.config)
             .arg("--out")
-            .arg(&path));
+            .arg(&path)
+            .env("HOME", self.socket.path())
+            .env("MALAK_BOARD_HOME", self.socket.path().join(".malak"));
+        let output = run(&mut owner_actor::command(
+            enrol,
+            Some(&crate_board_name(&self.config)),
+        ));
         let receipt: Value = serde_json::from_str(&output).unwrap();
         let id = receipt["id"].as_str().unwrap();
         let inbox = format!("to/{id}");
@@ -135,6 +154,18 @@ impl Fixture {
             .arg(&self.config));
         (inbox, path)
     }
+}
+
+fn crate_board_name(config: &Path) -> String {
+    let output = Command::new(MALAK)
+        .arg("--config")
+        .arg(config)
+        .args(["recipe", "__board-name"])
+        .env_remove("MALAK_HANDOVER")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 fn launch(config: &Path) -> BoardChild {
@@ -725,10 +756,15 @@ fn the_owner_cli_keeps_its_reserve_with_both_participant_entrances_full() {
 #[test]
 fn a_lead_sharing_the_board_account_can_use_the_owner_door() {
     let fixture = Fixture::new();
+    session_binding::bind_lead_to(&fixture, std::process::id());
     let path = fixture.socket.path().join("shared-account-worker");
-    let output = run(fixture
-        .owner_command(&["enrol", "shared", "--out"])
+    let output = run(Command::new(MALAK)
+        .arg("--config")
+        .arg(&fixture.config)
+        .args(["enrol", "shared", "--out"])
         .arg(&path)
+        .env("HOME", fixture.socket.path())
+        .env("MALAK_BOARD_HOME", fixture.socket.path().join(".malak"))
         .env("MALAK_HANDOVER", fixture.lead()));
 
     assert!(output.contains(path.to_str().unwrap()));

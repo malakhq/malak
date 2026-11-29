@@ -26,6 +26,7 @@ pub(super) fn offered(name: &str, lead: bool) -> bool {
             && (LEAD.contains(&name)
                 || super::briefs::NAMES.contains(&name)
                 || super::calls::NAMES.contains(&name)))
+        || (lead && name == "daily_brief")
 }
 
 pub(super) fn tools(lead: bool) -> Vec<Tool> {
@@ -194,6 +195,11 @@ pub(super) fn tools(lead: bool) -> Vec<Tool> {
     if lead {
         tools.extend(super::briefs::tools());
         tools.extend(super::calls::tools());
+        tools.extend(
+            super::top::tools()
+                .into_iter()
+                .filter(|tool| tool.name == "daily_brief"),
+        );
     }
     tools
 }

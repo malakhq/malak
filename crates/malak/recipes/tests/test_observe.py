@@ -48,6 +48,7 @@ class ObserveTests(unittest.TestCase):
         self.env = {
             **os.environ, "MALAK_OBSERVE": "1", "TMPDIR": str(self.temp),
             "HOME": str(self.temp), "XDG_CONFIG_HOME": str(self.temp / "xdg"),
+            "MALAK_BOARD_HOME": str(self.temp / ".malak"),
         }
         self.env.pop("MALAK_HANDOVER", None)
         self.env.pop("MALAK_RECIPE_CONFIG", None)
@@ -190,12 +191,18 @@ class RunningBoardsTests(unittest.TestCase):
         cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory(
             prefix=".mk-", dir=home.resolve())))
         cls.enterClassContext(watch_board_home(cls.root))
+        cls.owner_actor = cls.root / "native-owner"
+        compile_owner = ["cc", ROOT / "tests/fixtures/owner_actor.c", "-o", cls.owner_actor]
+        if sys.platform.startswith("linux"):
+            compile_owner.append("-lutil")
+        subprocess.run(compile_owner, check=True, capture_output=True)
         cls.real_registry = home / ".malak" / "boards.jsonl"
         cls.registry_before = cls.registry_snapshot()
         cls.addClassCleanup(cls.check_real_registry)
         cls.env = {
             **os.environ,
             "HOME": str(cls.root),
+            "MALAK_BOARD_HOME": str(cls.root / ".malak"),
             "XDG_CONFIG_HOME": str(cls.root / "xdg"),
             "MALAK_RECIPE_EXE": str(cls.malak),
         }
@@ -222,8 +229,13 @@ class RunningBoardsTests(unittest.TestCase):
 
     @classmethod
     def owner(cls, config, *words, check=True):
+        command = [cls.malak, "--config", config, *words]
+        if words[0] == "enrol":
+            # Reader registration is performed by a separate native
+            # owner with genuine PTY confirmation, before the observer runs.
+            command = [cls.owner_actor, "--confirm", config.stem, *command]
         process = subprocess.run(
-            [cls.malak, "--config", config, *words], capture_output=True, text=True, timeout=12,
+            command, capture_output=True, text=True, timeout=12,
             env=cls.env,
         )
         if check and process.returncode != 0:

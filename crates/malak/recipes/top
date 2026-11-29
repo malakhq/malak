@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Owner-confirmed seating and switching; candidate progress uses shared readers."""
+
+import json
+import os
+from pathlib import Path
+import sys
+import uuid
+
+sys.dont_write_bytecode = True
+
+import board_data as board
+import caller
+import org_seats
+import org_state
+from recipe_board import board_config, board_name, config_for_socket, handover_identity, selected_config
+import recipe_output as out
+
+
+def confirm(config,name,action):
+    roster=org_state.load(config)
+    if roster is None:
+        raise board.RecipeError("run org setup on the top board first")
+    role=f"candidate:{name}" if action=="add" else f"top:{name}"
+    targets=[str(org_state.config_for(lead)) for lead in roster["leads"].values() if lead["active"]]
+    if action=="add": targets.insert(0,str(config))
+    plan=[{"role":role,"boards":targets,"reader":True}] if targets else []
+    return caller.authorise(config,name,f"top {action}",["malak","recipe","top",*sys.argv[1:]],owner=True,
+                            confirmation=name,prompt=f"Type {name} to top {action}: ",plan=plan)
+
+
+def candidate_active(config, candidate):
+    if not candidate:
+        return False
+    person = next((person for person in board.board_status(config)["participants"]
+                   if person["id"] == candidate.get("id")), None)
+    return bool(person and not person["revoked"] and (person.get("claim") or {}).get("state") not in ("ended", "released"))
+
+
+def add(config, name, session, claim_self):
+    proof=confirm(config,name,"add")
+    board.check_new_participant_name(name)
+    process = board.current_session() if claim_self else json.loads(board.malak("recipe", "__session-process", str(session)).stdout or "null")
+    if not process:
+        raise board.RecipeError("candidate session is not running")
+    with org_state.locked(config) as roster:
+        if roster is None:
+            raise board.RecipeError("run org setup on the top board first")
+        if candidate_active(config, roster.get("candidate")):
+            raise board.RecipeError("a candidate already exists; only one candidate may be seated at a time")
+        from top_switch import load as pending_switch
+        pending = pending_switch(config)
+        retirement = None
+        if pending:
+            if candidate_active(config,pending["candidate"]):
+                raise board.RecipeError("the interrupted switch candidate is still active; resume that switch")
+            retirement = {"candidate":pending["candidate"]["name"], "session":pending["candidate"]["session"],
+                          "step":pending["step"], "retired_by":proof["caller"]}
+        if org_state.limits(roster)["top_lead"] < 1:
+            raise board.RecipeError("active top_lead limit reached")
+        old = roster.get("candidate")
+        if old:
+            for seat in roster["seats"].pop(f"candidate:{old['name']}", []):
+                org_seats.revoke_seat(seat)
+        board.malak("--config", config, "channel", "create", "top/ramp")
+        token = uuid.uuid4().hex
+        path = org_state.folder(config) / f"candidate-{token}.handover"
+        caller.use_reader(config,f"candidate:{name}")
+        guest = json.loads(board.malak("--config", config, "recipe", "guest", name,
+            "--out", path, "--session", str(process["pid"]), "--json", "--org-reader", "--defer-reader-grant").stdout)
+        candidate = {"name": name, "id": guest["id"], "session": process, "handover": str(path)}
+        if retirement:
+            candidate["retirement"] = retirement
+        roster["candidate"] = candidate
+        org_state.save(config, roster)
+        if retirement:
+            (org_state.folder(config) / "switch.json").unlink(missing_ok=True)
+        grants = ["top/ramp:send,read,get", "lead:send", "questions:send,read,get",
+                  "rail:read,get", "briefs:read,get", "calls:read,get", f"{guest['inbox']}:read,get,ack"]
+        try:
+            board.malak("--config", config, "grant", guest["id"], *grants)
+        except (board.RecipeError, OSError, ValueError):
+            board.malak("--config",config,"revoke",guest["id"])
+            path.unlink(missing_ok=True)
+            raise
+        org_seats.issue(config, roster, f"candidate:{name}")
+    out.details(f"Candidate {name} seated on {board_name(config)}.",
+                (("Handover", path), ("Session", process["pid"]),
+                 ("Next", "In the candidate's own shell set MALAK_HANDOVER to this handover, then run malak recipe top ramp --step seated on this top board.")))
+    if claim_self:
+        board.malak("--config", config, "recipe", "__top-ramp", "seated", handover=path)
+
+
+def main():
+    parser = out.ArgumentParser(prog="malak recipe top", allow_abbrev=False,
+        usage="%(prog)s [--board NAME | --config PATH] {add,switch,ramp,daily} ...",
+        description="Seat, onboard and switch the top lead (friendly name: chief of staff). Owner add/switch require a typed confirmation at an interactive terminal.",
+        epilog="Local roster.json defaults: ramp_minutes=10; ramp_overdue_minutes=30; active_limits={top_lead:1,lead:10,sub:20,sub_scope:lead_board}; sub_scope may be organisation; daily_brief_bytes=8192. Safety invariants are fixed.")
+    parser.add_argument("action", choices=("add", "switch", "ramp", "daily"))
+    parser.add_argument("name", nargs="?")
+    binding = parser.add_mutually_exclusive_group()
+    binding.add_argument("--session", type=int, metavar="PID")
+    binding.add_argument("--claim-self", action="store_true")
+    parser.add_argument("--expect-lead", metavar="FINGERPRINT")
+    parser.add_argument("--step", choices=("seated", "asking", "gaps", "ready"))
+    parser.add_argument("--kind", choices=("archive", "index"))
+    parser.add_argument("--date", metavar="YYYY-MM-DD")
+    selectors = parser.add_mutually_exclusive_group()
+    selectors.add_argument("--board", metavar="NAME")
+    selectors.add_argument("--config", type=Path, metavar="PATH")
+    args = parser.parse_args()
+    config = selected_config(args.board, args.config)
+    if config is None and (inherited := os.environ.get("MALAK_HANDOVER")):
+        home = config_for_socket(handover_identity(inherited)[0])
+        found = org_state.find(home) if home else None
+        config = found[0] if found else None
+    config = (config or board_config("top")).absolute()
+    if args.action == "add":
+        if not args.name or not (args.session or args.claim_self) or args.expect_lead or args.step or args.kind or args.date:
+            parser.error("top add requires NAME and --session PID or --claim-self")
+        add(config, args.name, args.session, args.claim_self)
+    elif args.action == "switch":
+        if not args.name or not args.expect_lead or args.session or args.claim_self or args.step or args.kind or args.date:
+            parser.error("top switch requires CANDIDATE --expect-lead FINGERPRINT")
+        confirm(config,args.name,"switch")
+        from top_switch import switch
+        switch(config, args.name, args.expect_lead)
+    else:
+        if args.name or args.session or args.claim_self or args.expect_lead:
+            parser.error("ramp and daily take no name, binding or fingerprint")
+        if args.action == "ramp":
+            if not args.step or args.kind or args.date:
+                parser.error("top ramp requires --step seated|asking|gaps|ready")
+            words = ["__top-ramp", args.step]
+        else:
+            if not args.kind or args.step:
+                parser.error("top daily requires --kind archive|index")
+            words = ["__top-daily", args.kind, args.date or ""]
+        os.execv(board.MALAK_EXE, [board.MALAK_EXE, "--config", str(config), "recipe", *words])
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        main()
+    except (board.RecipeError, OSError, KeyError, ValueError) as error:
+        out.error("update the top lead", error, "Check the top roster, candidate session and completed switch steps.")
+        sys.exit(getattr(error, "code", 3))

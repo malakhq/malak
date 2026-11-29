@@ -11,10 +11,13 @@ use std::process::ExitCode;
 
 mod board;
 mod board_group;
+mod board_id;
 mod board_list;
 mod board_names;
 mod board_version;
 mod briefs;
+mod caller;
+mod caller_policy;
 mod cargo_install;
 mod client_transport;
 mod config;
@@ -614,7 +617,14 @@ impl Args {
                 fingerprint,
                 session,
                 out,
-            } => owner_commands::rekey(&mut owner(self.config)?, &id, fingerprint, &out, session),
+            } => {
+                let mut activation =
+                    org::activation::Guard::begin(self.config.clone(), Some(&id), false)?;
+                if let Some(activation) = activation.as_mut() {
+                    activation.record(&id, true)?;
+                }
+                owner_commands::rekey(&mut owner(self.config)?, &id, fingerprint, &out, session)
+            }
             Command::Release { target } => {
                 owner_commands::release(&mut owner(self.config)?, &target)
             }
@@ -710,6 +720,26 @@ impl Args {
                 let account = account.as_deref().map(user_id).transpose()?;
                 let only_user = only_from.as_deref().map(user_id).transpose()?;
                 let grant = grant(&grants)?;
+                // Validate the selected owner door/board pin before prompting;
+                // this is read-only and must not turn a copied board into an
+                // apparent unseated-owner request.
+                let mut client = owner(self.config.clone())?;
+                let caller_config =
+                    std::path::absolute(self.config.clone().map_or_else(config::default_path, Ok)?)
+                        .map_err(config::io_error)?;
+                let caller =
+                    caller_policy::capture_enrol(&caller_config, std::env::args().collect())?;
+                let request = caller_policy::Request {
+                    config: caller_config.clone(),
+                    operation: "enrol".into(),
+                    participant: name.clone(),
+                    scope: caller_policy::Scope::OwnBoardAndSubs,
+                    confirmation: board_names::name(&board_group::Entry::read(caller_config)),
+                    prompt: None,
+                    audit_root: None,
+                };
+                let reader_mode =
+                    caller_policy::check_enrol(&caller, &request, reader_seat, &grant, true)?;
                 if reader_seat && !reader_seats::valid(&grant, None) {
                     return Err(Error::refused(
                         "reader-seat enrol requires reader grants only",
@@ -719,11 +749,11 @@ impl Args {
                 let path = path
                     .to_str()
                     .ok_or_else(|| Error::refused("output path must be UTF-8"))?;
-                // Every CLI ENROL shares the lock: core ENROL may otherwise
-                // reuse an ended same-name seat with its previous authority.
-                // Org activation, when applicable, must be locked first.
+                // Every CLI ENROL shares classification through enrolment.
+                // Always take the organisation activation lock first.
+                let mut activation =
+                    org::activation::Guard::begin(self.config.clone(), None, reader_seat)?;
                 let mut registration = reader_seats::Registry::open(self.config.clone())?;
-                let mut client = owner(self.config)?;
                 if reader_seat {
                     let status = owner_commands::status(&mut client, &[])?;
                     if status["participants"].as_array().is_some_and(|people| {
@@ -742,7 +772,28 @@ impl Args {
                 } else {
                     client.enrol_with_session(&name, &grant, path, account, only_user, session)?
                 };
+                if let Some(activation) = activation.as_mut()
+                    && let Err(error) = activation.record(&id, false)
+                {
+                    owner_commands::revoke(&mut client, id.as_str())?;
+                    return Err(error);
+                }
                 if reader_seat && let Err(error) = registration.register(&id) {
+                    owner_commands::revoke(&mut client, id.as_str())?;
+                    return Err(error);
+                }
+                if let Some(mode) = reader_mode
+                    && let Err(error) = caller_policy::record_reader(self.config, &id, &mode)
+                {
+                    owner_commands::revoke(&mut client, id.as_str())?;
+                    return Err(error);
+                }
+                if let Err(error) = caller_policy::finish_enrol(
+                    &request.config,
+                    &id,
+                    std::path::Path::new(&path),
+                    &mut client,
+                ) {
                     owner_commands::revoke(&mut client, id.as_str())?;
                     return Err(error);
                 }
@@ -763,7 +814,17 @@ impl Args {
             Command::Grant { id, grants } => {
                 let grant = grant(&grants)?;
                 let mut client = owner(self.config.clone())?;
-                reader_seats::check_grant(self.config, &mut client, &id, &grant)?;
+                reader_seats::check_grant(self.config.clone(), &mut client, &id, &grant)?;
+                if !caller_policy::reader_grant(self.config.clone(), &id, &grant)? {
+                    owner_commands::revoke(&mut client, id.as_str())?;
+                    return Err(Error::refused(
+                        "reader grant differs from the exact roster template; the seat was revoked",
+                    ));
+                }
+                let mut activation = org::activation::Guard::begin(self.config, Some(&id), false)?;
+                if let Some(activation) = activation.as_mut() {
+                    activation.record(&id, false)?;
+                }
                 client.replace_grant(&id, &grant)?;
                 let rules = if grants.is_empty() {
                     "No channel access".into()

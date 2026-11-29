@@ -662,6 +662,51 @@ fn an_on_time_report_allows_later_verification() {
     assert!(marker(&board, "b.started"));
 }
 
+fn detached_receipt(board: &Fixture) {
+    let path = board
+        .state
+        .join("launches")
+        .join(format!("{}.json", id(board, "a")));
+    wait_for_event("the detached predecessor's first report receipt", || {
+        let evidence: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        (evidence["phase"] == "complete" && evidence["report_receipt"].is_object()).then_some(())
+    });
+}
+
+#[test]
+fn an_on_time_detached_receipt_allows_later_server_verification() {
+    let board = scratch();
+    run(worker(&board, "a", &["--detach"], GATED));
+    let clock = QueueClock::new(&board, SystemTime::now());
+    clock.pause();
+    let mut b = clock.waiting(&board, &["touch", "b.started"]);
+    release(&board);
+    detached_receipt(&board);
+    clock.expire();
+
+    b.finish(true);
+
+    assert!(marker(&board, "b.started"));
+}
+
+#[test]
+fn a_detached_receipt_with_a_late_server_timestamp_cannot_release() {
+    let board = scratch();
+    run(worker(&board, "a", &["--detach"], GATED));
+    let clock = QueueClock::new(&board, UNIX_EPOCH);
+    clock.pause();
+    let mut b = clock.waiting(&board, &["touch", "b.started"]);
+    release(&board);
+    detached_receipt(&board);
+    clock.expire();
+
+    b.finish(false);
+
+    assert!(b.read_log().contains(EXPIRED));
+    assert!(!marker(&board, "b.started"));
+    assert_eq!(participant(&board.status(), "b")["revoked"], false);
+}
+
 #[test]
 fn invalid_queue_requests_leave_no_new_enrolment() {
     let board = scratch();
@@ -698,15 +743,15 @@ fn fault_recipe(board: &Fixture, recipe: &str, fault: &str) -> Command {
     fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
     let hooks = board.home.path().join("test-hooks");
     fs::create_dir_all(&hooks).unwrap();
-    let mut recipe = Command::new(recipes.join(recipe));
-    board.recipe_environment(&mut recipe);
-    recipe
+    let mut command = direct_recipe(&recipes.join(recipe));
+    board.recipe_environment(&mut command);
+    command
         .current_dir(board.home.path())
         .env("TEST_MALAK", MALAK)
         .env("TEST_QUEUE_FAULT", fault)
         .env("MALAK_RECIPE_EXE", shim)
         .env("MALAK_RECIPE_HOOK_STATE", hooks);
-    recipe
+    command
 }
 
 fn fault_queue(board: &Fixture, fault: &str, command: &[&str], extra: &[&str]) -> Command {
@@ -946,13 +991,17 @@ fn unavailable_evidence_at_expiry_keeps_the_lane_and_reports_after_restart() {
     b.finish(false);
     assert!(!marker(&board, "b.started"));
     assert_eq!(participant(&board.status(), "b")["revoked"], false);
-    assert!(reports(&board).iter().any(|row| {
-        row["kind"] == "note"
-            && row["text"]
-                .as_str()
-                .unwrap()
-                .contains("evidence was unavailable")
-    }));
+    assert!(
+        reports(&board).iter().any(|row| {
+            row["kind"] == "note"
+                && row["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("evidence was unavailable")
+        }),
+        "{}",
+        b.read_log()
+    );
 }
 
 #[test]

@@ -1,12 +1,15 @@
 //! Organisation views are reading clients of ordinary board messages.
 
+pub(in crate::cli) mod activation;
 pub(in crate::cli) mod bounded;
 pub(in crate::cli) mod calls;
 pub(in crate::cli) mod lifecycle;
 pub(in crate::cli) mod pulse;
 pub(in crate::cli) mod rail;
+pub(in crate::cli) mod ramp;
 pub(in crate::cli) mod records;
 pub(in crate::cli) mod seats;
+pub(in crate::cli) mod switch;
 pub(in crate::cli) mod typed;
 
 pub(in crate::cli) fn print(

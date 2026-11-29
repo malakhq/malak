@@ -39,6 +39,12 @@ Run the demo to start a fresh, dedicated board.
 malak recipe demo claude "Give a one-word fruit for each of five colors."
 ```
 
+Run this from your own terminal without holding a Malak seat. The demo lists
+its private board and five worker names, then asks you to type `start demo`.
+It refuses a missing confirmation, redirected input, or an agent's held seat
+before creating the demo board. The confirmation authorises these five starts
+and a read-only owner seat for checking their receipts.
+
 To watch the demo, run the mailbox command it prints in a second terminal.
 
 Use `malak recipe demo codex "GOAL"` to run the same flow with Codex. The
@@ -61,12 +67,15 @@ trust these for this session? y/N
 The first three hooks also acknowledge the previous delivery. Enter `y` to
 trust these hooks for this demo. Enter `N` or press Enter to cancel. Add `--yes`
 after the goal to approve the hooks and skip the prompt.
+`--yes` approves only hook trust; you still type the owner confirmation.
 
 Give the lead a goal it can divide into five short tasks.
 The command shows progress and prints the result in the terminal. It removes
 the demo board when it finishes or you press Ctrl-C. Pass `--keep` to keep the
 board, logs and outcome file. The demo prints the commands to stop and remove
 the kept board. Pass `--timeout SECONDS` if you need more than five minutes.
+The lead posts the tasks with its own seat. With `--keep`, `receipts.json`
+records each verified lead task and the caller who started that worker.
 
 The mailbox shows the five worker inboxes and activity as workers pick up
 tasks and report back. The first reports can take about a minute to arrive.

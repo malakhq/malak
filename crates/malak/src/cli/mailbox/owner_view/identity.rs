@@ -1,13 +1,11 @@
 //! Resolve labels at the boundary; projections and qualified addresses use IDs.
 
 use super::*;
-use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Index {
     names: BTreeMap<String, BTreeSet<String>>,
     ids: BTreeSet<String>,
-    paths: BTreeMap<PathBuf, String>,
 }
 
 impl Index {
@@ -30,24 +28,8 @@ impl Index {
             self.names
                 .entry(board_names::name(entry))
                 .or_default()
-                .insert(id.clone());
-            self.paths.insert(
-                entry
-                    .path
-                    .canonicalize()
-                    .unwrap_or_else(|_| entry.path.clone()),
-                id,
-            );
+                .insert(id);
         }
-    }
-
-    pub fn key(&self, path: &Path) -> String {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        self.paths
-            .get(&path)
-            .cloned()
-            .or_else(|| board_names::id(&Entry::read(path.clone())))
-            .unwrap_or_else(|| format!("unavailable:{}", path.display()))
     }
 
     pub fn unique(&self, name: &str) -> bool {
@@ -166,7 +148,6 @@ mod tests {
                 ("same".into(), ids.iter().cloned().collect()),
             ]),
             ids: ids.into_iter().collect(),
-            paths: BTreeMap::new(),
         }
     }
 

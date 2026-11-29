@@ -20,6 +20,8 @@ const EVENTS: &[&str] = &[
     "decided",
     "lead removed",
     "chief of staff switched",
+    "top lead switched",
+    "interrupted switch superseded",
 ];
 
 pub(in crate::cli) fn project(
@@ -81,6 +83,7 @@ pub(in crate::cli) fn project_with_peers(
             item["work_link"] = work;
         }
         item["type"] = json!("rail"); item["event"] = json!(event); item["subject"] = json!(subject); item["link"] = link;
+        if matches!(event.as_str(),"started"|"interrupted switch superseded") && let Some(caller) = fields.get("Caller").and_then(|value|serde_json::from_str::<Value>(value).ok()).filter(Value::is_object) { item["caller"] = caller; }
         if let Some(other) = fields.get("Other board") { item["other_board"] = json!(other); }
         let first = first_lifecycle_fact(event, &item["link"], &mut lifecycle);
         match event.as_str() {

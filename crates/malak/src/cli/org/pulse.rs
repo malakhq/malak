@@ -149,7 +149,7 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
     let timing = timing(Some(roster), now)?;
     let mut top = reader.open_board(None)?;
     let ramp = records::retained(&top.config, &mut top.session, &["top/ramp", "cos/ramp"])?;
-    let (seated, ready) = ramp_status(
+    let (seated, ready) = super::ramp::status(
         roster
             .candidate
             .as_ref()
@@ -182,7 +182,7 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
         };
         let reachable = fetched.is_ok();
         let messages = fetched.unwrap_or_default();
-        let handover = seated.is_some_and(|start| handover_since(&messages, start));
+        let handover = lead.active && seated.is_some_and(|start| handover_since(&messages, start));
         briefed += usize::from(handover);
         let overdue = seated.is_some_and(|start| {
             !ready
@@ -209,38 +209,15 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
             now,
             briefed,
             roster.leads.values().filter(|lead| lead.active).count(),
+            roster.ramp_overdue_minutes,
         );
     }
     rows.push(chief);
     Ok(rows)
 }
 
-fn ramp_status(candidate: Option<&str>, ramp: &[Value]) -> (Option<u64>, bool) {
-    let seated = ramp
-        .iter()
-        .filter(|message| {
-            candidate.is_some_and(|id| {
-                typed::fields(message, "ramp", id)
-                    .is_some_and(|fields| fields.get("Step").is_some_and(|step| step == "seated"))
-            })
-        })
-        .map(typed::at_ms)
-        .max();
-    let ready = ramp.iter().any(|message| {
-        candidate.is_some_and(|id| {
-            typed::fields(message, "ramp", id)
-                .is_some_and(|fields| fields.get("Step").is_some_and(|step| step == "ready"))
-        }) && seated.is_some_and(|at| typed::at_ms(message) >= at)
-    });
-    (seated, ready)
-}
-
 fn handover_since(messages: &[Value], start: u64) -> bool {
-    messages.iter().any(|record| {
-        typed::at_ms(record) >= start
-            && typed::fields(record, "brief", "lead")
-                .is_some_and(|fields| fields.get("Kind").is_some_and(|kind| kind == "handover"))
-    })
+    crate::cli::briefs::kind_since(messages, "handover", start)
 }
 
 fn own_handover_overdue(reader: &Reader, messages: &[Value], now: u64) -> Result<bool, Error> {
@@ -255,7 +232,7 @@ fn own_handover_overdue(reader: &Reader, messages: &[Value], now: u64) -> Result
         crate::cli::board_names::name(&crate::cli::board_group::Entry::read(roster.top.clone()));
     let mut top = reader.open_board(Some(&top_name))?;
     let ramp = records::retained(&top.config, &mut top.session, &["top/ramp", "cos/ramp"])?;
-    let (seated, ready) = ramp_status(
+    let (seated, ready) = super::ramp::status(
         roster
             .candidate
             .as_ref()
@@ -269,8 +246,15 @@ fn own_handover_overdue(reader: &Reader, messages: &[Value], now: u64) -> Result
     }))
 }
 
-fn ramp_row(mut chief: Value, start: u64, now: u64, briefed: usize, total: usize) -> Value {
-    let overdue = now.saturating_sub(start) >= 30 * 60_000;
+fn ramp_row(
+    mut chief: Value,
+    start: u64,
+    now: u64,
+    briefed: usize,
+    total: usize,
+    overdue_minutes: u64,
+) -> Value {
+    let overdue = now.saturating_sub(start) >= overdue_minutes.saturating_mul(60_000);
     chief["lead"] = json!("chief of staff");
     chief["on"] = json!(format!(
         "onboarding: {briefed} of {total} leads briefed, started {}{}",
@@ -580,7 +564,7 @@ mod tests {
             ("black", "black"),
         ] {
             let original = json!({"lead":"top","colour":colour,"reason":"existing","counts":{"calls":1},"blocker":{"level":"red"},"last_activity":1});
-            let result = ramp_row(original, 1, 30 * 60_000 + 1, 1, 2);
+            let result = ramp_row(original, 1, 30 * 60_000 + 1, 1, 2, 30);
             assert_eq!(result["colour"], expected);
             assert_eq!(result["counts"]["calls"], 1);
             assert_eq!(result["last_activity"], 1);
@@ -591,6 +575,23 @@ mod tests {
                     .contains("chief of staff ramp-up overdue")
             );
         }
+    }
+
+    #[test]
+    fn ramp_overdue_uses_the_roster_setting() {
+        let original = json!({"lead":"top","colour":"green","reason":"existing"});
+        assert!(
+            !ramp_row(original.clone(), 1, 2 * 60_000 + 1, 0, 1, 3)["on"]
+                .as_str()
+                .unwrap()
+                .contains("overdue")
+        );
+        assert!(
+            ramp_row(original, 1, 2 * 60_000 + 1, 0, 1, 2)["on"]
+                .as_str()
+                .unwrap()
+                .contains("overdue")
+        );
     }
 
     #[test]

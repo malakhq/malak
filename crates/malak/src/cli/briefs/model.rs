@@ -12,6 +12,8 @@ pub(super) const KINDS: &[&str] = &[
     "learned",
     "handover",
     "exit",
+    "archive",
+    "index",
     "other",
     "withdrawn",
 ];

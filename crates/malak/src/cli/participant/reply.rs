@@ -446,6 +446,12 @@ pub(in crate::cli) fn message_block(
     let sent = header.get("sent_at").and_then(sent_ms);
     let timestamp = output::timestamp(sent, output::now_ms());
     let mut fields = vec![("Sent", timestamp.as_str()), ("Creation", creation)];
+    let caller = header
+        .get("caller")
+        .map(|caller| format!("{caller} (local owner-only launch record)"));
+    if let Some(caller) = &caller {
+        fields.push(("Caller", caller));
+    }
     if grade == Some("link_only") {
         fields.push(("Identity", "Link only"));
     }
@@ -478,7 +484,7 @@ pub(in crate::cli) fn message_block(
         fields.push(("Lost before this message", lost));
     }
     let title = match guest {
-        Some(board) if matches!(channel, "top/leads" | "cos/ramp") => {
+        Some(board) if matches!(channel, "top/leads" | "cos/ramp" | "top/ramp") => {
             format!("{label} from {sender_name} in guest · {board} {channel} #{position}")
         }
         Some(board) => format!("{label} from {sender_name} in guest · {board} #{position}"),

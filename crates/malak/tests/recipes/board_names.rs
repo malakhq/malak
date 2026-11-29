@@ -32,7 +32,11 @@ impl NamedBoard {
             .current_dir(self.fixture.home.path())
             .args(["--board", self.name])
             .args(words);
-        command
+        if words.first() == Some(&"enrol") {
+            owner_actor::command(command, Some(self.name))
+        } else {
+            command
+        }
     }
 
     fn run(&self, words: &[&str]) -> String {
