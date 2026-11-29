@@ -54,9 +54,17 @@ def ensure_guest(config, name, handover, session, defer_reader_grant=False):
             socket, holder, _ = handover_identity(handover)
             if (socket, holder) != (Path(settings["socket_folder"]), participant):
                 raise board.RecipeError(f"use the existing handover for guest {name!r} on this board")
+            claim = active.get("claim")
+            if claim is not None and claim["state"] == "bound":
+                requested = board.malak("recipe", "__session-process", str(session)).stdout
+                requested = json.loads(requested) if requested else {}
+                if not all(requested.get(field) is not None and requested[field] == claim["session"].get(field)
+                           for field in ("pid", "start_time")):
+                    raise board.RecipeError(
+                        f"guest {name!r} is bound to a different session; use malak reissue {participant} explicitly"
+                    )
             if board.channel_status(status, inbox) is None:
                 board.malak("--config", config, "channel", "create", inbox)
-            claim = active.get("claim")
             if claim is not None and claim["state"] in ("released", "ended"):
                 board.malak("--config", config, "reissue", participant,
                             "--fingerprint", active["fingerprint"], "--out", handover,
@@ -133,11 +141,11 @@ def main():
         return
     if args.name is None or args.out is None:
         parser.error("supply NAME --out HANDOVER")
-    proof = caller.authorise(config,args.name,"guest",["malak","recipe","guest",*sys.argv[1:]],org_reader=args.org_reader)
     if args.name == "lead":
         raise board.RecipeError("'lead' is reserved for the lead")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.name):
         raise board.RecipeError(board.PARTICIPANT_NAME_RULE)
+    proof = caller.authorise(config,args.name,"guest",["malak","recipe","guest",*sys.argv[1:]],org_reader=args.org_reader)
     handover = args.out.absolute()
     process = board.current_session() if args.session is None else None
     session = args.session if args.session is not None else process["pid"]

@@ -85,6 +85,13 @@ fn different_session_is_refused() {
     );
 }
 
+fn owner_input(board: &Fixture) -> (std::fs::File, std::fs::File) {
+    use std::io::Write;
+    let (mut master, slave) = terminal::terminal_pair(25, 100);
+    writeln!(master, "{}", super::crate_board_name(&board.config)).unwrap();
+    (master, slave)
+}
+
 fn claim(board: &Fixture, name: &str) -> serde_json::Value {
     board.status()["participants"]
         .as_array()
@@ -139,6 +146,7 @@ fn a_refused_attach_records_the_peer_without_posting_a_message() {
 #[test]
 fn the_current_lead_session_can_release_a_worker_without_a_terminal() {
     let board = Fixture::new();
+    board.bind_own_lead();
     run(&mut board.without_handover(&["recipe", "lead-up"]));
     let (output, handover) = enrol(&board, std::process::id());
     assert!(output.status.success());
@@ -163,8 +171,7 @@ fn the_owner_release_requires_a_terminal_when_the_caller_has_no_lead_session() {
     let (output, _) = enrol(&board, std::process::id());
     assert!(output.status.success());
 
-    let refused = board
-        .without_handover(&["release", "bound"])
+    let refused = super::owner_actor::command(board.without_handover(&["release", "bound"]), None)
         .output()
         .unwrap();
 
@@ -176,7 +183,10 @@ fn the_owner_release_requires_a_terminal_when_the_caller_has_no_lead_session() {
 #[test]
 fn a_lead_claim_refuses_a_different_session() {
     let board = Fixture::new();
+    board.bind_own_lead();
     run(&mut board.without_handover(&["recipe", "lead-up"]));
+    let initial = claim(&board, "lead");
+    assert_eq!(initial["refused"], 0, "{initial}");
 
     let refused = Command::new(std::env::current_exe().unwrap())
         .env("HOME", board.socket.path())
@@ -204,12 +214,12 @@ fn the_owner_can_release_with_typed_terminal_confirmation() {
     let (output, _) = enrol(&board, std::process::id());
     assert!(output.status.success());
     let (master, slave) = terminal::terminal_pair(25, 100);
-    let mut child = board
-        .without_handover(&["release", "bound"])
-        .stdin(slave.try_clone().unwrap())
-        .stderr(slave)
-        .spawn()
-        .unwrap();
+    let mut child =
+        super::owner_actor::command(board.without_handover(&["release", "bound"]), None)
+            .stdin(slave.try_clone().unwrap())
+            .stderr(slave)
+            .spawn()
+            .unwrap();
     let mut terminal = terminal::TerminalOutput::new(master);
     terminal.wait_for("Type bound to release");
     terminal.press(b"bound\n");
@@ -302,12 +312,15 @@ fn issued_events(claim: &serde_json::Value) -> usize {
 #[test]
 fn lead_up_refuses_a_lead_held_by_another_live_session() {
     let board = Fixture::new();
+    board.bind_own_lead();
     run(&mut board.without_handover(&["recipe", "lead-up"]));
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     bind_lead_to(&board, other.id());
 
+    let (_owner, stdin) = owner_input(&board);
     let refused = board
         .without_handover(&["recipe", "lead-up"])
+        .stdin(stdin)
         .output()
         .unwrap();
     other.kill().unwrap();
@@ -327,12 +340,16 @@ fn lead_up_refuses_a_lead_held_by_another_live_session() {
 #[test]
 fn lead_up_takeover_rebinds_a_live_lead_and_records_it() {
     let board = Fixture::new();
+    board.bind_own_lead();
     run(&mut board.without_handover(&["recipe", "lead-up"]));
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     bind_lead_to(&board, other.id());
     let before = issued_events(&lead_claim(&board));
 
-    run(&mut board.without_handover(&["recipe", "lead-up", "--takeover"]));
+    let (_owner, stdin) = owner_input(&board);
+    run(board
+        .without_handover(&["recipe", "lead-up", "--takeover"])
+        .stdin(stdin));
     other.kill().unwrap();
     other.wait().unwrap();
 
@@ -345,6 +362,7 @@ fn lead_up_takeover_rebinds_a_live_lead_and_records_it() {
 #[test]
 fn lead_up_proceeds_when_the_claimed_session_has_ended() {
     let mut board = Fixture::new();
+    board.bind_own_lead();
     run(&mut board.without_handover(&["recipe", "lead-up"]));
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     bind_lead_to(&board, other.id());
@@ -353,7 +371,8 @@ fn lead_up_proceeds_when_the_claimed_session_has_ended() {
     board.restart();
     assert_eq!(lead_claim(&board)["state"], "ended");
 
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    let (_owner, stdin) = owner_input(&board);
+    run(board.without_handover(&["recipe", "lead-up"]).stdin(stdin));
 
     assert_eq!(lead_claim(&board)["state"], "bound");
     assert_ne!(lead_claim(&board)["session"]["pid"], other.id());
@@ -362,6 +381,7 @@ fn lead_up_proceeds_when_the_claimed_session_has_ended() {
 #[test]
 fn lead_up_from_the_holding_session_changes_nothing() {
     let board = Fixture::new();
+    board.bind_own_lead();
     run(&mut board.without_handover(&["recipe", "lead-up"]));
     let before = issued_events(&lead_claim(&board));
     let key = std::fs::read(board.lead()).unwrap();

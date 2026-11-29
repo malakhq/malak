@@ -11,8 +11,9 @@ fn helper() -> &'static PathBuf {
     HELPER.get_or_init(|| {
         let test = std::env::current_exe().unwrap();
         let binary = test.parent().unwrap().join(format!(
-            "malak-test-owner-{}",
-            test.file_name().unwrap().to_string_lossy()
+            "malak-test-owner-{}-{}",
+            test.file_name().unwrap().to_string_lossy(),
+            std::process::id()
         ));
         let mut compile = Command::new("cc");
         compile
@@ -57,10 +58,36 @@ pub(super) fn command(original: Command, confirmation: Option<&str>) -> Command 
     }
     command
         .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_CALLER_ACTION")
         .env_remove("MALAK_CALLER_PERMIT")
         .env_remove("MALAK_CALLER_PERMITS")
+        .env_remove("MALAK_CALLER_RUN")
+        .env_remove("MALAK_OWNER_LAUNCH_TOKEN")
         .env_remove("MALAK_RECIPE_CALLER");
     command
+}
+
+#[allow(dead_code)] // Only inventory fixtures need several board confirmations.
+pub(super) fn board_plan(original: Command) -> Command {
+    let command = command(original, None);
+    let arguments = command
+        .get_args()
+        .map(|word| word.to_owned())
+        .collect::<Vec<_>>();
+    let program = command.get_program().to_owned();
+    let mut planned = Command::new(program);
+    planned.arg("--confirm-board-plan").args(arguments);
+    if let Some(cwd) = command.get_current_dir() {
+        planned.current_dir(cwd);
+    }
+    for (key, value) in command.get_envs() {
+        if let Some(value) = value {
+            planned.env(key, value);
+        } else {
+            planned.env_remove(key);
+        }
+    }
+    planned
 }
 
 #[cfg(test)]

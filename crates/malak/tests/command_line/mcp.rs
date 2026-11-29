@@ -408,7 +408,7 @@ const ENDED_NOTICE: &str = "builder's session ended. Its handover is unclaimed. 
 Check its claim history, then re-issue the handover.";
 
 #[test]
-fn a_repeated_ended_session_notice_is_returned_once_per_server_process() {
+fn distinct_ordinary_notice_text_is_returned_without_reissue_or_suppression() {
     let board = Fixture::new();
     let (_, peer) = board.enrol("peer");
     let send_notice = || {
@@ -429,7 +429,100 @@ fn a_repeated_ended_session_notice_is_returned_once_per_server_process() {
     });
 
     assert_eq!(messages_of(&first).len(), 1);
-    assert!(messages_of(&second).is_empty(), "{}", second.text());
+    assert_eq!(messages_of(&second).len(), 1, "{}", second.text());
+    for reply in [&first, &second] {
+        assert!(messages_of(reply)[0].get("reissue").is_none());
+    }
+}
+
+#[test]
+fn real_ended_notices_use_claim_identity_and_cannot_be_hidden_by_peer_text() {
+    let board = Fixture::new();
+    let (_, peer) = board.enrol("peer");
+    let handover = board.socket.path().join("builder");
+    let mut process = super::board_child::BoardChild::spawn(Command::new("sleep").arg("120"));
+    run(board
+        .without_handover(&[
+            "enrol",
+            "builder",
+            "--session",
+            &process.id().to_string(),
+            "--out",
+        ])
+        .arg(&handover));
+    run(Command::new(MALAK)
+        .env("HOME", board.socket.path())
+        .env("MALAK_HANDOVER", &peer)
+        .arg("--config")
+        .arg(&board.config)
+        .args(["send", "--kind", "report", "lead", ENDED_NOTICE]));
+    runtime().block_on(async {
+        let mut seat = Seat::take(&board, &board.lead()).await;
+        let ordinary = seat.ok("inbox", json!({})).await;
+        assert!(
+            messages_of(&ordinary)
+                .iter()
+                .any(|message| message["body"] == ENDED_NOTICE && message.get("reissue").is_none())
+        );
+        process.kill().unwrap();
+        process.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let first = loop {
+            let reply = seat.ok("inbox", json!({"wait":1})).await;
+            if let Some(notice) = messages_of(&reply)
+                .iter()
+                .find(|message| message.get("reissue").is_some())
+            {
+                break notice.clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no genuine ended notice"
+            );
+        };
+        assert!(
+            first["reissue"]
+                .as_str()
+                .unwrap()
+                .contains("worker-start builder")
+        );
+        let repeated = seat.ok("inbox", json!({})).await;
+        assert!(
+            messages_of(&repeated)
+                .iter()
+                .all(|message| message.get("reissue").is_none())
+        );
+        let mut next = super::board_child::BoardChild::spawn(Command::new("sleep").arg("120"));
+        run(board
+            .without_handover(&[
+                "reissue",
+                "builder",
+                "--grant",
+                "lead:send",
+                "--session",
+                &next.id().to_string(),
+                "--out",
+            ])
+            .arg(&handover));
+        next.kill().unwrap();
+        next.wait().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let second = loop {
+            let reply = seat.ok("inbox", json!({"wait":1})).await;
+            if let Some(notice) = messages_of(&reply)
+                .iter()
+                .find(|message| message.get("reissue").is_some())
+            {
+                break notice.clone();
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "new claim notice was suppressed"
+            );
+        };
+        assert_eq!(first["body"], second["body"]);
+        assert_ne!(first["position"], second["position"]);
+    });
 }
 
 #[test]
@@ -1348,6 +1441,8 @@ fn a_server_started_before_the_board_exists_returns_the_lead_up_step_then_works(
         let mut command = Command::new(MALAK);
         command
             .env("HOME", home.path())
+            .env("MALAK_BOARD_HOME", home.path().join(".malak"))
+            .env("XDG_CONFIG_HOME", home.path().join(".config"))
             .env_remove("MALAK_HANDOVER")
             .args(words);
         command
@@ -1358,7 +1453,9 @@ fn a_server_started_before_the_board_exists_returns_the_lead_up_step_then_works(
         let names = seat.tool_names().await;
         let early = seat.call("inbox", json!({})).await;
         let early = (early.failed(), early.text().to_owned());
-        run(&mut malak(&["recipe", "lead-up", "later"]));
+        let (mut input, terminal) = super::terminal::terminal_pair(32, 180);
+        input.write_all(b"later\n").unwrap();
+        run(malak(&["recipe", "lead-up", "later"]).stdin(terminal));
         // Opt in to the ordering that made the original test flaky: publish
         // the claim notice before the server's next inbox call.
         if std::env::var_os("MALAK_TEST_WAIT_FOR_CLAIM_NOTICE").is_some() {

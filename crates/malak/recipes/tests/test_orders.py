@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from board_data import RecipeError, order_ends_ms, order_mark
 
 
-def record(text, sender="lead", grade="proven"):
-    return {"sender": sender, "grade": grade, "body": list(text.encode()),
+def record(text, sender="lead", grade="proven", kind="note"):
+    return {"sender": sender, "grade": grade, "kind": kind, "body": list(text.encode()),
             "sent_at": [100, 123_000_000], "creation": "created"}
 
 
@@ -45,6 +45,13 @@ class OrderTests(unittest.TestCase):
         with patch("board_data.get_message", return_value=record("Scope", grade="link_only")):
             with self.assertRaisesRegex(RecipeError, "no order"):
                 order_mark(None, "2")
+
+    def test_another_kind_is_not_an_order(self):
+        for kind in ("task", "report", None):
+            with self.subTest(kind=kind), \
+                 patch("board_data.get_message", return_value=record("Scope", kind=kind)):
+                with self.assertRaisesRegex(RecipeError, "no order"):
+                    order_mark(None, "2")
 
 
 if __name__ == "__main__":

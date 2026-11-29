@@ -12,6 +12,8 @@ use std::process::{Command, Output, Stdio};
 #[path = "fixtures/board_home.rs"]
 mod board_home;
 use board_home::BoardHome;
+#[path = "fixtures/owner_actor.rs"]
+mod owner_actor;
 
 const MALAK: &str = env!("CARGO_BIN_EXE_malak");
 
@@ -48,7 +50,35 @@ impl Board {
         )
         .unwrap();
         let board = Self { home, config };
+        stdout(board.owner(&["board", "start", "--detach"]));
+        let session: Value = serde_json::from_str(&stdout(
+            board
+                .command(&["recipe", "__session-process"])
+                .env_remove("MALAK_HANDOVER")
+                .output()
+                .unwrap(),
+        ))
+        .unwrap();
+        stdout(board.owner(&[
+            "rekey",
+            "lead",
+            "--session",
+            &session["pid"].to_string(),
+            "--out",
+            board.lead_handover().to_str().unwrap(),
+        ]));
         stdout(board.recipe("lead-up", &["--config", board.config.to_str().unwrap()]));
+        // Remove only setup mail before the trace scenario starts.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !board
+            .lead(&["read", "--json", "lead"])
+            .contains("malak:claim-lead-")
+        {
+            assert!(std::time::Instant::now() < deadline, "fixture lead notice");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        board.lead(&["channel", "remove", "lead"]);
+        board.lead(&["channel", "create", "lead"]);
         board
     }
 
@@ -61,11 +91,13 @@ impl Board {
         let malak = Path::new(MALAK).parent().unwrap().to_path_buf();
         let path = env::var_os("PATH").unwrap();
         let path = env::join_paths([malak, recipes].into_iter().chain(env::split_paths(&path)));
-        let mut command = Command::new(name);
+        let mut command = Command::new(MALAK);
         command
+            .args(["recipe", name])
             .args(args)
             .env("PATH", path.unwrap())
             .env("HOME", self.home.path())
+            .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
             .env("MALAK_HANDOVER", self.lead_handover());
         command
     }
@@ -81,15 +113,30 @@ impl Board {
     }
 
     /// Run the command line as a participant; `None` is the lead.
-    fn run(&self, handover: Option<&Path>, words: &[&str]) -> Output {
-        let lead = self.lead_handover();
-        Command::new(MALAK)
+    fn command(&self, words: &[&str]) -> Command {
+        let mut command = Command::new(MALAK);
+        command
             .arg("--config")
             .arg(&self.config)
             .args(words)
-            .env("MALAK_HANDOVER", handover.unwrap_or(&lead))
+            .env("HOME", self.home.path())
+            .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
+            .env("MALAK_HANDOVER", self.lead_handover());
+        command
+    }
+
+    fn owner(&self, words: &[&str]) -> Output {
+        owner_actor::command(self.command(words), Some("trace"))
             .output()
             .unwrap()
+    }
+
+    fn run(&self, handover: Option<&Path>, words: &[&str]) -> Output {
+        let mut command = self.command(words);
+        if let Some(handover) = handover {
+            command.env("MALAK_HANDOVER", handover);
+        }
+        command.output().unwrap()
     }
 
     fn lead(&self, words: &[&str]) -> String {

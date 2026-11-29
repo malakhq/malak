@@ -18,7 +18,7 @@ if Path(sys.argv[0]).name == "worker.py" and sys.argv[1:2] == ["worker-start"]:
 
         def observe(*words, **kwargs):
             nonlocal read_note
-            if read_note and words[2:4] == ("board", "status"):
+            if read_note and words[2:4] == ("recipe", "__board-status"):
                 Path("resume-note-checked").touch()
                 read_note = False
             result = real_malak(*words, **kwargs)

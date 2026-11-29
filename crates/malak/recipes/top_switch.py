@@ -104,7 +104,7 @@ def rekey(config, state):
     save(config, state)
 
 
-def switch(config, name, expected):
+def switch(config, name, expected, new_handover=None):
     state = None
     try:
         with org_state.locked(config) as roster:
@@ -133,7 +133,7 @@ def switch(config, name, expected):
                     raise board.RecipeError("candidate worker seat was revoked")
                 state = {"candidate": candidate, "expect_lead": expected,
                          "old_session": (current.get("claim") or {}).get("session"),
-                         "new_handover": str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.handover"),
+                         "new_handover": new_handover or str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.handover"),
                          "new_fingerprint": None, "step": "rekey", "completed_boards": [], "completed_board_ids": []}
                 save(config, state)
             if state["step"] != "rekey":

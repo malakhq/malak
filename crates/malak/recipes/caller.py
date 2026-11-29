@@ -19,6 +19,26 @@ import recipe_output as out
 _AUTHORISED = {}
 
 
+def child_action(config, operation, participant="board", parameters=None):
+    return {"config": str(Path(config).absolute()), "operation": operation,
+            "participant": participant, "parameters": parameters}
+
+
+def reader_actions(top, roster, roles=None, channels=True):
+    """Exact existing seats to retire and stock helper channels to create."""
+    actions = []
+    targets = [Path(top), *(org_state.config_for(lead) for lead in roster["leads"].values() if lead["active"])]
+    if channels:
+        for target in dict.fromkeys(targets):
+            for channel in (("rail", "briefs", "calls", "top/leads", "cos/ramp", "top/ramp") if target == Path(top) else ("rail", "briefs", "calls")):
+                actions.append(child_action(target, "channel create", channel))
+    for role, seats in roster.get("seats", {}).items():
+        if roles is None or role in roles:
+            for seat in seats:
+                actions.append(child_action(org_state.config_for(seat), "revoke", seat["id"]))
+    return actions
+
+
 def private_folder(config):
     path = Path(board_settings(Path(config))["state"]) / "launches"
     path.mkdir(mode=0o700, exist_ok=True)
@@ -49,9 +69,9 @@ def attempts(config, name):
         return []
 
 
-def notices(config, participant, caller, previous=None):
+def notices(config, participant, caller, previous=None, handover=None):
     values = dict((previous or {}).get("caller_notices", {}))
-    person = next(p for p in board.board_status(config)["participants"] if p["id"] == participant)
+    person = next(p for p in board.board_status(config, handover=handover)["participants"] if p["id"] == participant)
     issued = [event["at_ms"] for event in (person.get("claim") or {}).get("history", []) if event["event"] == "issued"]
     if issued:
         values[f"claim-{participant}-{max(issued)}-accepted"] = caller
@@ -59,7 +79,7 @@ def notices(config, participant, caller, previous=None):
     return values
 
 
-def authorise(config, name, recipe, command, org_reader=False, owner=False, confirmation=None, prompt=None, plan=None, top=False, planned_root=None):
+def authorise(config, name, recipe, command, org_reader=False, owner=False, confirmation=None, prompt=None, plan=None, top=False, planned_root=None, actions=None, create_board=None, additional_grants=()):
     config = Path(config).absolute()
     key = str(config)
     if key in _AUTHORISED:
@@ -73,13 +93,15 @@ def authorise(config, name, recipe, command, org_reader=False, owner=False, conf
         if proof.get("config") != key or proof.get("name") != name or proof.get("recipe") != recipe:
             raise board.RecipeError("caller preflight does not match this registration")
         _AUTHORISED[key] = proof
+        if proof.get("permits"):
+            os.environ["MALAK_CALLER_PERMITS"]=json.dumps(proof["permits"])
         if permit:=proof.get("permits",{}).get("registration"):
             os.environ["MALAK_CALLER_PERMIT"]=permit
         return proof
     request={"operation":recipe,"name":name,"owner":owner,"top":top,"reader":org_reader,
              "confirmation":confirmation or board_name(config),"prompt":prompt or f"Type {board_name(config)} to start {name}: ","command":command,
-             "plan":plan if plan is not None else ([] if org_reader else [{"role":"registration","boards":[key],"name":name,"reader":recipe=="guest"}]),
-             "planned_root":str(Path(planned_root).absolute()) if planned_root else None}
+             "plan":plan if plan is not None else ([] if org_reader else [{"role":"registration","boards":[key],"name":name,"reader":recipe=="guest","additional_grants":list(additional_grants)}]),
+             "planned_root":str(Path(planned_root).absolute()) if planned_root else None,"actions":actions or [],"create_board":create_board}
     # This child inherits the terminal; subprocess.run's captured stdin would
     # otherwise turn an owner confirmation into non-interactive input.
     import subprocess

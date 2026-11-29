@@ -22,7 +22,7 @@ import adapters
 import recipe_output as out
 from recipe_board import (
     LEAD_WATCHER_CONSEQUENCE, board_config, board_entries, board_identity, board_id, board_name,
-    board_selector, config_for_socket, lead_watcher_command,
+    board_selector, config_for_socket, handover_identity, lead_watcher_command,
 )
 
 QUESTIONS_CHANNEL = "questions"
@@ -104,8 +104,8 @@ def board_state(source):
     return board_state_from(tomllib.load(source))
 
 
-def board_status(config, *, check=True):
-    result = malak("--config", config, "board", "status", "--json", check=check)
+def board_status(config, *, check=True, handover=None):
+    result = malak("--config", config, "recipe", "__board-status", check=check, handover=handover)
     return None if result.returncode else json.loads(result.stdout)
 
 
@@ -123,23 +123,8 @@ def check_board(config, handover):
 def start_board(config):
     if board_status(config, check=False) is not None:
         return
-    with tempfile.TemporaryFile() as errors:
-        child = subprocess.Popen(
-            [MALAK_EXE, "--config", config, "board", "start"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
-            start_new_session=True,
-        )
-        with child.stdout:
-            readable, _, _ = select.select([child.stdout], [], [], 15)
-            if readable and child.stdout.readline() == b"ready\n":
-                return
-        if child.poll() is None:
-            child.terminate()
-        child.wait()
-        if board_status(config, check=False) is not None:
-            return
-        errors.seek(0)
-        raise RecipeError(errors.read().decode(errors="replace").strip() or "board missed readiness")
+    # Native detach carries the already-checked action into its startup child.
+    malak("--config", config, "board", "start", "--detach")
 
 
 def probe(config, handover):
@@ -312,6 +297,8 @@ def bind_lead_session(config, handover, session, takeover):
 
 
 def prepare_board(config, parent, takeover=False):
+    import caller
+    proof = caller.authorise(config,"lead","lead-up",["malak","recipe","lead-up",*( ["--takeover"] if takeover else [])],plan=[],create_board=config.parent.name if not config.exists() else None)
     # Lock the directory so replacing the config keeps starts serialized.
     directory = os.open(config.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -328,7 +315,8 @@ def prepare_board(config, parent, takeover=False):
                 elif board["parent"] != parent:
                     raise RecipeError(f"board already names parent {board['parent']!r}")
             try:
-                start_board(config)
+                if proof["authority"] != "bound lead":
+                    start_board(config)
             except (RecipeError, OSError, ValueError) as error:
                 raise RecipeError(f"board startup failed: {error}") from error
             bind_lead(config, handover, takeover)
@@ -347,7 +335,7 @@ def lead_up(config, parent_config=None, takeover=False):
     name = board_name(config)
     parent = board_name(parent_config) if parent_config is not None else None
     manager = parent_manager(parent_config, parent) if parent_config is not None else None
-    if parent_config is None and (selected := os.environ.get("MALAK_HANDOVER")):
+    if config.exists() and parent_config is None and (selected := os.environ.get("MALAK_HANDOVER")):
         with config.open("rb") as source:
             default_handover = board_state(source) / "lead.handover"
         if Path(selected).resolve() != default_handover.resolve():
@@ -428,6 +416,9 @@ def parent_manager(parent_config, parent_name):
     if not manager:
         raise RecipeError(f"Pass --id with the manager's participant ID on {parent_name!r}. {enrollment}")
 
+    # Validate this public input before a scoped metadata request can refuse it.
+    if handover_identity(handover)[2] != board_id(parent_config):
+        raise RecipeError("parent handover does not match the selected board")
     status = board_status(parent_config)
     if not any(
         person["id"] == manager and manager != "lead" and not person["revoked"]
@@ -737,7 +728,7 @@ def order_ends_ms(order):
 def order_mark(config, position):
     use_board(config)
     order = get_message(ORDERS_CHANNEL, position)
-    if order["sender"] != "lead" or order.get("grade") != "proven":
+    if order["sender"] != "lead" or order.get("grade") != "proven" or order.get("kind") != "note":
         raise RecipeError(f"no order at {ORDERS_CHANNEL} #{position}")
     if order_ends_ms(order) <= time.time_ns() // 1_000_000:
         raise RecipeError(f"order #{position} has ended; leave the question open for the owner")
@@ -839,7 +830,7 @@ def wait_task(config, handover, worker_id, cursor, cancelled=lambda: False):
     seen_creation, seen_position, _ = cursor.split(":", 2)
     seen_position = int(seen_position)
     while not cancelled():
-        status = board_status(config)
+        status = board_status(config, handover=handover)
         channel = channel_status(status, inbox)
         if channel is None or channel["stopped"]:
             raise RecipeError(f"cannot watch inbox {inbox}")

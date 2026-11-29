@@ -60,7 +60,9 @@ pub(super) fn detach(
     lead_handover: Option<PathBuf>,
     lead_account: Option<String>,
     wait: Wait,
+    caller: &serde_json::Value,
 ) -> Result<(), Error> {
+    let _cleanup = super::caller_policy::account::Cleanup(Some(config_path.into()));
     let log = config.state.join(LOG_FILE);
     let deadline = Instant::now() + wait.limit;
     if wait_for_existing_board(&config, deadline, &log)? {
@@ -87,6 +89,16 @@ pub(super) fn detach(
     if let Some(account) = &lead_account {
         command.arg("--lead-account").arg(account);
     }
+    let permits = super::caller_policy::start_child(
+        config_path,
+        caller,
+        serde_json::json!({"lead_handover":lead_handover,"lead_account":lead_account}),
+    )?;
+    command.env(
+        "MALAK_CALLER_PERMITS",
+        serde_json::to_string(&permits).map_err(|error| io_error(error.into()))?,
+    );
+    command.env_remove("MALAK_CALLER_ACTION");
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -106,6 +118,15 @@ pub(super) fn detach(
             }
         })
         .map_err(io_error)?;
+    // A zero readiness wait still completes the permission handoff. Once the
+    // native child has consumed its exact action it may finish startup after
+    // this short-lived parent exits; an unconsumed permit cannot outlive it.
+    while !super::caller_policy::startup_consumed(&permits)? {
+        if child.try_wait().map_err(io_error)?.is_some() {
+            break;
+        }
+        thread::sleep(STARTUP_POLL);
+    }
     let mut readiness_closed = false;
     wait_until_ready(
         |pause| {
@@ -122,7 +143,7 @@ pub(super) fn detach(
                     }
                 }
             };
-            (ready, child.try_wait())
+            (ready && Instant::now() <= deadline, child.try_wait())
         },
         &log,
         &output,

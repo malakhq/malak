@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs::{File, TryLockError};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,15 +70,19 @@ fn executable() -> Option<&'static (File, String)> {
         .as_ref()
 }
 
-fn digest(mut file: &File) -> io::Result<String> {
+fn digest(file: &File) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 32 * 1024];
+    let mut offset = 0;
     loop {
-        let read = file.read(&mut buffer)?;
+        // Version comparisons can precede startup in the same process. Keep
+        // the executable descriptor reusable when publishing its build ID.
+        let read = file.read_at(&mut buffer, offset)?;
         if read == 0 {
             break;
         }
         hash.update(&buffer[..read]);
+        offset += read as u64;
     }
     let mut build = String::with_capacity(64);
     for byte in hash.finalize() {

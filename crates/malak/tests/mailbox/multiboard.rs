@@ -231,11 +231,10 @@ fn a_running_board_on_another_build_shows_the_restart_note() {
     let home = Home::new();
     home.register(&active);
     home.register(&older);
-    fs::write(
-        older.root.path().join("d/o/version"),
-        format!("{} 0.0.1\n", older.process.id()),
-    )
-    .unwrap();
+    let record = older.root.path().join("d/o/version");
+    let current = fs::read_to_string(&record).unwrap();
+    let serving_pid = current.split_whitespace().next().unwrap();
+    fs::write(record, format!("{serving_pid} 0.0.1\n")).unwrap();
 
     let (_mailbox, mut terminal) = home.terminal(80);
 

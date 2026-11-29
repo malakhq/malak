@@ -17,9 +17,28 @@ impl Home {
         command
             .args(words)
             .env("HOME", self.0.path())
+            .env("MALAK_BOARD_HOME", self.0.path().join(".malak"))
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("MALAK_HANDOVER");
-        command
+        if words.contains(&"board") {
+            owner_actor::board_plan(command)
+        } else if matches!(
+            words.first(),
+            Some(
+                &"channel"
+                    | &"trim"
+                    | &"enrol"
+                    | &"grant"
+                    | &"rekey"
+                    | &"revoke"
+                    | &"recover"
+                    | &"tail"
+            )
+        ) {
+            owner_actor::command(command, Some("default"))
+        } else {
+            command
+        }
     }
 
     fn output(&self, words: &[&str]) -> std::process::Output {

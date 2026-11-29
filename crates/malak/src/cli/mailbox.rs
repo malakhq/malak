@@ -429,20 +429,26 @@ fn live_status(
     }
 }
 
-pub(super) fn board_counts(client: &mut owner_commands::Client) -> Result<(usize, u64), Error> {
-    let status = status(client, false)?;
+pub(super) fn board_counts(reply: serde_json::Value) -> Result<(usize, Option<u64>), Error> {
+    let status = decode_status(reply, false)?;
     let participants = status
         .participants
         .iter()
         .filter(|person| !person.revoked)
         .count();
     let waiting = status
-        .channels
+        .participants
         .iter()
-        .find(|channel| channel.name == "lead")
-        .map_or(0, |channel| {
-            let due = channel.due_positions("lead");
-            due.end.saturating_sub(due.start)
+        .any(|person| person.id == "lead")
+        .then(|| {
+            status
+                .channels
+                .iter()
+                .find(|channel| channel.name == "lead")
+                .map_or(0, |channel| {
+                    let due = channel.due_positions("lead");
+                    due.end.saturating_sub(due.start)
+                })
         });
     Ok((participants, waiting))
 }

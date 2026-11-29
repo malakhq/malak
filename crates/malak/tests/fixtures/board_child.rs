@@ -50,6 +50,7 @@ impl BoardChild {
         assert_eq!(line.as_deref(), Some("ready"));
     }
 
+    #[allow(dead_code)] // Some importing fixtures only need group cleanup.
     pub(super) fn id(&self) -> u32 {
         self.child.id()
     }

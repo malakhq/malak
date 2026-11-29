@@ -186,7 +186,9 @@ Run `malak upgrade` to install the latest `vX.Y.Z` release tag with Cargo.
 Use `--version X.Y.Z` to select a release or `--path DIR` to build from a
 local Malak checkout. Use `--dry-run` to preview the source, connected
 workers, board restarts and upgrade notice. Run the upgrade without
-`--dry-run` to apply it immediately. Downgrades require `--force`.
+`--dry-run` to apply it. Downgrades require `--force`. Upgrade requires an
+unseated owner. With no running boards it needs no prompt; while any board is
+running the owner must type `upgrade` at a terminal. `--yes` grants no authority.
 
 Upgrade refreshes the skill and reminders previously installed by
 `malak recipe agents` and restarts the boards that were running with their
@@ -209,18 +211,21 @@ remove the installed agent integration. Uninstall looks for Cargo in the
 binary's install root first, then on `PATH`. After Cargo removes the binary,
 uninstall removes symlinks on `PATH` that pointed to it. If the binary or a
 symlink needs manual removal, the last line gives the exact `rm` command.
-On a terminal, confirm uninstall, then choose whether to delete the listed
-board data. The default keeps the data.
+At a terminal, choose whether to delete the listed board data, review the plan,
+then type `uninstall`. The default keeps the data. A seated caller is refused.
 Uninstall shows each board's configuration, state and socket folders, with
 counts for worker handovers and demo workspaces. The deletion preview lists
 the roots to be removed and the exact paths that stay, with reasons. A
-matching handover selected by `MALAK_HANDOVER` outside the board folders
-appears in the keep list. Find other handovers written with `--out` by hand.
+handover written outside the board folders remains there. Find handovers written
+with `--out` by hand; selecting a Seat through `MALAK_HANDOVER` cannot authorise
+uninstall.
 
-Without a terminal, run `malak uninstall --yes` to keep the data or
-`malak uninstall --yes --delete-data` to delete it. Add `--dry-run` to preview
-the actions without confirmation or changes. Add `--verbose` to see individual
-handovers and managed paths.
+Uninstall, including `--dry-run`, requires typed terminal confirmation. `--yes`
+remains accepted for compatibility and grants no authority. Use `--delete-data`
+to include data deletion, and `--verbose` to see individual handovers and managed
+paths. Board starts with existing state and stops of running boards also require
+typed terminal owner confirmation. A brand-new board with no state starts
+without a prompt for an unseated owner.
 
 ## Hooks
 

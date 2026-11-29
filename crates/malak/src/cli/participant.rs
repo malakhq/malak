@@ -1198,7 +1198,7 @@ pub(super) fn preview_handover(config: Option<PathBuf>) -> Result<HandoverFile, 
     Ok(handover)
 }
 
-fn handover_path(config: Option<PathBuf>) -> Result<PathBuf, Error> {
+pub(super) fn handover_path(config: Option<PathBuf>) -> Result<PathBuf, Error> {
     if let Some(path) = std::env::var_os("MALAK_HANDOVER") {
         return found(
             path.into(),

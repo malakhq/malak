@@ -592,7 +592,17 @@ impl Args {
                         verbose,
                     },
             } if detach => {
+                let parameters =
+                    serde_json::json!({"lead_handover":lead_handover,"lead_account":lead_account});
+                let proof = caller_policy::command_with(
+                    self.config.clone(),
+                    "board start",
+                    "board",
+                    caller_policy::Scope::OwnerOnly,
+                    parameters.clone(),
+                )?;
                 let (config, path) = board_for_start(self.config)?;
+                caller_policy::reserve_start(&config, &proof)?;
                 board::detach(
                     &path,
                     config,
@@ -602,6 +612,7 @@ impl Args {
                         limit: std::time::Duration::from_secs(wait),
                         verbose,
                     },
+                    &proof.caller,
                 )
             }
             Command::Board {
@@ -612,12 +623,26 @@ impl Args {
                         ..
                     },
             } => {
+                let proof = caller_policy::command_with(
+                    self.config.clone(),
+                    "board start",
+                    "board",
+                    caller_policy::Scope::OwnerOnly,
+                    serde_json::json!({"lead_handover":lead_handover,"lead_account":lead_account}),
+                )?;
                 let (config, _) = board_for_start(self.config)?;
+                caller_policy::reserve_start(&config, &proof)?;
                 board::start(config, lead_handover, lead_account)
             }
             Command::Board {
                 command: Board::Status { target, json },
             } => {
+                caller_policy::command(
+                    self.config.clone(),
+                    "board status",
+                    target.as_deref().unwrap_or("board"),
+                    caller_policy::Scope::OwnBoardAndSubs,
+                )?;
                 let (mut client, version) = owner_with_version(self.config)?;
                 owner_commands::show_status(&mut client, &version, target.as_deref(), json)
             }
@@ -635,6 +660,17 @@ impl Args {
                 session,
                 out,
             } => {
+                caller_policy::command_with(
+                    self.config.clone(),
+                    "rekey",
+                    id.as_str(),
+                    if id.is_lead() {
+                        caller_policy::Scope::OwnerOnly
+                    } else {
+                        caller_policy::Scope::OwnBoardAndSubs
+                    },
+                    serde_json::json!({"fingerprint":fingerprint,"out":std::path::absolute(&out).map_err(config::io_error)?,"session":session}),
+                )?;
                 let mut activation =
                     org::activation::Guard::begin(self.config.clone(), Some(&id), false)?;
                 if let Some(activation) = activation.as_mut() {
@@ -643,7 +679,21 @@ impl Args {
                 owner_commands::rekey(&mut owner(self.config)?, &id, fingerprint, &out, session)
             }
             Command::Release { target } => {
-                owner_commands::release(&mut owner(self.config)?, &target)
+                let auth = caller_policy::command(
+                    self.config.clone(),
+                    "release",
+                    &target,
+                    if target == "lead" {
+                        caller_policy::Scope::OwnerOnly
+                    } else {
+                        caller_policy::Scope::OwnBoardAndSubs
+                    },
+                )?;
+                owner_commands::release(
+                    &mut owner(self.config)?,
+                    &target,
+                    auth.authority == "owner terminal",
+                )
             }
             Command::Reissue {
                 target,
@@ -705,10 +755,38 @@ impl Args {
                 if let Some(activation) = activation.as_mut() {
                     activation.record(&id, true)?;
                 }
-                owner_commands::reissue(&mut client, &id, fingerprint, &grant, &out, session, json)
+                owner_commands::reissue(
+                    &mut client,
+                    &id,
+                    fingerprint,
+                    &grant,
+                    &out,
+                    session,
+                    json,
+                )?;
+                caller_policy::finish_registration(&request.config, &id)?;
+                Ok(())
             }
-            Command::Revoke { target } => owner_commands::revoke(&mut owner(self.config)?, &target),
+            Command::Revoke { target } => {
+                caller_policy::command(
+                    self.config.clone(),
+                    "revoke",
+                    &target,
+                    caller_policy::Scope::OwnBoardAndSubs,
+                )?;
+                owner_commands::revoke(&mut owner(self.config)?, &target)
+            }
             Command::Channel { command } => {
+                let (operation, target) = match &command {
+                    Channel::Create { channel } => ("channel create", channel.as_str()),
+                    Channel::Remove { channel, .. } => ("channel remove", channel.as_str()),
+                };
+                caller_policy::command(
+                    self.config.clone(),
+                    operation,
+                    target,
+                    caller_policy::Scope::OwnBoardAndSubs,
+                )?;
                 owner_commands::channel(&mut owner(self.config)?, command)
             }
             Command::Trim {
@@ -716,6 +794,13 @@ impl Args {
                 position,
                 creation,
             } => {
+                caller_policy::command_with(
+                    self.config.clone(),
+                    "trim",
+                    channel.as_str(),
+                    caller_policy::Scope::OwnBoardAndSubs,
+                    serde_json::json!({"position":position,"creation":creation.as_ref().map(ToString::to_string)}),
+                )?;
                 if channel.as_str() == "briefs" {
                     return Err(Error::refused(
                         "briefs are never trimmed; supersede or withdraw a brief instead",
@@ -724,6 +809,12 @@ impl Args {
                 owner_commands::trim(&mut owner(self.config)?, &channel, position, creation)
             }
             Command::Tail { channel, json } => {
+                caller_policy::command(
+                    self.config.clone(),
+                    "tail",
+                    channel.as_ref().map_or("board", |channel| channel.as_str()),
+                    caller_policy::Scope::OwnBoardAndSubs,
+                )?;
                 owner_commands::tail(&mut owner(self.config)?, channel.as_ref(), json)
             }
             Command::Mailbox {
@@ -851,6 +942,7 @@ impl Args {
                 } else {
                     client.enrol_with_session(&name, &grant, path, account, only_user, session)?
                 };
+                caller_policy::finish_registration(&request.config, &id)?;
                 if let Some(activation) = activation.as_mut()
                     && let Err(error) = activation.record(&id, false)
                 {
@@ -892,6 +984,17 @@ impl Args {
             }
             Command::Grant { id, grants } => {
                 let grant = grant(&grants)?;
+                caller_policy::command_with(
+                    self.config.clone(),
+                    "grant",
+                    id.as_str(),
+                    if id.is_lead() {
+                        caller_policy::Scope::OwnerOnly
+                    } else {
+                        caller_policy::Scope::OwnBoardAndSubs
+                    },
+                    caller_policy::grant_parameters(&grant),
+                )?;
                 let mut client = owner(self.config.clone())?;
                 reader_seats::check_grant(self.config.clone(), &mut client, &id, &grant)?;
                 if !caller_policy::reader_grant(self.config.clone(), &id, &grant)? {
@@ -921,6 +1024,12 @@ impl Args {
                 owner_vouches_same_volume,
                 withdraw,
             } => {
+                caller_policy::command(
+                    self.config.clone(),
+                    "recover",
+                    "board",
+                    caller_policy::Scope::OwnerOnly,
+                )?;
                 let settings = config::Config::read(self.config)?.board;
                 let limits = settings.limits()?;
                 let mechanism = Some(settings.mechanism.as_deref().unwrap_or("key"));

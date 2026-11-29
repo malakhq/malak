@@ -36,6 +36,8 @@ struct Run {
     roles: BTreeMap<String, PlanRole>,
     enrolled: BTreeMap<String, Enrolment>,
     launches: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    started: bool,
     stopped: bool,
 }
 #[derive(Deserialize, Serialize)]
@@ -355,6 +357,7 @@ pub(super) fn authorise(
         roles,
         enrolled: BTreeMap::new(),
         launches: BTreeMap::new(),
+        started: false,
         stopped: false,
     };
     save(&mut file, &run)?;
@@ -388,6 +391,82 @@ pub(super) fn authorise(
     value["planned_root"] = json!(root);
     value["control"] = json!(control);
     Ok(value)
+}
+
+pub(super) fn start(request: &Request, parameters: &Value) -> Result<Option<Authorisation>, Error> {
+    if request.operation != "board start" {
+        return Ok(None);
+    }
+    let Some(path) = std::env::var_os("MALAK_CALLER_PERMIT").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let candidate: Ticket =
+        match private_file(&path, OFlag::O_RDONLY).and_then(|mut file| read::<Ticket>(&mut file)) {
+            Ok(ticket) if ticket.kind == CLEANUP => ticket,
+            _ => return Ok(None),
+        };
+    let (mut file, mut run, _) = checked_context(
+        &candidate.path,
+        &request.config,
+        "board start",
+        "board",
+        &std::env::args().collect::<Vec<_>>(),
+    )?;
+    let result = (|| {
+        if run.config != request.config
+            || run.started
+            || parameters != &json!({"lead_handover":null,"lead_account":null})
+        {
+            return Err(Error::refused(
+                "demo startup is outside the single confirmed board start",
+            ));
+        }
+        let settings = Config::read(Some(run.config.clone()))?.board;
+        // The board creates this exact new socket directory during startup.
+        // Check its existing parent before creating it, then use the normal
+        // canonical confinement check for all planned resources.
+        let directory = run
+            .config
+            .parent()
+            .ok_or_else(|| Error::refused("demo has no board directory"))?
+            .canonicalize()
+            .map_err(io_error)?;
+        if settings
+            .socket_folder
+            .parent()
+            .and_then(|parent| parent.canonicalize().ok())
+            .as_ref()
+            != Some(&directory)
+        {
+            return Err(Error::refused(
+                "planned demo sockets must be in its new board directory",
+            ));
+        }
+        crate::cli::config::private_directory(&settings.socket_folder)?;
+        confined(&run.config, &settings)?;
+        if settings
+            .state
+            .join(malak_core::OwnerCredential::FILE_NAME)
+            .symlink_metadata()
+            .is_ok()
+        {
+            return Err(Error::refused(
+                "planned demo cannot start an existing board",
+            ));
+        }
+        run.started = true;
+        save(&mut file, &run)?;
+        Ok(Authorisation {
+            config: run.config.clone(),
+            recipe: request.operation.clone(),
+            name: request.participant.clone(),
+            caller: run.caller.clone(),
+            authority: "confirmed demo startup",
+            permits: BTreeMap::new(),
+        })
+    })();
+    log(&run, "board start", "board", &result)?;
+    result.map(Some)
 }
 
 pub(in crate::cli) fn bind_created(config: PathBuf, permit: PathBuf) -> Result<Value, Error> {
@@ -842,6 +921,7 @@ mod tests {
                 boards: vec![config.clone()],
                 name: Some("first".into()),
                 reader: false,
+                additional_grants: vec![],
             };
             let id = "11111111111111111111111111111111".to_owned();
             let run = Run {
@@ -866,6 +946,7 @@ mod tests {
                     },
                 )]),
                 launches: BTreeMap::from([("first".into(), token_path.clone())]),
+                started: false,
                 stopped: false,
             };
             let token = Ticket {

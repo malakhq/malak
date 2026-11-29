@@ -17,6 +17,8 @@ pub(super) fn reply_inbox(channel: &str, sender: &str) -> Option<ChannelName> {
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Label {
+    #[serde(default, skip_serializing)]
+    id: String,
     sender: String,
     sender_name: String,
     grade: Grade,
@@ -271,8 +273,46 @@ impl Message {
 
     /// The text of a notice that a session ended and its handover can be re-issued.
     pub(super) fn ended_session_notice(&self) -> Option<&str> {
+        if self.foreign_read || !matches!(self.label.grade, Grade::Proven) {
+            return None;
+        }
+        // These namespaces are reserved by the board. Ordinary participant
+        // text, even from the lead, is never a lifecycle notice.
+        let id = self
+            .label
+            .id
+            .strip_prefix("malak:")
+            .unwrap_or(&self.label.id);
+        let holder = if self.label.sender == malak_core::upgrade_notice::SENDER_ID {
+            "lead"
+        } else {
+            self.label.sender.as_str()
+        };
+        let issued = id
+            .strip_prefix(&format!("claim-{holder}-"))?
+            .strip_suffix("-ended")?;
+        if issued.is_empty() || !issued.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
         let text = std::str::from_utf8(&self.body).ok()?;
-        reissue_command(text).map(|_| text)
+        let name = malak_core::claim_notice::ended_session_name(text)?;
+        let expected = if holder == "lead" {
+            "lead"
+        } else {
+            &self.label.sender_name
+        };
+        (name.as_str() == expected).then_some(text)
+    }
+
+    /// The board-reserved claim identity, independent of its displayed text.
+    pub(super) fn ended_session_identity(&self) -> Option<&str> {
+        self.ended_session_notice()?;
+        Some(
+            self.label
+                .id
+                .strip_prefix("malak:")
+                .unwrap_or(&self.label.id),
+        )
     }
 
     pub(super) fn address(&self) -> (&str, &str, u64) {
@@ -332,8 +372,8 @@ impl Message {
             body_encoding,
             body_bytes: self.body.len(),
             reissue: (!self.foreign_read)
-                .then_some(&self.body)
-                .and_then(|body| std::str::from_utf8(body).ok().and_then(reissue_command)),
+                .then(|| self.ended_session_notice().and_then(reissue_command))
+                .flatten(),
             fetch: (end < self.body.len()).then_some(Fetch {
                 tool: "get",
                 board: self
@@ -667,7 +707,16 @@ mod tests {
 
     fn ended_notice(name: &str) -> Message {
         let notice = malak_core::claim_notice::ended(&name.parse().unwrap());
-        message("lead", "proven", "note", notice.into_bytes())
+        let sender = if name == "lead" {
+            "malakowner"
+        } else {
+            "00000000000000000000000000000009"
+        };
+        let mut message = message(sender, "proven", "note", notice.into_bytes());
+        message.label.sender_name = name.into();
+        let holder = if name == "lead" { "lead" } else { sender };
+        message.label.id = format!("malak:claim-{holder}-123-ended");
+        message
     }
 
     #[test]
@@ -702,6 +751,49 @@ mod tests {
 
         assert!(shown.values[0].get("reissue").is_none());
         assert!(!text(&[input], 0, 1, BUDGET).unwrap().values[0].contains("Re-issue"));
+    }
+
+    #[test]
+    fn ordinary_notice_text_never_generates_a_reissue_or_deduplication_key() {
+        for (sender, grade, kind) in [
+            ("lead", "proven", "note"),
+            ("00000000000000000000000000000009", "proven", "report"),
+            ("malakowner", "link_only", "note"),
+        ] {
+            let input = message(
+                sender,
+                grade,
+                kind,
+                malak_core::claim_notice::ended(&"lead".parse().unwrap()).into_bytes(),
+            );
+            assert!(input.ended_session_notice().is_none());
+            assert!(
+                structured(&[input], 0, BUDGET).unwrap().values[0]
+                    .get("reissue")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn an_unproven_reserved_notice_cannot_generate_a_reissue() {
+        let mut input = ended_notice("lead");
+        input.label.grade = Grade::LinkOnly;
+        assert!(input.ended_session_notice().is_none());
+    }
+
+    #[test]
+    fn separate_claims_with_the_same_notice_text_have_distinct_identities() {
+        let first = ended_notice("lead");
+        let mut second = ended_notice("lead");
+        second.label.id = "malak:claim-lead-124-ended".into();
+        assert_eq!(first.ended_session_notice(), second.ended_session_notice());
+        assert_ne!(
+            first.ended_session_identity(),
+            second.ended_session_identity()
+        );
+        second.label.id = "ordinary-message".into();
+        assert!(second.ended_session_identity().is_none());
     }
 
     #[test]

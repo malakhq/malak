@@ -21,6 +21,7 @@ struct Summary {
 
 impl Summary {
     fn read(entry: board_group::Entry) -> Self {
+        let config = entry.path.clone();
         let mut row = Self {
             name: board_names::name(&entry),
             status: "unavailable",
@@ -37,11 +38,13 @@ impl Summary {
             return row;
         }
         row.status = "running";
-        if let Ok((mut client, version, _)) = owner_for_board_quiet(&board) {
+        if let Ok((_client, version, _)) = owner_for_board_quiet(&board) {
             row.build_warning = version.mismatch();
-            if let Ok((participants, waiting)) = mailbox::board_counts(&mut client) {
+            if let Ok((participants, waiting)) =
+                super::caller_policy::metadata::status(Some(config)).and_then(mailbox::board_counts)
+            {
                 row.participants = Some(participants);
-                row.lead_waiting = Some(waiting);
+                row.lead_waiting = waiting;
             }
         }
         row

@@ -51,14 +51,14 @@ def main():
     if config is None and args.action != "setup" and (inherited := os.environ.get("MALAK_HANDOVER")):
         home = config_for_socket(handover_identity(inherited)[0])
         found = org_state.find(home) if home else None
-        config = found[0] if found else None
+        config = home if args.action == "trim" and found else found[0] if found else None
     if config is None:
-        config = Path(_board_query("recipe", "__board-config", "top", "--create")) if args.action == "setup" else board_config("top")
+        config = Path(_board_query("recipe", "__board-config", "top", "--plan")) if args.action == "setup" else board_config("top")
     config = Path(config).absolute()
     if args.action == "setup":
         planned={"top":str(config),"leads":{name:{"config":str(board_config(name).absolute()),"active":True} for name in args.names},"seats":{}}
         caller.authorise(config,board_name(config),"org setup",["malak","recipe","org",*sys.argv[1:]],owner=True,
-                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned))
+                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned),actions=[caller.child_action(config,"board start",parameters={"lead_handover":None,"lead_account":None}),*caller.reader_actions(config,planned)],create_board="top" if not config.exists() else None)
         board.start_board(config)
         status = board.board_status(config)
         if recorded_lead_session(status):
@@ -108,11 +108,13 @@ def main():
             raise board.RecipeError("no organisation roster on this board; run org setup first")
         name = args.names[0]
         if args.action == "remove-lead":
-            confirm(name, args.action)
+            removed = roster["leads"].get(name)
+            actions = [caller.child_action(org_state.config_for(seat),"revoke",seat["id"]) for role,seats in roster["seats"].items() for seat in seats if role == f"lead:{name}" or removed and org_state.identity(seat) == org_state.identity(removed)]
+            caller.authorise(config,name,"org remove-lead",["malak","recipe","org",*sys.argv[1:]],owner=True,confirmation=name,prompt=f"Type {name} to remove-lead: ",plan=[],actions=actions)
         if args.action == "add-lead":
             planned={**roster,"leads":{**roster["leads"],name:{"config":str(board_config(name).absolute()),"active":True}}}
             caller.authorise(config,name,"org add-lead",["malak","recipe","org",*sys.argv[1:]],owner=True,
-                             confirmation=name,prompt=f"Type {name} to add-lead: ",plan=caller.reader_plan(config,planned))
+                             confirmation=name,prompt=f"Type {name} to add-lead: ",plan=caller.reader_plan(config,planned),actions=caller.reader_actions(config,planned))
             entry = lead_entry(name)
             if entry["board_id"] == roster["top_board_id"]:
                 raise board.RecipeError("the top board cannot also be a lead board")
@@ -145,7 +147,7 @@ def main():
                 raise board.RecipeError(f"{name!r} is not an active reader on the roster")
             plan=[role for role in caller.reader_plan(config,roster) if role["role"] in matching]
             caller.authorise(config,name,"org reseat",["malak","recipe","org",*sys.argv[1:]],owner=True,
-                             confirmation=name,prompt=f"Type {name} to reseat: ",plan=plan)
+                             confirmation=name,prompt=f"Type {name} to reseat: ",plan=plan,actions=caller.reader_actions(config,roster,matching,channels=False))
             for key in matching:
                 org_seats.issue(config, roster, key)
         org_state.save(config, roster)

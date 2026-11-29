@@ -17,7 +17,7 @@ from recipe_board import board_config, board_name, config_for_socket, handover_i
 import recipe_output as out
 
 
-def confirm(config,name,action):
+def confirm(config,name,action,expected=None):
     roster=org_state.load(config)
     if roster is None:
         raise board.RecipeError("run org setup on the top board first")
@@ -25,8 +25,21 @@ def confirm(config,name,action):
     targets=[str(org_state.config_for(lead)) for lead in roster["leads"].values() if lead["active"]]
     if action=="add": targets.insert(0,str(config))
     plan=[{"role":role,"boards":targets,"reader":True}] if targets else []
-    return caller.authorise(config,name,f"top {action}",["malak","recipe","top",*sys.argv[1:]],owner=True,
-                            confirmation=name,prompt=f"Type {name} to top {action}: ",plan=plan)
+    roles = [role for role in roster.get("seats",{}) if role.startswith(("candidate:", "top:", "chief_of_staff:"))]
+    actions = caller.reader_actions(config,roster,roles,channels=False)
+    actions.append(caller.child_action(config,"channel create","top/ramp"))
+    candidate = roster.get("candidate")
+    if candidate:
+        actions.append(caller.child_action(config,"revoke",candidate["id"]))
+    switch_path = None
+    if action == "switch" and candidate:
+        from top_switch import load
+        pending = load(config)
+        switch_path = pending["new_handover"] if pending else str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.handover")
+        actions.append(caller.child_action(config,"rekey","lead",{"fingerprint":"@current-lead-fingerprint","out":switch_path,"session":candidate["session"]["pid"]}))
+    proof = caller.authorise(config,name,f"top {action}",["malak","recipe","top",*sys.argv[1:]],owner=True,
+                            confirmation=name,prompt=f"Type {name} to top {action}: ",plan=plan,actions=actions)
+    return {**proof,"switch_handover":switch_path}
 
 
 def candidate_active(config, candidate):
@@ -122,9 +135,9 @@ def main():
     elif args.action == "switch":
         if not args.name or not args.expect_lead or args.session or args.claim_self or args.step or args.kind or args.date:
             parser.error("top switch requires CANDIDATE --expect-lead FINGERPRINT")
-        confirm(config,args.name,"switch")
+        proof = confirm(config,args.name,"switch",args.expect_lead)
         from top_switch import switch
-        switch(config, args.name, args.expect_lead)
+        switch(config, args.name, args.expect_lead, new_handover=proof["switch_handover"])
     else:
         if args.name or args.session or args.claim_self or args.expect_lead:
             parser.error("ramp and daily take no name, binding or fingerprint")

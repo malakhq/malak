@@ -326,27 +326,16 @@ acknowledged on reading is not shown again if the agent crashes mid-work.
 
 ## Run boards in layers
 
-Enrol the manager on the parent with `malak recipe worker-start coordinator --board
-team -- some-agent`. From the manager's command, with the parent handover
-still set, start or reuse the child board.
+The owner activates each child board separately and assigns its lead. A sub on
+one board does tasks there; its parent handover does not authorise it to start,
+take over or inspect a child lead.
 
-```sh
-setup=$(malak recipe lead-up review --parent team) && eval "$setup"
-```
-
-This adds `parent = "team"` under `[board]` in
-`~/.malak/review/board.toml` when the key is absent. An existing parent
-must match. The recipe checks the manager's enrolment on `team` and
-sends its lead a report with the child board's name, config path, and
-active participants. If the manager lacks an enrolment, have the owner
-run `malak recipe worker-start` on the parent first.
-
-The recipe uses `MALAK_HANDOVER` and `MALAK_PARTICIPANT_ID` from
-`malak recipe worker-start`. For a manager launched separately, pass `--handover PATH`
-and `--id ID`. Use the ID from the manager's `to/<id>` inbox.
-Before preparing the child board, the recipe verifies that the manager's
-handover belongs to the selected parent. A mismatch returns an error before
-any writes.
+The `lead-up NAME --parent PARENT` parser, including `--id` and `--handover`,
+remains for compatibility. Calling it with a parent sub Seat refuses before
+creating child state, changing a running child or sending its participant list
+to the parent. It does not bootstrap another lead. Existing `[board] parent`
+settings still describe the hierarchy for board-tree views; the owner sets that
+relationship during separate board setup.
 
 Run `malak recipe lead-up --tree` to see the board hierarchy under
 `~/.malak/*/board.toml`. Each row shows the board's status, its active
@@ -1458,10 +1447,11 @@ blocker, last activity and counts from board messages. Unreachable boards or
 silent leads are black; red calls are red; orange calls, dependencies, overdue
 handover briefs or stale open work are yellow; other states are green.
 
-The owner's `malak recipe org trim` trims rail on the roster boards. Select
-`--board NAME` to trim one board. It reads ages through the invoking lead's or
-chief of staff's authorised read seats and uses the owner door only for trim.
-It refuses if the reader lacks a required seat. Briefs are retained.
+The owner's `malak recipe org trim` uses the owner's own read-only reader leases
+to plan rail retention on pinned roster boards. It displays exact cuts, requires
+one typed terminal confirmation, and applies only those trims. Select
+`--board NAME` to trim one board. A bound lead trims its own board; a sub has no
+retention authority. Briefs are retained.
 
 
 Each lead board keeps only published source links in its owner-only

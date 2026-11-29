@@ -9,7 +9,7 @@ fn worker_cannot_preempt_its_exit_report_id() {
     let script = r#"
 import json, os, subprocess, sys
 malak, config = sys.argv[1:]
-status = json.loads(subprocess.check_output([malak, '--config', config, 'board', 'status', '--json']))
+status = json.loads(subprocess.check_output([malak, '--config', config, 'recipe', '__board-status']))
 worker = next(person for person in status['participants'] if person['id'] == os.environ['MALAK_PARTICIPANT_ID'])
 issued = next(event['at_ms'] for event in reversed(worker['claim']['history']) if event['event'] == 'issued')
 identifier = f"claim-{worker['id']}-{issued}-ended"
@@ -23,6 +23,8 @@ print('preempt attempt exit:', result.returncode)
         BOARD,
         "--no-watcher",
         "--",
+        "xargs",
+        "-0",
         "python3",
         "-c",
         script,
@@ -32,10 +34,15 @@ print('preempt attempt exit:', result.returncode)
 
     let result = output(launch);
 
+    let diagnostic = String::from_utf8_lossy(&result.stderr);
+    let worker_error = diagnostic
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Worker stderr").map(str::trim))
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
     assert!(
         result.status.success(),
-        "a worker message blocked the genuine exit report: {}",
-        String::from_utf8_lossy(&result.stderr)
+        "a worker message blocked the genuine exit report: {diagnostic}\n{worker_error}"
     );
 }
 

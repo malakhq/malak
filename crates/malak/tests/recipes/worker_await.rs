@@ -11,7 +11,7 @@ const GATE: &str = r#"
     done
 "#;
 
-struct Detached {
+pub(super) struct Detached {
     text: String,
     group: Pid,
 }
@@ -21,7 +21,7 @@ impl Detached {
         Self::launch(board.worker_start(&["--detach"], &["sh", "-ec", script]))
     }
 
-    fn launch(command: Command) -> Self {
+    pub(super) fn launch(command: Command) -> Self {
         let text = run(command);
         let group = field(&text, "Process group").parse().unwrap();
         Self {

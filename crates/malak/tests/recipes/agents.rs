@@ -274,7 +274,7 @@ fn uninstall_removes_the_integration() {
     uninstall
         .env("CARGO_HOME", board.home.path().join("cargo-home"))
         .env_remove("CARGO_INSTALL_ROOT");
-    run(uninstall);
+    run(owner_actor::command(uninstall, Some("no\nuninstall")));
     for path in [CLAUDE_SETTINGS, CODEX_HOOKS, SKILL_PATH, MANIFEST] {
         assert!(!board.home.path().join(path).exists(), "{path}");
     }
@@ -421,18 +421,16 @@ fn status_boards() -> (Fixture, Fixture) {
 }
 
 fn session(board: &Fixture, script: &str) -> String {
-    // xargs stands in for an agent process above both the shell and the recipe.
-    let mut command = Command::new("xargs");
+    // Keep a real native owner alive through lead-up and the reminder.
+    let mut command = Command::new("sh");
     board.recipe_environment(&mut command);
     command
-        .args(["-0", "sh", "-c", script, "--"])
-        .env("TMPDIR", board.home.path())
-        .env_remove("MALAK_HANDOVER")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    child.stdin.take().unwrap().write_all(b"run\0").unwrap();
-    stdout(child.wait_with_output().unwrap())
+        .args(["-ec", script])
+        .env("TMPDIR", board.home.path());
+    run(owner_actor::command(
+        command,
+        Some(&recipe_board_name(board)),
+    ))
 }
 
 #[test]
@@ -474,38 +472,13 @@ fn two_lead_processes_each_see_only_their_own_board() {
 }
 
 fn lead_up_with_agent_id(board: &Fixture, id: &str) {
-    let prior = board
-        .owner(&["board", "status", "--json"])
-        .output()
-        .unwrap();
-    let already_bound = prior.status.success()
-        && participant(&serde_json::from_slice(&prior.stdout).unwrap(), "lead")["claim"]["state"]
-            == "bound";
+    board.start();
     let mut command = board.recipe("lead-up");
     command
         .arg("--config")
         .arg(&board.config)
         .env("CODEX_SESSION_ID", id);
     run(command);
-    if !already_bound {
-        let read = board.lead(&["read", "--json", "--wait", "5", "lead"]);
-        let messages = messages(&read);
-        let notice = messages
-            .iter()
-            .find(|message| {
-                message["id"].as_str().is_some_and(|id| {
-                    id.starts_with("malak:claim-lead-") && id.ends_with("-accepted")
-                })
-            })
-            .expect("lead claim notice");
-        board.lead(&[
-            "ack",
-            "--creation",
-            notice["creation"].as_str().unwrap(),
-            "lead",
-            &notice["position"].as_u64().unwrap().to_string(),
-        ]);
-    }
 }
 
 #[test]
@@ -572,6 +545,16 @@ fn a_worker_reminder_gives_the_command_for_its_waiting_inbox() {
     board.start();
     let worker = board.enrol("alice", &["lead:send"]);
     let inbox = format!("to/{}", board.worker_id());
+    run(board.owner(&[
+        "grant",
+        &board.worker_id(),
+        "lead:send",
+        "questions:send",
+        "orders:read,get",
+        "relay/*:send",
+        &format!("selftest/{}:send,read,ack", board.worker_id()),
+        &format!("{inbox}:read,get,ack"),
+    ]));
     board.lead(&["send", &inbox, "Worker mail"]);
 
     let notice = context(&reminder_with_handover(&board, prompt(), Some(&worker)));
@@ -736,7 +719,7 @@ import time
 real_run = subprocess.run
 
 def slow_status(argv, *args, **kwargs):
-    if list(argv[-3:]) == ["board", "status", "--json"]:
+    if list(argv[-2:]) == ["recipe", "__board-status"]:
         time.sleep(10)
     return real_run(argv, *args, **kwargs)
 

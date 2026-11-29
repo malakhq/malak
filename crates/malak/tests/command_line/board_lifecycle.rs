@@ -18,6 +18,17 @@ impl Home {
     }
 
     fn command(&self, words: &[&str]) -> Command {
+        let command = self.raw_command(words);
+        if words.contains(&"board") {
+            owner_actor::board_plan(command)
+        } else if words.first() == Some(&"uninstall") {
+            confirmed_uninstall(command, words)
+        } else {
+            command
+        }
+    }
+
+    fn raw_command(&self, words: &[&str]) -> Command {
         let mut command = Command::new(MALAK);
         self.environment(&mut command);
         command.args(words);
@@ -56,6 +67,17 @@ impl Home {
     fn list(&self) -> PathBuf {
         self.path().join(".malak/boards.jsonl")
     }
+}
+
+fn confirmed_uninstall(command: Command, words: &[&str]) -> Command {
+    let answer = if words.contains(&"--dry-run") {
+        "uninstall"
+    } else if words.contains(&"--delete-data") {
+        "y\nuninstall"
+    } else {
+        "N\nuninstall"
+    };
+    owner_actor::command(command, Some(answer))
 }
 
 #[test]
@@ -406,10 +428,7 @@ fn uninstall_keeps_board_data_by_default() {
     let output = run(&mut home.command(&["uninstall", "--yes"]));
 
     assert!(output.contains("Data kept."), "{output}");
-    assert!(
-        output.contains("malak uninstall --yes --delete-data"),
-        "{output}"
-    );
+    assert!(output.contains("type uninstall"), "{output}");
     assert!(
         output.contains(board.lead().parent().unwrap().to_str().unwrap()),
         "{output}"
@@ -464,31 +483,33 @@ fn verbose_uninstall_lists_nested_handovers_with_custom_names() {
 fn answer(home: &Home, uninstall: &[u8], data: Option<&[u8]>) -> String {
     let (master, slave) = terminal_pair(25, 160);
     let mut child = home
-        .command(&["uninstall"])
+        .raw_command(&["uninstall"])
         .stdin(slave.try_clone().unwrap())
+        .stderr(slave.try_clone().unwrap())
         .stdout(slave)
         .spawn()
         .unwrap();
     let mut terminal = TerminalOutput::new(master);
-    terminal.wait_for("Uninstall Malak? [y/N]");
+    terminal.wait_for("Also delete board data? [y/N]");
+    terminal.press(data.unwrap_or(b"N\n"));
+    terminal.wait_for("Type uninstall to uninstall this account:");
     terminal.press(uninstall);
-    if let Some(data) = data {
-        terminal.wait_for("Also delete board data? [y/N]");
-        terminal.press(data);
+    let confirmed = uninstall == b"uninstall\n";
+    if confirmed {
         terminal.wait_for("Remove the Malak binary by hand.");
     } else {
-        terminal.wait_for("Uninstall cancelled.");
+        terminal.wait_for("owner confirmation did not match");
     }
-    assert!(child.wait().unwrap().success());
+    assert_eq!(child.wait().unwrap().success(), confirmed);
     String::from_utf8_lossy(&terminal.bytes).into_owned()
 }
 
 #[test]
-fn uninstall_deletes_data_after_a_terminal_yes() {
+fn typed_uninstall_can_delete_the_planned_board_data() {
     let home = Home::new();
     let board = home.board();
 
-    let output = answer(&home, b"y\n", Some(b"y\n"));
+    let output = answer(&home, b"uninstall\n", Some(b"y\n"));
 
     assert!(output.contains("Deleted."), "{output}");
     assert!(!board.config.exists());
@@ -569,14 +590,16 @@ fn uninstall_removes_policy_records_and_preserves_neighbouring_owner_notes() {
 }
 
 #[test]
-fn uninstall_cancels_when_a_terminal_user_declines() {
+fn a_wrong_uninstall_confirmation_keeps_the_board_running() {
     let home = Home::new();
     let board = home.board();
 
     let output = answer(&home, b"N\n", None);
 
-    assert!(output.contains("Uninstall cancelled."), "{output}");
-    assert!(!output.contains("Also delete board data?"), "{output}");
+    assert!(
+        output.contains("owner confirmation did not match"),
+        "{output}"
+    );
     assert!(board.config.is_file());
     assert!(board.status()["run"].is_string());
 }
@@ -586,7 +609,7 @@ fn declining_data_deletion_still_uninstalls_and_keeps_data() {
     let home = Home::new();
     let mut board = home.board();
 
-    let output = answer(&home, b"y\n", Some(b"N\n"));
+    let output = answer(&home, b"uninstall\n", Some(b"N\n"));
 
     assert!(output.contains("Data kept."), "{output}");
     assert!(board.config.is_file());
@@ -595,35 +618,32 @@ fn declining_data_deletion_still_uninstalls_and_keeps_data() {
 }
 
 #[test]
-fn unattended_uninstall_requires_yes_before_stopping_the_board() {
+fn unattended_uninstall_requires_typed_owner_input_before_stopping_the_board() {
     let home = Home::new();
     let board = home.board();
 
-    let output = home.command(&["uninstall"]).output().unwrap();
+    let output = home.raw_command(&["uninstall", "--yes"]).output().unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("requires --yes"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("interactive terminal"));
     assert!(board.status()["run"].is_string());
 }
 
 #[test]
-fn unattended_confirmed_deletion_keeps_external_handovers() {
+fn a_held_external_handover_cannot_authorise_uninstall() {
     let home = Home::new();
     let board = home.board();
     let (_, handover) = board.enrol("worker");
 
-    let output = run(home
+    let output = home
         .command(&["uninstall", "--delete-data", "--yes"])
-        .env("MALAK_HANDOVER", &handover));
-
-    let (_, kept) = output.split_once("Will keep\n").expect(&output);
-    assert!(
-        kept.lines().any(|line| line.trim()
-            == format!("{} (handover outside board folders)", handover.display())),
-        "{output}"
-    );
+        .env("MALAK_HANDOVER", &handover)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("sub Seat"));
     assert!(handover.is_file());
-    assert!(!board.config.exists());
+    assert!(board.config.exists());
 }
 
 #[test]
@@ -799,7 +819,11 @@ impl CargoInstall {
         let mut command = Command::new(exe);
         self.home.environment(&mut command);
         command.env("PATH", &self.tools).args(args);
-        command
+        if args.first() == Some(&"uninstall") {
+            confirmed_uninstall(command, args)
+        } else {
+            command
+        }
     }
 
     fn move_cargo_to_install_root(&self) -> PathBuf {

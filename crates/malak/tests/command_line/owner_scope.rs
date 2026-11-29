@@ -28,7 +28,11 @@ impl CopiedBoard {
             .env("HOME", self.socket.path())
             .args(words)
             .env_remove("MALAK_HANDOVER");
-        command
+        if words.first() == Some(&"recover") {
+            owner_actor::command(command, Some(&crate_board_name(&self.config)))
+        } else {
+            command
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 use super::*;
 use malak::{Grant, ParticipantId};
 use malak_fs::{Directory, trusted_parent};
-use std::{collections::BTreeMap, fs::File, io::Read};
+use std::{collections::BTreeMap, fs::File};
 
 pub(in crate::cli) type Plan = Vec<PlanRole>;
 #[derive(Clone, Deserialize, Serialize)]
@@ -13,6 +13,8 @@ pub(in crate::cli) struct PlanRole {
     pub name: Option<String>,
     #[serde(default)]
     pub reader: bool,
+    #[serde(default)]
+    pub additional_grants: Vec<String>,
 }
 #[derive(Deserialize, Serialize)]
 struct Permit {
@@ -28,6 +30,10 @@ struct Permit {
     caller: Value,
     role: PlanRole,
     used: BTreeMap<PathBuf, String>,
+    #[serde(default)]
+    issued_ids: BTreeMap<PathBuf, String>,
+    #[serde(default)]
+    child_actions: std::collections::BTreeSet<String>,
 }
 pub(super) fn exact(pid: u32) -> Option<SessionIdentity> {
     malak_transport_unix::starting_session_at(pid).map(|s| SessionIdentity {
@@ -37,6 +43,7 @@ pub(super) fn exact(pid: u32) -> Option<SessionIdentity> {
 }
 
 pub(in crate::cli) fn cleanup_run(config: Option<&Path>) {
+    super::actions::cleanup_account();
     let mut paths = board_names::list_quiet()
         .unwrap_or_default()
         .into_iter()
@@ -46,6 +53,7 @@ pub(in crate::cli) fn cleanup_run(config: Option<&Path>) {
         paths.push(config.to_owned());
     }
     for config in paths {
+        super::actions::cleanup(&config);
         let Ok(root) = folder(&config, false) else {
             continue;
         };
@@ -71,7 +79,7 @@ pub(in crate::cli) fn cleanup_run(config: Option<&Path>) {
         }
     }
 }
-fn folder(config: &Path, create: bool) -> Result<PathBuf, Error> {
+pub(super) fn folder(config: &Path, create: bool) -> Result<PathBuf, Error> {
     let settings = Config::read(Some(config.to_owned()))?.board;
     let root = if create {
         super::super::config::private_directory(&settings.state)?
@@ -90,7 +98,7 @@ fn folder(config: &Path, create: bool) -> Result<PathBuf, Error> {
     check_user_permissions(folder.file(), geteuid().as_raw(), true).map_err(io_error)?;
     Ok(settings.state.join("caller-permits"))
 }
-fn write(file: &mut File, permit: &Permit) -> Result<(), Error> {
+pub(super) fn write(file: &mut File, permit: &impl Serialize) -> Result<(), Error> {
     use std::io::{Seek, SeekFrom};
     file.set_len(0).map_err(io_error)?;
     file.seek(SeekFrom::Start(0)).map_err(io_error)?;
@@ -119,6 +127,10 @@ pub(super) fn issue(
         if role.boards.is_empty() || result.contains_key(&role.role) {
             return Err(Error::refused("reader plan has an empty or duplicate role"));
         }
+        if role.reader && !role.additional_grants.is_empty() {
+            return Err(Error::refused("reader plans cannot add worker grants"));
+        }
+        super::super::grant(&role.additional_grants)?;
         if !matches!(caller.actor, Actor::Owner)
             && role
                 .boards
@@ -161,6 +173,8 @@ pub(super) fn issue(
             caller: caller.snapshot.clone(),
             role: role.clone(),
             used: BTreeMap::new(),
+            issued_ids: BTreeMap::new(),
+            child_actions: Default::default(),
         };
         write(&mut file, &permit)?;
         result.insert(role.role.clone(), path);
@@ -168,7 +182,7 @@ pub(super) fn issue(
     Ok(result)
 }
 
-fn open(path: &Path, caller: &Caller) -> Result<(File, Permit), Error> {
+pub(super) fn open_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(File, T), Error> {
     let (parent, name) = trusted_parent(path, geteuid().as_raw()).map_err(io_error)?;
     let mut file = parent
         .open_file(
@@ -179,10 +193,13 @@ fn open(path: &Path, caller: &Caller) -> Result<(File, Permit), Error> {
         .map_err(io_error)?;
     check_user_permissions(&file, geteuid().as_raw(), true).map_err(io_error)?;
     file.lock().map_err(io_error)?;
-    let mut source = String::new();
-    file.read_to_string(&mut source).map_err(io_error)?;
-    let mut permit: Permit =
-        serde_json::from_str(&source).map_err(|_| Error::refused("invalid caller permit"))?;
+    let record = serde_json::from_reader(&mut file)
+        .map_err(|_| Error::refused("invalid private caller permit"))?;
+    Ok((file, record))
+}
+
+fn open(path: &Path, caller: &Caller) -> Result<(File, Permit), Error> {
+    let (file, mut permit) = open_record::<Permit>(path)?;
     if permit.path != path || path.parent() != Some(folder(&permit.issuer, false)?.as_path()) {
         return Err(Error::refused("copied reader permit refused"));
     }
@@ -239,6 +256,388 @@ pub(in crate::cli) fn capture_enrol(target: &Path, command: Vec<String>) -> Resu
         caller.snapshot = permit.caller;
     }
     Ok(caller)
+}
+
+/// The already-confirmed registration plan also permits read-only inspection
+/// of its named participants, lead binding, and helper/reader channels.
+pub(super) fn metadata(caller: &Caller, target: &Path) -> Result<Option<MetadataScope>, Error> {
+    let mut paths = std::env::var("MALAK_CALLER_PERMITS")
+        .ok()
+        .and_then(|value| serde_json::from_str::<BTreeMap<String, PathBuf>>(&value).ok())
+        .unwrap_or_default()
+        .into_values()
+        .collect::<Vec<_>>();
+    if let Some(path) = std::env::var_os("MALAK_CALLER_PERMIT") {
+        paths.push(path.into());
+    }
+    let mut snapshot = None;
+    let mut names = vec!["lead".into()];
+    let mut all_channels = Vec::new();
+    for path in paths {
+        let Ok((_, permit)) = open(&path, caller) else {
+            continue;
+        };
+        if !permit
+            .role
+            .boards
+            .iter()
+            .any(|board| same_board(board, target))
+            && !same_board(&permit.issuer, target)
+        {
+            continue;
+        }
+        snapshot = Some(permit.caller);
+        names.extend(permit.role.name);
+        names.extend(permit.used.values().cloned());
+        names.extend(permit.issued_ids.values().cloned());
+        let channels = if permit.role.role == "registration" {
+            if permit.role.reader {
+                vec!["lead", "to/@id"]
+            } else {
+                vec![
+                    "lead",
+                    "questions",
+                    "orders",
+                    "relay/*",
+                    "to/@id",
+                    "selftest/@id",
+                ]
+            }
+        } else if same_board(&permit.issuer, target) {
+            vec![
+                "lead",
+                "to/@id",
+                "questions",
+                "rail",
+                "briefs",
+                "calls",
+                "top/leads",
+                "top/ramp",
+                "cos/ramp",
+            ]
+        } else {
+            vec![
+                "lead",
+                "to/*",
+                "questions",
+                "rail",
+                "briefs",
+                "calls",
+                "relay/*",
+            ]
+        };
+        all_channels.extend(channels.into_iter().map(str::to_owned));
+        let extra = super::super::grant(&permit.role.additional_grants)?;
+        all_channels.extend(super::grant_rules(&extra).into_keys().map(str::to_owned));
+    }
+    Ok(snapshot.map(|snapshot| (snapshot, names, all_channels)))
+}
+
+pub(in crate::cli) fn finish_registration(config: &Path, id: &ParticipantId) -> Result<(), Error> {
+    let Some(path) = std::env::var_os("MALAK_CALLER_PERMIT").map(PathBuf::from) else {
+        return Ok(());
+    };
+    if super::demo::is_registration(&path) {
+        return Ok(());
+    }
+    let caller = capture_enrol(config, std::env::args().collect())?;
+    let (mut file, mut permit) = open(&path, &caller)?;
+    let board = permit
+        .used
+        .keys()
+        .find(|board| same_board(board, config))
+        .cloned()
+        .ok_or_else(|| Error::refused("registration permit has no consumed board"))?;
+    if permit.issued_ids.insert(board, id.to_string()).is_some() {
+        return Err(Error::refused("registration already completed"));
+    }
+    write(&mut file, &permit)
+}
+
+pub(in crate::cli) fn authorise_exit(
+    config: Option<PathBuf>,
+    id: &str,
+    path: &str,
+    trace: &str,
+    launcher: u32,
+) -> Result<Value, Error> {
+    let config = std::path::absolute(config.map_or_else(super::super::config::default_path, Ok)?)
+        .map_err(io_error)?;
+    let caller = capture_enrol(&config, std::env::args().collect())?;
+    let request = Request {
+        config: config.clone(),
+        operation: "authorise worker exit".into(),
+        participant: id.into(),
+        scope: Scope::OwnBoardAndSubs,
+        confirmation: String::new(),
+        prompt: None,
+        audit_root: None,
+    };
+    let result: Result<Value, Error> = (|| {
+        if nix::unistd::getppid().as_raw() as u32 != launcher {
+            return Err(Error::refused(
+                "worker exit authority requires the invoking launcher",
+            ));
+        }
+        let launcher =
+            exact(launcher).ok_or_else(|| Error::refused("worker launcher has ended"))?;
+        if id == "lead" {
+            return Err(Error::refused(
+                "worker exit authority cannot target the lead",
+            ));
+        }
+        let path = std::path::absolute(path).map_err(io_error)?;
+        let mut registered = false;
+        if let Some(permit_path) = std::env::var_os("MALAK_CALLER_PERMIT").map(PathBuf::from)
+            && let Ok((mut file, mut permit)) = open(&permit_path, &caller)
+            && !permit.role.reader
+            && permit
+                .issued_ids
+                .iter()
+                .any(|(board, issued)| same_board(board, &config) && issued == id)
+        {
+            let key = format!("authorise exit:{}:{}", id, path.display());
+            if !permit.child_actions.insert(key) {
+                return Err(Error::refused(
+                    "worker exit authority was already issued for this run",
+                ));
+            }
+            write(&mut file, &permit)?;
+            registered = true;
+        }
+        let native;
+        let issuer = if registered {
+            &caller
+        } else {
+            native = capture(&config, None, std::env::args().collect())?;
+            check(&native, &request)?;
+            let status = owner_commands::status(&mut owner(Some(config.clone()))?, &[("id", id)])?;
+            if status["participants"]
+                .as_array()
+                .is_none_or(|people| people.is_empty())
+            {
+                return Err(Error::refused("worker exit participant is missing"));
+            }
+            &native
+        };
+        let path = super::actions::issue_exit(issuer, &config, id, &path, trace, launcher)?;
+        Ok(json!({"permit":path}))
+    })();
+    if let Err(error) = &result {
+        audit(&request, &caller.snapshot, false, &error.to_string())?;
+    }
+    result
+}
+
+/// Complete only the exact stock grant and helper channels for the participant
+/// this registration actually issued. These are separate single-use actions.
+pub(super) fn child(
+    caller: &Caller,
+    request: &Request,
+    actual: &Value,
+) -> Result<Option<Authorisation>, Error> {
+    let mut paths = std::env::var("MALAK_CALLER_PERMITS")
+        .ok()
+        .and_then(|value| serde_json::from_str::<BTreeMap<String, PathBuf>>(&value).ok())
+        .unwrap_or_default()
+        .into_values()
+        .collect::<Vec<_>>();
+    if let Some(path) = std::env::var_os("MALAK_CALLER_PERMIT") {
+        paths.push(path.into());
+    }
+    for path in paths {
+        let Ok((mut file, mut permit)) = open(&path, caller) else {
+            continue;
+        };
+        let Some((board, id)) = permit
+            .issued_ids
+            .iter()
+            .find(|(board, _)| same_board(board, &request.config))
+        else {
+            continue;
+        };
+        let id = id.parse::<ParticipantId>()?;
+        let name = &permit.used[board];
+        let mode = if permit.role.role == "registration" {
+            if permit.role.reader {
+                "guest"
+            } else {
+                "worker"
+            }
+        } else if permit.role.role.starts_with("candidate:") && same_board(board, &permit.issuer) {
+            "candidate"
+        } else if same_board(board, &permit.issuer) {
+            "t4"
+        } else {
+            "t3"
+        };
+        let final_grant = match mode {
+            "guest" => super::super::grant(&["lead:send".into(), format!("to/{id}:read,get,ack")])?,
+            "worker" => {
+                let mut rules = vec![
+                    "lead:send".into(),
+                    "relay/*:send".into(),
+                    "questions:send".into(),
+                    "orders:read,get".into(),
+                    format!("to/{id}:read,get,ack"),
+                    format!("selftest/{id}:send,read,ack"),
+                ];
+                rules.extend(permit.role.additional_grants.iter().cloned());
+                super::super::grant(&rules)?
+            }
+            mode => expected(mode, &id)?,
+        };
+        let allowed = match request.operation.as_str() {
+            "grant" => {
+                request.participant == id.as_str()
+                    && *actual == super::grant_parameters(&final_grant)
+            }
+            "revoke" => request.participant == id.as_str(),
+            "channel create" => {
+                actual.is_null()
+                    && (request.participant == format!("to/{id}")
+                        || mode == "worker"
+                            && (request.participant == format!("relay/{name}")
+                                || request.participant == format!("selftest/{id}")))
+            }
+            _ => false,
+        };
+        if !allowed {
+            continue;
+        }
+        let key = format!(
+            "{}:{}:{}",
+            super::super::board_id::read(&request.config)?,
+            request.operation,
+            request.participant
+        );
+        if !permit.child_actions.insert(key) {
+            let error = Error::refused("registration child action permit was already used");
+            audit(request, &permit.caller, false, &error.to_string())?;
+            return Err(error);
+        }
+        write(&mut file, &permit)?;
+        audit(
+            request,
+            &permit.caller,
+            true,
+            "consumed exact registration child action",
+        )?;
+        return Ok(Some(Authorisation {
+            config: request.config.clone(),
+            recipe: request.operation.clone(),
+            name: request.participant.clone(),
+            caller: permit.caller,
+            authority: "registration child action permit",
+            permits: Default::default(),
+        }));
+    }
+    Ok(None)
+}
+
+fn own_reader_role(
+    caller: &Caller,
+    roster: &super::super::org::seats::Roster,
+) -> Result<Option<String>, Error> {
+    let Actor::Lead { home, bound: true } = &caller.actor else {
+        return Ok(None);
+    };
+    let home_id = super::super::board_id::read(home)?;
+    Ok(if roster.is_top(&home_id) {
+        roster
+            .top_lead
+            .as_ref()
+            .filter(|top| same(&top["session"], caller.session))
+            .and_then(|top| top["name"].as_str())
+            .map(|name| format!("top:{name}"))
+    } else {
+        roster
+            .lead(&home_id)
+            .filter(|(_, lead)| lead.active)
+            .map(|(name, _)| format!("lead:{name}"))
+    })
+}
+
+/// The owner-written roster already authorises an active lead to retire only
+/// its own old reader rows before replacing them. Reading a peer never confers
+/// this right; both the home role and exact receiving-board row must match.
+pub(super) fn retire_reader(
+    caller: &Caller,
+    request: &Request,
+) -> Result<Option<Authorisation>, Error> {
+    if request.operation != "revoke" {
+        return Ok(None);
+    }
+    let Actor::Lead { home, bound: true } = &caller.actor else {
+        return Ok(None);
+    };
+    let Some(roster) = super::super::org::seats::find(home)? else {
+        return Ok(None);
+    };
+    let Some(role) = own_reader_role(caller, &roster)? else {
+        return Ok(None);
+    };
+    let target_id = super::super::board_id::read(&request.config)?;
+    if !roster.is_top(&target_id) && !roster.lead(&target_id).is_some_and(|(_, lead)| lead.active) {
+        return Ok(None);
+    }
+    if !roster.seats.get(&role).into_iter().flatten().any(|seat| {
+        seat.id == request.participant && seat.board_id.as_deref() == Some(target_id.as_str())
+    }) {
+        return Ok(None);
+    }
+    let home_request = Request {
+        config: home.clone(),
+        operation: "retire own roster reader".into(),
+        participant: request.participant.clone(),
+        scope: Scope::OwnBoardAndSubs,
+        confirmation: String::new(),
+        prompt: None,
+        audit_root: None,
+    };
+    let mut proof = check(caller, &home_request)?;
+    audit(
+        request,
+        &caller.snapshot,
+        true,
+        &format!("owner-written roster {} seats.{role}", roster.top.display()),
+    )?;
+    proof.config = request.config.clone();
+    proof.recipe = request.operation.clone();
+    Ok(Some(proof))
+}
+
+pub(super) fn roster_metadata(
+    caller: &Caller,
+    target: &Path,
+) -> Result<Option<MetadataScope>, Error> {
+    let Actor::Lead { home, bound: true } = &caller.actor else {
+        return Ok(None);
+    };
+    let Some(roster) = super::super::org::seats::find(home)? else {
+        return Ok(None);
+    };
+    let Some(role) = own_reader_role(caller, &roster)? else {
+        return Ok(None);
+    };
+    let target_id = super::super::board_id::read(target)?;
+    if !roster.is_top(&target_id) && !roster.lead(&target_id).is_some_and(|(_, lead)| lead.active) {
+        return Ok(None);
+    }
+    let ids = roster
+        .seats
+        .get(&role)
+        .into_iter()
+        .flatten()
+        .filter(|seat| seat.board_id.as_deref() == Some(target_id.as_str()))
+        .map(|seat| seat.id.clone())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    // Replacement needs only these exact old rows. It does not turn a T3/T4
+    // read grant into another participant's key or a foreign inventory view.
+    Ok(Some((caller.snapshot.clone(), ids, vec![])))
 }
 
 /// All CLI ENROL paths pass here. A recipe permit is narrow, local, bound to
@@ -437,24 +836,7 @@ pub(in crate::cli) fn reader_grant(
 }
 
 pub(super) fn same_grant(left: &Grant, right: &Grant) -> bool {
-    fn rules(grant: &Grant) -> BTreeMap<&str, u8> {
-        let mut values = BTreeMap::new();
-        for rule in grant.rules() {
-            let flags = rule.actions().fold(0, |flags, action| {
-                flags
-                    | match action {
-                        malak::Action::Send => 1,
-                        malak::Action::Read => 2,
-                        malak::Action::Get => 4,
-                        malak::Action::Ack => 8,
-                        malak::Action::Create => 16,
-                    }
-            });
-            *values.entry(rule.pattern().as_str()).or_default() |= flags;
-        }
-        values
-    }
-    left.ends() == right.ends() && rules(left) == rules(right)
+    left.ends() == right.ends() && super::grant_rules(left) == super::grant_rules(right)
 }
 
 /// The owner-written roster grants an active lead permission to replace only
@@ -487,16 +869,12 @@ pub(in crate::cli) fn reader_replacement(
     let result = (|| {
         let roster = super::super::org::seats::load(&top)?
             .ok_or_else(|| Error::refused("reader replacement requires a roster"))?;
-        let Actor::Lead { home, bound: true } = &caller.actor else {
+        let Actor::Lead { bound: true, .. } = &caller.actor else {
             return Err(Error::refused("reader replacement requires the bound lead"));
         };
-        let home_id = super::super::board_id::read(home)?;
-        let Some((name, _)) = roster.lead(&home_id).filter(|(_, lead)| lead.active) else {
-            return Err(Error::refused(
-                "caller lead is no longer active on the roster",
-            ));
-        };
-        if input.role != format!("lead:{name}") || caller.session != input.session {
+        let own_role = own_reader_role(&caller, &roster)?
+            .ok_or_else(|| Error::refused("caller lead is no longer active on the roster"))?;
+        if input.role != own_role || caller.session != input.session {
             return Err(Error::refused(
                 "a lead may replace only its own roster reader with its current session",
             ));
@@ -537,6 +915,7 @@ pub(in crate::cli) fn reader_replacement(
             boards: vec![input.target.clone()],
             name: Some(input.name),
             reader: true,
+            additional_grants: vec![],
         };
         // The roster, rather than the lead, authorises this one foreign target.
         let permit_caller = Caller {
@@ -618,6 +997,8 @@ mod tests {
         }
         fn permit(&self) -> Permit {
             Permit {
+                issued_ids: Default::default(),
+                child_actions: Default::default(),
                 path: self.path.clone(),
                 issuer: self.config.clone(),
                 issuer_board_id: super::super::super::board_id::read(&self.config).ok(),
@@ -631,6 +1012,7 @@ mod tests {
                     boards: vec![self.config.clone()],
                     name: Some("reader".into()),
                     reader: true,
+                    additional_grants: vec![],
                 },
                 used: BTreeMap::new(),
             }

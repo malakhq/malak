@@ -186,7 +186,7 @@ class QueueBoard:
             raise QueueError("board handover is unavailable", 3) from error
         if identity != self.identity:
             raise BoardChanged("board identity changed while the lane was waiting")
-        return board.board_status(self.config)
+        return board.board_status(self.config, handover=self.lead if self.own_identity else None)
 
     def get(self, channel, position, handover=None):
         return board.get_message(channel, str(position), config=self.config,

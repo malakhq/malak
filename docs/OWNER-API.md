@@ -9,6 +9,26 @@ same fields as CBOR, with `run` in the status reply header and the status record
 payload. The CLI adds the status JSON version and the locally recorded
 running board version to the envelope. Tail metadata is in the event header.
 
+The CLI applies [the shared caller policy](CALLER-POLICY.md) before explicit
+owner operations. A bound lead sees and controls its own board and subs; a sub
+or another board's lead cannot obtain full STATUS or TAIL. Full owner power
+requires an unseated owner at a terminal with typed confirmation. Upgrade and
+uninstall cannot use `--yes` as owner proof. The CLI permits an unseated
+owner to start a new board with no state or upgrade with no running boards
+without a prompt. Starting an existing board, stopping running boards, upgrading
+while any board is running, and uninstall require typed terminal confirmation;
+a seated caller is refused for those operations. Every permitted/refused decision
+records session PID/start time, held participant/home board, folder and command.
+Native binding lookup currently requires a live STATUS reply. If every relevant
+board is offline and a seated caller clears `MALAK_HANDOVER`, the CLI cannot
+detect that binding; typed terminal recovery remains available. An explicit
+offline Seat still refuses owner fallback.
+
+This is CLI policy. The owner wire protocol continues to trust possession of
+the private owner credential under the same OS user. A handwritten raw
+owner-wire client can bypass CLI checks. Keeping agents away from the owner door
+and its credentials requires separate users or sandboxes.
+
 A `tail` that receives a successful `STOP` event prints it and exits with status 0.
 
 These shapes use `version: 1`. Fields may be added within a version.

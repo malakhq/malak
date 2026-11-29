@@ -275,7 +275,8 @@ class Worker:
             "board": self.connection.identity[2], "dependency": predecessor, "brief": None,
             "ready": False, "phase": "preparing",
             "caller": self.args.caller,
-            "caller_notices": caller.notices(self.config,participant,self.args.caller),
+            "caller_notices": caller.notices(self.config,participant,self.args.caller,
+                                              handover=self.handover if self.args.authority == "owner launch" else None),
         }
         return self.record.claim()
 
@@ -469,6 +470,8 @@ class Worker:
             "MALAK_TASK_INBOX": self.inbox, "MALAK_TASK_CREATION": creation,
             "MALAK_TASK_POSITION": position, "MALAK_TASK_TRACE": trace,
         }
+        for key in ("MALAK_RECIPE_CALLER", "MALAK_CALLER_PERMIT", "MALAK_CALLER_PERMITS", "MALAK_CALLER_ACTION", "MALAK_CALLER_RUN", "MALAK_OWNER_LAUNCH_TOKEN"):
+            env.pop(key, None)
         if self.demo_tmp:
             env["TMPDIR"] = self.demo_tmp
         return env
@@ -493,6 +496,7 @@ class Worker:
             "MALAK_RECIPE_REPORT_RETRY": "1",
         }
         if self.bound:
+            env["MALAK_CALLER_ACTION"] = self.exit_authorisation
             command = [board.MALAK_EXE, "--config", self.config, "recipe", "__worker-exit",
                        self.record.id, str(status), run / "out", env["MALAK_TASK_TRACE"]]
         else:
@@ -595,6 +599,7 @@ class Worker:
         self.started = False
         status = 3
         try:
+            self.exit_authorisation = json.loads(board.malak("--config", self.config, "recipe", "__worker-exit-authorise", self.record.id, run / "out", env["MALAK_TASK_TRACE"], str(os.getpid())).stdout)["permit"]
             tool = adapters.hook_tool(Path(command[0]).name)
             if tool is None:
                 out.details(f"No native Malak hooks configured for worker {self.args.name}.",

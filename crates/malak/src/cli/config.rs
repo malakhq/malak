@@ -320,7 +320,7 @@ fn create_default_board() -> Result<Option<String>, Error> {
 }
 
 /// Create a private folder and any missing folders above it.
-fn ensure_folder(path: &Path) -> Result<(), Error> {
+pub(super) fn ensure_folder(path: &Path) -> Result<(), Error> {
     if let Some(parent) = path.parent().filter(|parent| !parent.exists()) {
         ensure_folder(parent)?;
     }

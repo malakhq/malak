@@ -1,5 +1,6 @@
 use super::{board_list, board_names, config, output, owner_commands, owner_for_board};
 use malak::{CreationId, Error, Outcome};
+use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::PathBuf;
@@ -31,6 +32,12 @@ pub(super) fn stop_all(explicit: Option<PathBuf>) -> Result<(), Error> {
 }
 
 pub(super) fn stop_selected(path: Option<PathBuf>, run: Option<CreationId>) -> Result<(), Error> {
+    super::caller_policy::command(
+        path.clone(),
+        "board stop",
+        "board",
+        super::caller_policy::Scope::OwnerOnly,
+    )?;
     let settings = config::Config::read(path)?.board;
     let (mut client, _) = owner_for_board(&settings)?;
     let run = match run {
@@ -61,39 +68,137 @@ pub(super) fn stop(
     dry_run: bool,
     report: impl Fn(&board_names::LocalBoard, &str, Option<(&str, &str)>) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let mut refused = None;
+    for board in boards {
+        if let Err(error) = super::caller_policy::command(
+            Some(board.primary().path.clone()),
+            "board stop",
+            "board",
+            super::caller_policy::Scope::OwnerOnly,
+        ) {
+            refused = Some(error);
+        }
+    }
+    if let Some(error) = refused {
+        return Err(error);
+    }
+    stop_with(boards, dry_run, None, None, report)
+}
+
+/// The exact runs shown before an account-wide owner confirmation.
+pub(super) struct StopPlan(BTreeMap<PathBuf, Result<Option<String>, StopError>>);
+
+impl StopPlan {
+    pub fn prepare(boards: &[board_names::LocalBoard]) -> Self {
+        Self(
+            boards
+                .iter()
+                .map(|board| {
+                    let entry = board.primary();
+                    let result = entry
+                        .board
+                        .as_ref()
+                        .map_err(|error| StopError::Unknown(error.clone()))
+                        .and_then(|settings| stop_one(settings, true, None));
+                    (entry.path.clone(), result)
+                })
+                .collect(),
+        )
+    }
+
+    pub fn show(&self) -> Result<(), Error> {
+        for (config, result) in &self.0 {
+            let detail = match result {
+                Ok(Some(run)) => ("Run", run.clone()),
+                Ok(None) => ("State", "already stopped".into()),
+                Err(StopError::Unknown(error) | StopError::Running(error)) => {
+                    ("Reason", error.to_string())
+                }
+            };
+            output::details(
+                "Stop board",
+                &[("Config", &config.to_string_lossy()), (detail.0, &detail.1)],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn stop_confirmed(
+    boards: &[board_names::LocalBoard],
+    dry_run: bool,
+    caller: &serde_json::Value,
+    plan: &StopPlan,
+    report: impl Fn(&board_names::LocalBoard, &str, Option<(&str, &str)>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    stop_with(boards, dry_run, Some(caller), Some(plan), report)
+}
+
+fn stop_with(
+    boards: &[board_names::LocalBoard],
+    dry_run: bool,
+    caller: Option<&serde_json::Value>,
+    plan: Option<&StopPlan>,
+    report: impl Fn(&board_names::LocalBoard, &str, Option<(&str, &str)>) -> Result<(), Error>,
+) -> Result<(), Error> {
     if boards.is_empty() {
         return output::result("No board configurations found.");
     }
     let mut failed = false;
     for board in boards {
-        let (title, detail) = match &board.primary().board {
-            Ok(board) => match stop_one(board, dry_run) {
-                Ok(Some(run)) => (
-                    if dry_run {
-                        "Would stop board."
-                    } else {
-                        "Board stopped."
-                    },
-                    Some(("Run", run)),
+        let result = match &board.primary().board {
+            Ok(settings) => match plan.and_then(|plan| plan.0.get(&board.primary().path)) {
+                Some(Err(error)) => Err(error.clone()),
+                expected => stop_one(
+                    settings,
+                    dry_run,
+                    expected.and_then(|result| result.as_ref().ok()),
                 ),
-                Ok(None) => ("Board already stopped.", None),
-                Err(StopError::Unknown(error)) => (
-                    "Could not inspect board.",
-                    Some(("Reason", error.to_string())),
-                ),
-                Err(StopError::Running(error)) => {
-                    failed = true;
-                    (
-                        "Could not stop running board.",
-                        Some(("Reason", error.to_string())),
-                    )
-                }
             },
-            Err(error) => (
+            Err(error) => Err(StopError::Unknown(error.clone())),
+        };
+        let (title, detail) = match result {
+            Ok(Some(run)) => (
+                if dry_run {
+                    "Would stop board."
+                } else {
+                    "Board stopped."
+                },
+                Some(("Run", run)),
+            ),
+            Ok(None) => ("Board already stopped.", None),
+            Err(StopError::Unknown(error)) => (
                 "Could not inspect board.",
                 Some(("Reason", error.to_string())),
             ),
+            Err(StopError::Running(error)) => {
+                failed = true;
+                (
+                    "Could not stop running board.",
+                    Some(("Reason", error.to_string())),
+                )
+            }
         };
+        if let Some(caller) = caller {
+            let result = if matches!(
+                title,
+                "Could not stop running board." | "Could not inspect board."
+            ) {
+                Err(Error::unavailable(detail.as_ref().map_or_else(
+                    || "board unavailable".to_owned(),
+                    |(_, reason)| reason.clone(),
+                )))
+            } else {
+                Ok(())
+            };
+            super::caller_policy::account::record(
+                &board.primary().path,
+                "board stop",
+                "board",
+                caller,
+                result.as_ref().map(|_| ()),
+            )?;
+        }
         report(
             board,
             title,
@@ -110,12 +215,17 @@ pub(super) fn stop(
     Ok(())
 }
 
+#[derive(Clone)]
 enum StopError {
     Unknown(Error),
     Running(Error),
 }
 
-fn stop_one(board: &config::Board, dry_run: bool) -> Result<Option<String>, StopError> {
+fn stop_one(
+    board: &config::Board,
+    dry_run: bool,
+    expected: Option<&Option<String>>,
+) -> Result<Option<String>, StopError> {
     let inspect = |error| StopError::Unknown(config::io_error(error));
     let Some(directory) =
         config::open_owned_directory(&board.socket_folder, false).map_err(inspect)?
@@ -126,7 +236,7 @@ fn stop_one(board: &config::Board, dry_run: bool) -> Result<Option<String>, Stop
     if try_lock(folder).map_err(inspect)? {
         return Ok(None);
     }
-    match request(board, dry_run) {
+    match request(board, dry_run, expected) {
         Ok(run) => {
             if !dry_run {
                 await_release(folder)
@@ -146,9 +256,18 @@ fn stop_one(board: &config::Board, dry_run: bool) -> Result<Option<String>, Stop
     }
 }
 
-fn request(board: &config::Board, dry_run: bool) -> Result<String, Error> {
+fn request(
+    board: &config::Board,
+    dry_run: bool,
+    expected: Option<&Option<String>>,
+) -> Result<String, Error> {
     let (mut client, _) = owner_for_board(board)?;
     let run = owner_commands::current_run(&mut client)?;
+    if expected.is_some_and(|expected| expected.as_ref() != Some(&run)) {
+        return Err(Error::refused(
+            "the board run changed after the uninstall plan",
+        ));
+    }
     if !dry_run {
         owner_commands::stop_run(&mut client, &run)?;
     }

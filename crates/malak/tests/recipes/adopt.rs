@@ -182,6 +182,31 @@ fn adoption_reissue_refuses_a_still_bound_session() {
 }
 
 #[test]
+fn an_owner_confirmed_adoption_includes_requested_grants_once() {
+    let board = Fixture::new();
+    board.start();
+    let agent = Agent::start(&board);
+    let mut command = adopt(&board, Some(agent.pid()));
+    command.args(["--grant", "extra:send"]);
+    let result = output(owner_actor::command(command, Some(BOARD)));
+    assert!(result.status.success(), "{result:?}");
+    let diagnostics = String::from_utf8_lossy(&result.stderr);
+    assert!(diagnostics.contains("extra:send"), "{diagnostics}");
+    assert_eq!(
+        diagnostics.matches("Type malak").count(),
+        1,
+        "{diagnostics}"
+    );
+    let status = board.status();
+    assert!(
+        participant(&status, "researcher")["grant"][1]
+            .as_array()
+            .unwrap()
+            .contains(&json!(["extra", 1]))
+    );
+}
+
+#[test]
 fn an_owner_confirmed_adoption_reissues_without_a_second_prompt() {
     let board = Fixture::new();
     board.start();

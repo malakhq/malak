@@ -160,7 +160,15 @@ class BoardFixture:
         )
         self.env = {**os.environ, "HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / "xdg")}
         self.env.pop("MALAK_HANDOVER", None)
-        self.command = [self.malak, "--config", self.config, "board", "start"]
+        self.owner_actor = self.root / "native-owner"
+        compile_owner = ["cc", ROOT / "crates/malak/tests/fixtures/owner_actor.c", "-o", self.owner_actor]
+        if sys.platform.startswith("linux"):
+            compile_owner.append("-lutil")
+        subprocess.run(compile_owner, check=True, capture_output=True)
+        self.command = self.owner([self.malak, "--config", self.config, "board", "start"])
+
+    def owner(self, command):
+        return [self.owner_actor, "--confirm", self.root.name, *command]
 
     def __enter__(self):
         self.watcher = watch_board_home(self.root)
@@ -183,7 +191,7 @@ class BoardFixture:
 class BoardCleanupTests(unittest.TestCase):
     def test_a_running_board_with_a_relative_config_is_found(self):
         with BoardFixture() as board:
-            command = [board.malak, "board", "start", "--config", board.config.name]
+            command = board.owner([board.malak, "board", "start", "--config", board.config.name])
             with start_test_board(command, env=board.env, cwd=board.root):
                 self.assertEqual({entry.config for entry in board_processes(board.root)},
                                  {board.config})
