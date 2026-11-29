@@ -234,7 +234,22 @@ fn an_ended_claim_stays_ended_until_explicit_reissue() {
 
     assert_eq!(claim(&board, "bound")["state"], "ended");
     let old_key = std::fs::read(&handover).unwrap();
-    let (output, _) = enrol(&board, std::process::id());
+    let (refused, _) = enrol(&board, std::process::id());
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("REISSUE"));
+    let output = board
+        .without_handover(&[
+            "reissue",
+            "bound",
+            "--session",
+            &std::process::id().to_string(),
+            "--grant",
+            "lead:send",
+            "--out",
+        ])
+        .arg(&handover)
+        .output()
+        .unwrap();
 
     assert!(
         output.status.success(),

@@ -290,15 +290,46 @@ where
         path: &str,
         session: Option<u32>,
     ) -> Result<String, Error> {
+        self.replace_key("REKEY", id, fingerprint, path, session, None)
+    }
+
+    /// Explicitly reissue a participant with exactly the supplied grant.
+    ///
+    /// A stale fingerprint changes neither the grant nor the key. The grant is
+    /// saved before the new key and optional session binding.
+    pub fn reissue(
+        &mut self,
+        id: &ParticipantId,
+        fingerprint: &str,
+        grant: &Grant,
+        path: &str,
+        session: Option<u32>,
+    ) -> Result<String, Error> {
+        self.replace_key("REISSUE", id, fingerprint, path, session, Some(grant))
+    }
+
+    fn replace_key(
+        &mut self,
+        operation: &str,
+        id: &ParticipantId,
+        fingerprint: &str,
+        path: &str,
+        session: Option<u32>,
+        grant: Option<&Grant>,
+    ) -> Result<String, Error> {
         let rid = 1;
         let frame = encode_frame(
             rid,
-            "REKEY",
-            3 + usize::from(session.is_some()),
+            operation,
+            3 + usize::from(session.is_some()) + usize::from(grant.is_some()),
             |output| {
                 output.str("id").unwrap().str(id.as_str()).unwrap();
                 output.str("fingerprint").unwrap().str(fingerprint).unwrap();
                 output.str("path").unwrap().str(path).unwrap();
+                if let Some(grant) = grant {
+                    output.str("grant").unwrap();
+                    write_grant(output, grant);
+                }
                 if let Some(pid) = session {
                     output.str("session").unwrap().u32(pid).unwrap();
                 }
@@ -529,7 +560,7 @@ fn answer(
 
 fn attachment_closed() -> Error {
     Error::refused(
-        "the board closed the attachment. If this handover is in use by another session, re-issue it with malak enrol NAME --session PID, malak recipe worker-start NAME --again, or malak recipe lead-up",
+        "the board closed the attachment. If this handover is in use by another session, re-issue it with malak reissue NAME --grant PATTERN:ACTIONS --out PATH --session PID, malak recipe worker-start NAME --again, or malak recipe lead-up",
     )
 }
 

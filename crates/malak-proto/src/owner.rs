@@ -34,6 +34,8 @@ pub enum OwnerOperation {
     Enrol,
     /// Replace one participant's key.
     Rekey,
+    /// Replace a participant's grant and key explicitly.
+    Reissue,
     /// Revoke a participant.
     Revoke,
     /// Release one participant's current session claim.
@@ -68,6 +70,7 @@ impl OwnerOperation {
             "STATUS" => Self::Status,
             "ENROL" => Self::Enrol,
             "REKEY" => Self::Rekey,
+            "REISSUE" => Self::Reissue,
             "REVOKE" => Self::Revoke,
             "RELEASE" => Self::Release,
             "WORKER_EXIT" => Self::WorkerExit,

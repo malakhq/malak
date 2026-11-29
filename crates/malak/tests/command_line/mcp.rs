@@ -1261,7 +1261,7 @@ fn a_lead_server_started_before_lead_up_works_after_it() {
         assert!(
             notice["id"]
                 .as_str()
-                .is_some_and(|id| id.starts_with("claim-lead-") && id.ends_with("-accepted"))
+                .is_some_and(|id| id.starts_with("malak:claim-lead-") && id.ends_with("-accepted"))
         );
         assert!(notice["text"].as_str().unwrap().starts_with(&format!(
             "lead is on the board (PID {},",

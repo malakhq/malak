@@ -493,9 +493,9 @@ fn lead_up_with_agent_id(board: &Fixture, id: &str) {
         let notice = messages
             .iter()
             .find(|message| {
-                message["id"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("claim-lead-") && id.ends_with("-accepted"))
+                message["id"].as_str().is_some_and(|id| {
+                    id.starts_with("malak:claim-lead-") && id.ends_with("-accepted")
+                })
             })
             .expect("lead claim notice");
         board.lead(&[

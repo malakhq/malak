@@ -33,10 +33,12 @@ pub(super) fn enrich(config: Option<&Path>, label: &mut Map<String, Value>) {
         return;
     };
     let notice = label.get("id").and_then(Value::as_str).unwrap_or("");
-    let owner_notice =
-        sender == "malakowner" && notice.starts_with("claim-") && notice.ends_with("-accepted");
+    let claim_notice = notice.strip_prefix("malak:").unwrap_or(notice);
+    let owner_notice = sender == "malakowner"
+        && claim_notice.starts_with("claim-")
+        && claim_notice.ends_with("-accepted");
     let id = if owner_notice {
-        notice
+        claim_notice
             .strip_prefix("claim-")
             .and_then(|part| part.strip_suffix("-accepted"))
             .and_then(|part| part.rsplit_once('-'))

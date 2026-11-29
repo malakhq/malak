@@ -152,6 +152,7 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
             let accepted = fact["sender"] == "malakowner"
                 && fact["kind"] == "note"
                 && fact["id"].as_str().is_some_and(|notice| {
+                    let notice = notice.strip_prefix("malak:").unwrap_or(notice);
                     notice.starts_with(&format!("claim-{id}-")) && notice.ends_with("-accepted")
                 });
             let finished = fact["sender"] == id

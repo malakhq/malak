@@ -13,6 +13,7 @@ const COMMANDS: &[&[&str]] = &[
     &["enrol"],
     &["grant"],
     &["rekey"],
+    &["reissue"],
     &["revoke"],
     &["channel"],
     &["channel", "create"],

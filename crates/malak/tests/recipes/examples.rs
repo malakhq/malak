@@ -41,9 +41,9 @@ impl Example {
         run(example.shell("malak recipe lead-up"));
         wait_for_event("the example lead's accepted-claim notice", || {
             example.read("lead").into_iter().find(|record| {
-                record["id"]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("claim-lead-") && id.ends_with("-accepted"))
+                record["id"].as_str().is_some_and(|id| {
+                    id.starts_with("malak:claim-lead-") && id.ends_with("-accepted")
+                })
             })
         });
         run(example.shell("malak channel remove lead\nmalak channel create lead"));
@@ -399,6 +399,13 @@ examples! {
     rekey_replaces_alices_working_key: "rekey" [running] |example| {
         example.run();
         assert_eq!(example.first_on("lead")["text"], "New key works.");
+        let old = output(example.shell(r#"MALAK_HANDOVER="$PWD/alice.key" malak send lead retired"#));
+        assert!(!old.status.success(), "{old:?}");
+    }
+
+    reissue_replaces_alices_complete_grant: "reissue" [running] |example| {
+        example.run();
+        assert_eq!(participant(&example.board.status(), "alice")["grant"], json!([null, [["lead", 1]]]));
         let old = output(example.shell(r#"MALAK_HANDOVER="$PWD/alice.key" malak send lead retired"#));
         assert!(!old.status.success(), "{old:?}");
     }

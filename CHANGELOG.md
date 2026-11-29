@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Reserve `malak:` and legacy `claim-` message IDs for board-generated
+  lifecycle and notice messages. Participant SEND refuses these IDs before
+  storage, so a worker cannot preempt its exit report. Exact board report
+  retries retain their receipt. Fresh ENROL never revives an ended or released
+  participant: use the explicit owner REISSUE operation (`malak reissue`) with
+  its expected fingerprint and complete requested grant. Reissue saves that
+  grant before replacing the key/session and records its caller. Guest and
+  adoption reuse now use REISSUE; recorded owner readers continue using REKEY.
+
 - Add owner-confirmed top-lead seating, candidate ramp progress, resumable
   fingerprint-checked switching, and daily archive/index briefs. New seats use
   `top:NAME` and `top/ramp`; existing chief-of-staff names remain readable.

@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "read",
     "recipe",
     "recover",
+    "reissue",
     "rekey",
     "release",
     "revoke",

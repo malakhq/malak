@@ -154,6 +154,17 @@ impl Authority {
     }
 
     pub(crate) fn check_name(&self, name: &ParticipantName) -> Result<(), Error> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self
+            .names
+            .get(name)
+            .and_then(|id| self.claim(id))
+            .is_some_and(|claim| claim.state != crate::ClaimState::Bound)
+        {
+            return Err(Error::refused(
+                "participant name belongs to an ended or released participant; use explicit REISSUE (malak reissue)",
+            ));
+        }
         if self.names.contains_key(name) || name.as_str() == "lead" {
             return Err(Error::refused("participant name is in use"));
         }

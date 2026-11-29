@@ -4,6 +4,14 @@ Local caller checks are implemented in `cli/caller_policy.rs`. Enrolment
 uses this shared native policy for raw CLI ENROL, worker-start/queue, adopt,
 guest, top add/switch, organisation reader enrolment and lead-up on a roster's
 top board. The follow-up lane applies it to the remaining owner-door handlers.
+The explicit `reissue` command also calls the shared check: a bound
+lead may reissue its own subs, while reissuing `lead` is owner-only. Each allowed
+or refused request records its caller. Registered reader grants must still
+match their complete template.
+An owner-confirmed guest/adopt recipe carries its single-use registration
+permit into REISSUE. The child resolves the existing ID to that same permitted
+name, board and reader classification, then consumes the existing permit through
+the shared checker. A registration permit cannot reissue the lead.
 The board protocol and owner-door credentials are unchanged: same-user raw
 owner-wire clients remain trusted and can bypass CLI policy. Actual owner
 credential isolation needs separate users or sandboxes.

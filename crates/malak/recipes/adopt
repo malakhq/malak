@@ -120,9 +120,10 @@ def arguments():
     return args
 
 
-def issue(config, name, pid, handover, grants):
+def issue(config, name, pid, handover, grants, current=None):
     options = [word for grant in grants for word in ("--grant", grant)]
-    result = board.malak("--config", config, "enrol", name, "--session", str(pid),
+    operation, target = ("reissue", current) if current else ("enrol", name)
+    result = board.malak("--config", config, operation, target, "--session", str(pid),
                          "--out", handover, "--json", *options)
     return json.loads(result.stdout)["id"]
 
@@ -130,7 +131,8 @@ def issue(config, name, pid, handover, grants):
 def adopt_worker(connection, name, pid, grants, caller_info=None):
     config, state = connection.config, connection.state
     with select_enrolment(state, name):
-        current = named(connection.status(), name)
+        status = connection.status()
+        current = named(status, name)
         if current is None:
             board.check_new_participant_name(name)
         if current:
@@ -139,16 +141,18 @@ def adopt_worker(connection, name, pid, grants, caller_info=None):
             if (live or not record.on_board(evidence, connection.identity)
                     or evidence.get("phase") != "adopted"):
                 raise board.RecipeError(f"{name!r} already belongs to a participant enrolled another way")
+            person = next(person for person in status["participants"] if person["id"] == current)
+            if (person.get("claim") or {}).get("state") not in ("ended", "released"):
+                raise board.RecipeError(f"{name!r} still has an active session; end or release it before adoption reissue")
 
         private = Path(tempfile.mkdtemp(prefix="adopt.", dir=state))
         handover = private / "handover"
         participant = None
         try:
-            participant = issue(config, name, pid, handover, ["lead:send", *grants])
+            participant = issue(config, name, pid, handover, ["lead:send", *grants], current)
             if current is not None and participant != current:
                 raise board.RecipeError(f"re-issue returned a different participant ID for {name!r}")
-            if current is None or grants:
-                prepare_worker_access(config, name, participant, grants)
+            prepare_worker_access(config, name, participant, grants)
             inbox = f"to/{participant}"
             record = LaunchRecord(state, participant)
             with record.claim():

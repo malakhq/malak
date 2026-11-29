@@ -2,6 +2,7 @@
 
 Add new entries at the top. Start each line with its date and keep existing lines stable so upgrades can find the previous build's place in the list.
 
+- 2026-11-27 · Fresh `enrol` refuses ended or released names. Use `malak reissue NAME --grant PATTERN:ACTIONS --out HANDOVER --session PID` to replace the participant's complete grant and key explicitly; guest/adopt reuse does this for you. `malak:` and legacy `claim-` message IDs are reserved for board lifecycle and notice messages, including worker exit reports.
 - 2026-11-27 · Organisation settings follow the board's pinned public-key ID. A second config for the same board keeps its role limits, top lead-up rule, reader recovery and caller provenance. Registered names and config paths remain visible to the owner.
 - 2026-11-27 · Enrol workers as their own board's bound lead. A held sub or another board's lead cannot gain owner power through a terminal. For a cross-board guest, the owner creates it at a terminal with `--session SENDING_SESSION_PID` and `--out HANDOVER`; the sending lead uses that assigned handover, and the owner revokes it after the exchange. `recipe workers --who NAME` shows who requested starts and refused attempts.
 - 2026-11-27 · The owner seats and switches the top lead with `recipe top add` and `top switch --expect-lead`. A candidate records its ramp with `top ramp --step`; the current top lead keeps daily `archive` and `index` briefs with `top daily`.

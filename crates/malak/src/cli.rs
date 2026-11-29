@@ -116,7 +116,7 @@ enum Command {
     /// Install a Malak upgrade, refresh agent integrations and restart running boards.
     #[command(after_help = examples::help(&["upgrade"]))]
     Upgrade(upgrade::Options),
-    /// Enrol a participant and write their private handover.
+    /// Enrol a new participant; ended or released names need explicit reissue.
     #[command(after_help = examples::help(&["enrol"]))]
     Enrol {
         /// New name: 1–24 lowercase letters, digits or hyphens; start with a letter, no double or trailing hyphen.
@@ -161,6 +161,23 @@ enum Command {
         session: Option<u32>,
         #[arg(long)]
         out: PathBuf,
+    },
+    /// Explicitly reissue a participant with exactly the requested grant.
+    #[command(after_help = examples::help(&["reissue"]))]
+    Reissue {
+        #[arg(value_name = "NAME_OR_ID")]
+        target: String,
+        #[arg(long = "grant", value_name = "PATTERN:ACTIONS", required = true)]
+        grants: Vec<String>,
+        #[arg(long)]
+        fingerprint: Option<String>,
+        /// Bind the replacement to this running session on the board host.
+        #[arg(long, value_name = "PID")]
+        session: Option<u32>,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
     /// Release the current session claim of a participant.
     #[command(after_help = examples::help(&["release"]))]
@@ -627,6 +644,68 @@ impl Args {
             }
             Command::Release { target } => {
                 owner_commands::release(&mut owner(self.config)?, &target)
+            }
+            Command::Reissue {
+                target,
+                grants,
+                fingerprint,
+                session,
+                out,
+                json,
+            } => {
+                let grant = grant(&grants)?;
+                let mut client = owner(self.config.clone())?;
+                let caller_config =
+                    std::path::absolute(self.config.clone().map_or_else(config::default_path, Ok)?)
+                        .map_err(config::io_error)?;
+                let caller =
+                    caller_policy::capture_enrol(&caller_config, std::env::args().collect())?;
+                let mut request = caller_policy::Request {
+                    config: caller_config.clone(),
+                    operation: "reissue".into(),
+                    participant: target.clone(),
+                    scope: if target == "lead" {
+                        caller_policy::Scope::OwnerOnly
+                    } else {
+                        caller_policy::Scope::OwnBoardAndSubs
+                    },
+                    confirmation: board_names::name(&board_group::Entry::read(caller_config)),
+                    prompt: None,
+                    audit_root: None,
+                };
+                let (id, name) = match owner_commands::participant_identity(&mut client, &target) {
+                    Ok(identity) => identity,
+                    Err(error) => {
+                        caller_policy::audit(
+                            &request,
+                            &caller.snapshot,
+                            false,
+                            &error.to_string(),
+                        )?;
+                        return Err(error);
+                    }
+                };
+                request.participant = name;
+                if id.is_lead() {
+                    let caller =
+                        caller_policy::capture(&request.config, None, std::env::args().collect())?;
+                    caller_policy::check(&caller, &request)?;
+                } else {
+                    let reader = reader_seats::registered(self.config.clone(), &id)?;
+                    caller_policy::check_enrol(&caller, &request, reader, &grant, true)?;
+                }
+                reader_seats::check_grant(self.config.clone(), &mut client, &id, &grant)?;
+                if !caller_policy::reader_grant(self.config.clone(), &id, &grant)? {
+                    return Err(Error::refused(
+                        "reader reissue requires its exact roster grant",
+                    ));
+                }
+                let mut activation =
+                    org::activation::Guard::begin(self.config.clone(), Some(&id), false)?;
+                if let Some(activation) = activation.as_mut() {
+                    activation.record(&id, true)?;
+                }
+                owner_commands::reissue(&mut client, &id, fingerprint, &grant, &out, session, json)
             }
             Command::Revoke { target } => owner_commands::revoke(&mut owner(self.config)?, &target),
             Command::Channel { command } => {
@@ -1098,6 +1177,10 @@ impl Args {
             Command::Rekey { id, out, .. } => (
                 format!("replace the credential for {id} at {}", out.display()),
                 check_participant,
+            ),
+            Command::Reissue { target, out, .. } => (
+                format!("reissue {target} with handover at {}", out.display()),
+                "Check the requested grant, current fingerprint and running session.",
             ),
             Command::Release { target } => (
                 format!("release the session claim for {target}"),
