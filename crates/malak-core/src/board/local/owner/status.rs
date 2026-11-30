@@ -40,7 +40,12 @@ impl LocalEntrances {
 fn encode_status(status: &BoardStatus, mechanism: Option<&str>) -> Vec<u8> {
     let mut output = Encoder::new(Vec::new());
     output
-        .map(5 + u64::from(status.lead_session.is_some()))
+        .map(6 + u64::from(status.lead_session.is_some()))
+        .unwrap();
+    output
+        .str("credential_notice_supported")
+        .unwrap()
+        .bool(true)
         .unwrap();
     output
         .str("started_at_ms")

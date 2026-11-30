@@ -116,75 +116,13 @@ fn plan(explicit: Option<PathBuf>) -> Result<Vec<Change>, Error> {
 }
 
 fn agent_files(renamed: &mut BTreeSet<PathBuf>, changes: &mut Vec<Change>) -> Result<(), Error> {
-    let root = crate::cli::board_list::directory()?;
-    let manifest = root.join("agents.json");
-    if !manifest.try_exists().map_err(config::io_error)? {
-        return Ok(());
-    }
-    let source = recorded_file(&manifest, true)?;
-    let plan: Value =
-        serde_json::from_slice(&source).map_err(|error| config::io_error(error.into()))?;
-    for change in plan["mcp"].as_array().into_iter().flatten() {
-        let Some(path) = change["path"].as_str().map(Path::new) else {
-            continue;
-        };
-        if !path.try_exists().map_err(config::io_error)? {
-            continue;
-        }
-        let source = recorded_file(path, false)?;
-        let entry = if let Some(expected) = change.get("entry") {
-            let Ok(current) = serde_json::from_slice::<Value>(&source) else {
-                continue;
-            };
-            if current["mcpServers"]["malak"] != *expected {
-                continue;
-            }
-            expected.clone()
-        } else if let Some(added) = change["added"].as_str() {
-            let text = std::str::from_utf8(&source)
-                .map_err(|_| Error::refused("invalid generated agent configuration"))?;
-            if added.is_empty() || text.matches(added).count() != 1 {
-                continue;
-            }
-            let current: toml::Value = toml::from_str(added)
-                .map_err(|_| Error::refused("invalid generated agent configuration"))?;
-            serde_json::to_value(&current).map_err(|error| config::io_error(error.into()))?["mcp_servers"]["malak"].clone()
-        } else {
-            continue;
-        };
-        for variable in ["MALAK_HANDOVER", "MALAK_SEAT"] {
-            if let Some(path) = entry["env"][variable].as_str() {
-                add_rename(Path::new(path), renamed, changes)?;
-            }
-        }
-        let args = entry["args"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>();
-        for (index, arg) in args.iter().enumerate() {
-            for flag in ["--handover", "--seat", "--lead-handover", "--lead-seat"] {
-                if *arg == flag
-                    && let Some(path) = args.get(index + 1)
-                {
-                    add_rename(Path::new(path), renamed, changes)?;
-                }
-                if let Some(path) = arg.strip_prefix(&format!("{flag}=")) {
-                    add_rename(Path::new(path), renamed, changes)?;
-                }
-            }
+    for (_, paths) in crate::cli::managed_seats::agent_paths(&crate::cli::board_list::directory()?)?
+    {
+        for path in paths {
+            add_rename(&path, renamed, changes)?;
         }
     }
     Ok(())
-}
-
-fn recorded_file(path: &Path, private: bool) -> Result<Vec<u8>, Error> {
-    let (parent, name) = trusted_parent(path, geteuid().as_raw()).map_err(config::io_error)?;
-    let name = name
-        .to_str()
-        .ok_or_else(|| Error::refused("invalid recorded path"))?;
-    read(&parent, name, private)
 }
 
 fn read(parent: &Directory, name: &str, private: bool) -> Result<Vec<u8>, Error> {
@@ -227,7 +165,14 @@ fn walk(
             let before = read(&parent, &name, true)?;
             let mut value: Value =
                 serde_json::from_slice(&before).map_err(|error| config::io_error(error.into()))?;
-            if update(&mut value, renamed, changes)? {
+            let updated = if depth == 0
+                && matches!(name.as_str(), "managed-seats.json" | "rekey-progress.json")
+            {
+                update_credential_paths(&mut value, &name, renamed, changes)?
+            } else {
+                update(&mut value, renamed, changes)?
+            };
+            if updated {
                 changes.push(Change::Json(file, before, value));
             }
         }
@@ -325,8 +270,44 @@ fn update(
     Ok(changed)
 }
 
+fn update_credential_paths(
+    value: &mut Value,
+    name: &str,
+    renamed: &mut BTreeSet<PathBuf>,
+    changes: &mut Vec<Change>,
+) -> Result<bool, Error> {
+    let mut changed = false;
+    let paths: Vec<&mut Value> = if name == "managed-seats.json" {
+        value
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row.get_mut("path"))
+            .collect()
+    } else {
+        value["managed_paths"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    for value in paths {
+        if let Some(text) = value.as_str() {
+            let path = Path::new(text);
+            let to = destination(path);
+            if to != path {
+                add_rename(path, renamed, changes)?;
+                *value = Value::String(to.to_string_lossy().into_owned());
+                changed = true;
+            }
+        }
+    }
+    Ok(changed)
+}
+
 fn metadata(parent: &Path, name: &str) -> bool {
-    parent.ends_with("org") && ["roster.json", "switch.json"].contains(&name)
+    matches!(name, "managed-seats.json" | "rekey-progress.json")
+        || parent.ends_with("org") && ["roster.json", "switch.json"].contains(&name)
         || parent.ends_with("guest-inboxes") && name == "inboxes.json"
         || parent.ends_with("launches")
             && name

@@ -310,6 +310,13 @@ class Worker:
             (self.private / "retry-brief").unlink(missing_ok=True)
 
     def phase(self, phase, **fields):
+        for field in ("launcher_pid", "agent_pid"):
+            if field in fields:
+                pid = fields[field]
+                identity = (json.loads(board.malak("recipe", "__session-process", "--exact", str(pid)).stdout or "null")
+                            if pid is not None else None)
+                fields[field.replace("_pid", "_start_time")] = (
+                    identity["start_time"] if identity and identity.get("pid") == pid else None)
         self.evidence.update(phase=phase, **fields)
         self.record.save(self.evidence)
 

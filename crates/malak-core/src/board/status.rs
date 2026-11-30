@@ -38,6 +38,23 @@ pub struct ParticipantStatus {
     pub claim: Option<Arc<crate::Claim>>,
 }
 
+impl From<&ParticipantView> for ParticipantStatus {
+    fn from(view: &ParticipantView) -> Self {
+        Self {
+            id: view.id.clone(),
+            name: view.name.clone(),
+            revoked: view.revoked,
+            grant: view.grant.clone(),
+            fingerprint: view.fingerprint.clone(),
+            connections: view.connections.load(Ordering::Acquire),
+            enrolled_at_ms: view.times.enrolled_at_ms,
+            grant_changed_at_ms: view.times.grant_changed_at_ms,
+            revoked_at_ms: view.times.revoked_at_ms,
+            claim: view.claim.clone(),
+        }
+    }
+}
+
 /// The owner-visible state of a channel creation.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -118,18 +135,7 @@ impl Board {
             .participants
             .iter()
             .filter(|view| channel.is_none() && participant.is_none_or(|id| *id == view.id))
-            .map(|view| ParticipantStatus {
-                id: view.id.clone(),
-                name: view.name.clone(),
-                revoked: view.revoked,
-                grant: view.grant.clone(),
-                fingerprint: view.fingerprint.clone(),
-                connections: view.connections.load(Ordering::Acquire),
-                enrolled_at_ms: view.times.enrolled_at_ms,
-                grant_changed_at_ms: view.times.grant_changed_at_ms,
-                revoked_at_ms: view.times.revoked_at_ms,
-                claim: view.claim.clone(),
-            })
+            .map(ParticipantStatus::from)
             .collect();
         let channels = snapshot
             .channels

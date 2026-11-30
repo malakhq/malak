@@ -345,6 +345,22 @@ pub(super) fn event(at: Option<u64>, action: &str) -> String {
     format!("{}  {}", clock(at), display(action))
 }
 
+pub(super) fn shell_word(path: &std::path::Path) -> String {
+    if let Some(text) = path.to_str()
+        && display(text) == text
+    {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    // Quote unusual Unix filenames byte for byte without printing control sequences.
+    use std::os::unix::ffi::OsStrExt;
+    let mut word = String::from("$'");
+    for byte in path.as_os_str().as_bytes() {
+        write!(word, "\\{byte:03o}").unwrap();
+    }
+    word.push('\'');
+    word
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

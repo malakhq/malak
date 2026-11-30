@@ -24,6 +24,13 @@ enum Lead {
 }
 
 impl Start {
+    pub(super) fn initial_authority(
+        &self,
+        local_uid: Option<u32>,
+    ) -> Result<crate::authority::Authority, Error> {
+        initial_authority(self.keys.as_deref(), self.lead.as_ref(), local_uid)
+    }
+
     pub(super) fn direct(inspected: InspectedJournal) -> Result<Self, Error> {
         let start = Self::load(inspected)?;
         if start.run.is_some() || matches!(start.lead, Some(Lead::Local { .. })) {
@@ -107,6 +114,50 @@ pub(super) fn first_run<'a>(
     entries: impl Iterator<Item = (Checkpoint, &'a [u8])>,
 ) -> Result<Option<u64>, Error> {
     Ok(prefix(entries)?.3.map(|(sequence, _)| sequence))
+}
+
+pub(super) fn participant_prefix<'a>(
+    entries: impl Iterator<Item = (Checkpoint, &'a [u8])>,
+) -> Result<(crate::authority::Authority, u64, bool), Error> {
+    let (keys, lead, _, run) = prefix(entries)?;
+    let (sequence, _) =
+        run.ok_or_else(|| Error::unavailable("participant inventory has no completed run"))?;
+    let local_uid = match &lead {
+        Some(Lead::Local { uid, .. }) => Some(*uid),
+        _ => None,
+    };
+    Ok((
+        initial_authority(keys.as_deref(), lead.as_ref(), local_uid)?,
+        sequence,
+        local_uid.is_some(),
+    ))
+}
+
+fn initial_authority(
+    keys: Option<&SavedKeys>,
+    lead: Option<&Lead>,
+    local_uid: Option<u32>,
+) -> Result<crate::authority::Authority, Error> {
+    let keys = keys.ok_or_else(order)?;
+    let lead = lead.ok_or_else(order)?;
+    let at_ms = match lead {
+        Lead::Direct(_, at_ms)
+        | Lead::Local {
+            enrolled_at_ms: at_ms,
+            ..
+        } => *at_ms,
+    };
+    let mut authority = crate::authority::Authority::new(crate::ParticipantId::lead(), at_ms);
+    if let Some(uid) = local_uid {
+        let Lead::Local { key, retired, .. } = lead else {
+            return Err(order());
+        };
+        authority.set_local_keys(*keys.board.public(), *keys.owner.public(), *key, uid)?;
+        for key in retired {
+            authority.retire_key(*key)?;
+        }
+    }
+    Ok(authority)
 }
 
 fn prefix<'a>(mut entries: impl Iterator<Item = (Checkpoint, &'a [u8])>) -> Result<Prefix, Error> {

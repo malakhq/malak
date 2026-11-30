@@ -1054,15 +1054,24 @@ fn queued_revocation_ends_the_wait_before_the_predecessor_reports() {
     let board = scratch();
     let _a = gated(&board);
     let mut b = waiting(&board, "b", "a", &[], &["touch", "b.started"]);
-    run(board.owner(&["revoke", &id(&board, "b")]));
+    let participant = id(&board, "b");
+    run(board.owner(&["revoke", &participant]));
     b.finish(false);
     assert!(!marker(&board, "b.started"));
-    assert!(reports(&board).iter().any(|row| {
-        row["text"]
-            .as_str()
-            .unwrap()
-            .contains("queued enrolment was revoked")
-    }));
+    // Owner revoke now stops the managed launcher. Its durable owner notice
+    // records the result even when that launcher cannot post another report.
+    assert!(
+        messages(&board.lead(&["read", "rail", "--json"]))
+            .iter()
+            .any(|row| {
+                let text = row["text"].as_str().unwrap();
+                row["sender"] == "malakowner"
+                    && row["grade"] == "proven"
+                    && text.contains("Operation: revoke\n")
+                    && text.contains(&format!("Participant ID: {participant}\n"))
+                    && text.contains("Outcome: done\n")
+            })
+    );
 }
 
 #[test]

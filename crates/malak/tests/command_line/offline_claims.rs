@@ -170,6 +170,91 @@ fn offline_claim_inspection_preserves_all_bytes_mtimes_and_names() {
 }
 
 #[test]
+fn offline_participant_inventory_preserves_all_bytes_mtimes_and_names() {
+    let mut board = Fixture::new();
+    board.bind_own_lead();
+    board.enrol("alice");
+    stop(&mut board);
+    let before = snapshot(board.socket.path());
+
+    malak_core::inspect_participants(board.socket.path().join("st")).unwrap();
+
+    assert_eq!(snapshot(board.socket.path()), before);
+}
+
+#[test]
+fn offline_participant_inventory_matches_saved_public_authority() {
+    let mut board = Fixture::new();
+    board.bind_own_lead();
+    let (alice, _) = board.enrol("alice");
+    let id = alice.strip_prefix("to/").unwrap();
+    run(board
+        .owner_command(&["rekey", id, "--out"])
+        .arg(board.socket.path().join("alice-replaced.seat")));
+    let expected = board.status();
+    stop(&mut board);
+
+    let actual = malak_core::inspect_participants(board.socket.path().join("st")).unwrap();
+
+    assert_eq!(
+        actual.len(),
+        expected["participants"].as_array().unwrap().len()
+    );
+    for person in actual {
+        let saved = expected["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|saved| saved["id"] == person.id.as_str())
+            .unwrap();
+        assert_eq!(saved["name"], person.name.as_str());
+        assert_eq!(saved["fingerprint"].as_str(), person.fingerprint.as_deref());
+        assert_eq!(saved["revoked"].as_bool(), Some(person.revoked));
+        assert_eq!(person.connections, 0);
+        assert_eq!(
+            saved["claim"]["state"].as_str(),
+            person.claim.as_ref().map(|claim| claim.state.as_str())
+        );
+    }
+}
+
+#[test]
+fn offline_participant_inventory_does_not_omit_revoked_participants() {
+    let mut board = Fixture::new();
+    let (alice, _) = board.enrol("alice");
+    let id = alice.strip_prefix("to/").unwrap();
+    run(&mut board.owner_command(&["revoke", id]));
+    stop(&mut board);
+
+    let people = malak_core::inspect_participants(board.socket.path().join("st")).unwrap();
+
+    let alice = people
+        .iter()
+        .find(|person| person.id.as_str() == id)
+        .unwrap();
+    assert!(alice.revoked);
+    assert!(alice.fingerprint.is_none());
+}
+
+#[test]
+fn torn_participant_inventory_is_unknown() {
+    let mut board = Fixture::new();
+    stop(&mut board);
+    tear_claim_journal(&board);
+
+    assert!(malak_core::inspect_participants(board.socket.path().join("st")).is_err());
+}
+
+#[test]
+fn missing_participant_inventory_creates_nothing() {
+    let home = BoardHome::new();
+    let missing = home.path().join("missing");
+
+    assert!(malak_core::inspect_participants(&missing).is_err());
+    assert!(!missing.exists());
+}
+
+#[test]
 fn offline_sub_claim_refuses_owner_fallback() {
     let mut board = Fixture::new();
     let (inbox, _) = board.enrol("alice");
@@ -237,6 +322,15 @@ fn offline_claim_inspection_includes_archived_claims() {
     let mut board = Fixture::new();
     board.bind_own_lead();
     stop(&mut board);
+    compact(&board);
+    let before = snapshot(board.socket.path());
+
+    assert_eq!(stored(&board), SessionClaim::Bound("lead".parse().unwrap()));
+
+    assert_eq!(snapshot(board.socket.path()), before);
+}
+
+fn compact(board: &Fixture) {
     let loaded = malak_journal::StateFolder::acquire_existing(board.socket.path().join("st"))
         .unwrap()
         .inspect()
@@ -245,11 +339,64 @@ fn offline_claim_inspection_includes_archived_claims() {
     let mut writer = loaded.activate().unwrap();
     writer.compact(&archive).unwrap();
     drop(writer);
+}
+
+#[test]
+fn offline_participant_inventory_includes_archived_authority() {
+    let mut board = Fixture::new();
+    let (alice, _) = board.enrol("alice");
+    let id = alice.strip_prefix("to/").unwrap();
+    let expected = board.status();
+    stop(&mut board);
+    compact(&board);
     let before = snapshot(board.socket.path());
 
-    assert_eq!(stored(&board), SessionClaim::Bound("lead".parse().unwrap()));
+    let people = malak_core::inspect_participants(board.socket.path().join("st")).unwrap();
 
+    let alice = people
+        .iter()
+        .find(|person| person.id.as_str() == id)
+        .unwrap();
+    let expected = expected["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id)
+        .unwrap();
+    assert_eq!(
+        alice.fingerprint.as_deref(),
+        expected["fingerprint"].as_str()
+    );
     assert_eq!(snapshot(board.socket.path()), before);
+}
+
+#[test]
+fn successful_enrol_records_only_the_managed_path_and_public_identity() {
+    use std::os::unix::fs::PermissionsExt;
+    let board = Fixture::new();
+    let (inbox, _) = board.enrol("alice");
+    let id = inbox.strip_prefix("to/").unwrap();
+    let path = board.socket.path().join("st/managed-seats.json");
+
+    let registry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+
+    let entry = registry
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .unwrap();
+    assert_eq!(
+        entry
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["fingerprint", "id", "path"]
+    );
+    assert_eq!(entry["fingerprint"].as_str().unwrap().len(), 64);
+    assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
 }
 
 #[test]

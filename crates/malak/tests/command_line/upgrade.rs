@@ -964,3 +964,169 @@ fn upgrade_renames_old_seat_files_and_managed_agent_config_once() {
         notices
     );
 }
+
+#[test]
+fn upgrade_with_rekey_rotates_while_stopped_and_restarts_only_running_boards() {
+    let fixture = upgrade_fixture();
+    change_build(&fixture);
+    cargo(&fixture, INSTALL);
+    let source = checkout(&fixture.home, VERSION);
+    let mut board = old_board(&fixture);
+    let mut stopped = old_board(&fixture);
+    run(&mut stopped.without_seat(&["board", "stop"]));
+    stopped.board.wait().unwrap();
+    let stopped_before = malak_core::inspect_participants(stopped.socket.path().join("st"))
+        .unwrap()
+        .into_iter()
+        .find(|person| person.id.is_lead())
+        .unwrap()
+        .fingerprint;
+    let old_seat = board.lead();
+    let copy = board.socket.path().join("copy.seat");
+    fs::copy(&old_seat, &copy).unwrap();
+    let before = board.status();
+    let output = run(command(&fixture, &["upgrade", "--rekey", "--path"])
+        .arg(source)
+        .arg("--config")
+        .arg(&board.config));
+    assert!(output.contains("credential steps completed"), "{output}");
+    let after = board.status();
+    assert_ne!(before["run"], after["run"]);
+    assert_ne!(
+        before["participants"][0]["fingerprint"],
+        after["participants"][0]["fingerprint"]
+    );
+    assert!(
+        LocalClient::participant_with_wait(
+            Arc::new(UnixTransport::default()),
+            HandoverFile::read(copy).unwrap(),
+            None,
+            Duration::from_secs(1)
+        )
+        .is_err()
+    );
+    let stopped_after = malak_core::inspect_participants(stopped.socket.path().join("st"))
+        .unwrap()
+        .into_iter()
+        .find(|person| person.id.is_lead())
+        .unwrap()
+        .fingerprint;
+    assert_ne!(stopped_before, stopped_after);
+    assert_eq!(
+        stopped
+            .without_seat(&["board", "status"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(3)
+    );
+    board.board.wait().unwrap();
+    run(&mut board.owner_command(&["board", "stop"]));
+}
+
+#[test]
+fn upgrade_without_rekey_preserves_credentials() {
+    let fixture = upgrade_fixture();
+    change_build(&fixture);
+    cargo(&fixture, INSTALL);
+    let source = checkout(&fixture.home, VERSION);
+    let mut board = old_board(&fixture);
+    let before = fs::read(board.lead()).unwrap();
+    run(command(&fixture, &["upgrade", "--path"])
+        .arg(source)
+        .arg("--config")
+        .arg(&board.config));
+    assert_eq!(fs::read(board.lead()).unwrap(), before);
+    board.board.wait().unwrap();
+    run(&mut board.owner_command(&["board", "stop"]));
+}
+
+#[test]
+fn upgrade_rekey_json_preview_is_a_standalone_credential_plan_without_confirmation() {
+    let fixture = upgrade_fixture();
+    let source = checkout(&fixture.home, VERSION);
+    let board = old_board(&fixture);
+    let before = board.status()["run"].clone();
+    let output = run(installed_raw_command(
+        &fixture,
+        &fixture.exe,
+        &["upgrade", "--rekey", "--dry-run", "--json", "--path"],
+    )
+    .arg(source)
+    .arg("--config")
+    .arg(&board.config));
+    let plan: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(plan["operation"], "rekey");
+    assert_eq!(plan["boards"][0]["unknown"], Value::Null);
+    assert_eq!(board.status()["run"], before);
+    assert!(!fixture.called.exists());
+}
+
+#[test]
+fn a_failed_rekey_upgrade_lists_stopped_boards_and_raises_a_call_until_success() {
+    let fixture = upgrade_fixture();
+    let source = checkout(&fixture.home, VERSION);
+    let mut serving = old_board(&fixture);
+    serving.bind_own_lead();
+    let mut stopped = old_board(&fixture);
+    run(&mut stopped.without_seat(&["board", "stop"]));
+    stopped.board.wait().unwrap();
+    cargo(&fixture, "exit 7");
+    let result = command(&fixture, &["upgrade", "--rekey", "--path"])
+        .arg(&source)
+        .arg("--config")
+        .arg(&serving.config)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(text.contains("left stopped"), "{text}");
+    assert!(
+        text.contains("malak --config '") && text.contains(" board start"),
+        "{text}"
+    );
+    let calls: Value = serde_json::from_str(&run(installed_raw_command(
+        &fixture,
+        &fixture.exe,
+        &["--config"],
+    )
+    .arg(&serving.config)
+    .args(["calls", "--json"])
+    .env("MALAK_SEAT", serving.lead())))
+    .unwrap();
+    assert!(
+        calls["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|call| call["level"] == "red"),
+        "{calls}"
+    );
+    cargo(&fixture, INSTALL);
+    run(command(&fixture, &["upgrade", "--rekey", "--path"])
+        .arg(source)
+        .arg("--config")
+        .arg(&serving.config));
+    let calls: Value = serde_json::from_str(&run(installed_raw_command(
+        &fixture,
+        &fixture.exe,
+        &["--config"],
+    )
+    .arg(&serving.config)
+    .args(["calls", "--json"])
+    .env("MALAK_SEAT", serving.lead())))
+    .unwrap();
+    assert!(calls["items"].as_array().unwrap().is_empty(), "{calls}");
+    assert_eq!(
+        stopped
+            .without_seat(&["board", "status"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(3)
+    );
+    serving.board.wait().unwrap();
+    run(&mut serving.owner_command(&["board", "stop"]));
+}

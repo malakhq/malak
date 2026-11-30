@@ -416,3 +416,65 @@ fn an_outgoing_top_lead_cannot_hide_the_seated_candidates_ready_report() {
     );
     assert_eq!(result.open(None)[0]["level"], "orange");
 }
+
+fn credential_notice(position: u64, operation: &str, id: &str, outcome: &str) -> Value {
+    let mut note = record(
+        "rail",
+        "malakowner",
+        position,
+        &format!(
+            "Type: credentials changed\nOperation: {operation}\nParticipant ID: {id}\nParticipant name: lead\nOutcome: {outcome}\nCaller: fixed observed caller\n"
+        ),
+    );
+    note["id"] = json!(format!("malak:credentials:{position:032x}"));
+    note
+}
+#[test]
+fn a_failed_fixed_credential_notice_is_a_red_owner_call_until_matching_success() {
+    let failed = credential_notice(1, "rekey", "lead", "failed");
+    let open = project(vec![failed.clone()], vec![]);
+    assert_eq!(open.calls.len(), 1);
+    assert_eq!(open.calls[0]["level"], "red");
+    assert_eq!(open.calls[0]["link"][1], "rail");
+    assert_eq!(
+        project(
+            vec![
+                failed.clone(),
+                credential_notice(2, "rekey", "other", "done")
+            ],
+            vec![]
+        )
+        .calls
+        .len(),
+        1
+    );
+    assert_eq!(
+        project(
+            vec![
+                failed.clone(),
+                credential_notice(2, "revoke", "lead", "done")
+            ],
+            vec![]
+        )
+        .calls
+        .len(),
+        1
+    );
+    assert!(
+        project(
+            vec![failed, credential_notice(2, "rekey", "lead", "done")],
+            vec![]
+        )
+        .calls
+        .is_empty()
+    );
+}
+#[test]
+fn an_ordinary_participant_cannot_raise_the_fixed_credential_failure_call() {
+    let mut forged = credential_notice(1, "rekey", "lead", "failed");
+    forged["sender"] = json!("lead");
+    assert!(project(vec![forged], vec![]).calls.is_empty());
+    let mut forged = credential_notice(1, "rekey", "lead", "failed");
+    forged["grade"] = json!("link_only");
+    assert!(project(vec![forged], vec![]).calls.is_empty());
+}

@@ -1,6 +1,4 @@
-use crate::{
-    ClaimState, Error, ParticipantId, ProcessIdentity, authority::Authority, journal_entry::Change,
-};
+use crate::{ClaimState, Error, ParticipantId, ProcessIdentity};
 use malak_journal::ReadOnlyJournal;
 use std::{io::ErrorKind, path::Path};
 
@@ -49,49 +47,10 @@ fn claims(journal: &ReadOnlyJournal, session: ProcessIdentity) -> Result<Session
             .accepted_entries()
             .map_err(|error| Error::unavailable(format!("board journal: {error}")))
     };
-    let Some(first_run) = super::start::first_run(entries()?)? else {
+    let Some(_) = super::start::first_run(entries()?)? else {
         return Ok(SessionClaim::NeverRan);
     };
-    let mut authority = Authority::new(ParticipantId::lead(), None);
-    for (_, bytes) in entries()?.filter(|(at, _)| at.sequence > first_run) {
-        match Change::decode(bytes)? {
-            Change::Enrol {
-                id,
-                name,
-                grant,
-                socket,
-                enrolled_at_ms,
-                ..
-            } => {
-                if authority.has_id(&id) || authority.check_name(&name).is_err() {
-                    return Err(Error::unavailable("invalid stored participant"));
-                }
-                authority.insert(id.clone(), name, grant, enrolled_at_ms);
-                if let Some(session) = socket.and_then(|socket| socket.session) {
-                    authority.issue_session(
-                        &id,
-                        session,
-                        enrolled_at_ms
-                            .ok_or_else(|| Error::unavailable("missing claim issue time"))?,
-                    )?;
-                }
-            }
-            Change::Claim(id, change) => authority.restore_claim(&id, change)?,
-            Change::Rekey {
-                id,
-                issue: Some((session, at_ms)),
-                ..
-            } => {
-                authority.issue_session(&id, session, at_ms)?;
-            }
-            Change::Revoke(id, at_ms) => {
-                authority.revoke(&id, at_ms, || Ok(()))?;
-            }
-            _ => {}
-        }
-    }
-    let mut bound = authority
-        .status()
+    let mut bound = super::participants::snapshot(journal)?
         .into_iter()
         .filter(|person| {
             !person.revoked

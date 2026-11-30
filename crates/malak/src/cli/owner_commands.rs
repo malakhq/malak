@@ -80,6 +80,26 @@ pub(super) fn ping(client: &mut Client) -> Result<(), Error> {
     request(client, "PING", &[]).map(drop)
 }
 
+pub(super) fn credential_notice(
+    client: &mut Client,
+    operation: &str,
+    id: &str,
+    name: &str,
+    outcome: &str,
+) -> Result<(), Error> {
+    request(
+        client,
+        "CREDENTIAL_NOTICE",
+        &[
+            ("operation", operation),
+            ("id", id),
+            ("name", name),
+            ("outcome", outcome),
+        ],
+    )
+    .map(drop)
+}
+
 pub(super) fn worker_exit(
     client: &mut Client,
     id: &str,
@@ -121,6 +141,10 @@ pub(super) fn release(
         request(client, "RELEASE", &[("id", id.as_str())])?;
     }
     output::result(&format!("Session claim released for {target}."))
+}
+
+pub(super) fn release_quiet(client: &mut Client, id: &str) -> Result<(), Error> {
+    request(client, "RELEASE", &[("id", id), ("confirmation", id)]).map(drop)
 }
 
 pub(super) fn revoke(client: &mut Client, target: &str) -> Result<(), Error> {

@@ -135,3 +135,29 @@ During a chief-of-staff ramp, the pulse keeps its normal fields and colour
 priority while `on` shows briefing progress. A lead's own pulse reads ramp
 status through its own top-board seat. If that read is unavailable, `on` adds a
 note and the own-board colour, counts and blocker remain unchanged.
+
+## Credential reach plans
+
+`rekey --everywhere --dry-run --json`, `rekey --lead BOARD --dry-run --json`
+and `revoke --everywhere [NAME_OR_ID] --dry-run --json` return one object with
+`operation`, `stop_sessions` and `boards`. Each board has its name, absolute
+config, board ID, running state, optional unknown reason, credentials and local
+permits. Each credential lists ID/name/role, public fingerprint, revocation,
+claim, connections, managed files, unsafe files, managed references, action,
+unknown-holder disposition and exact process identities/actions. `repair` lists
+old/current fingerprints and pending paths after an interrupted publication;
+`restore_session` names the explicit replacement lead process. Targeted
+aggregate revocation adds `included_because` reasons to each linked credential
+and permit (exact match, same native session, roster role or included ID).
+No credential
+bytes are included. Unknown boards are listed and skipped. Plan-only execution
+changes no file bytes, mtimes or names. A changing execution first emits this
+plan and then progress text; use `--dry-run --json` for a standalone JSON value.
+
+STATUS adds `credential_notice_supported: true`; absence indicates an older
+board that must be upgraded before a separate aggregate rotation.
+
+`upgrade --rekey --dry-run --json` returns the same credential reach object,
+including inventory from older servers that the installed new build will
+rotate while stopped. This JSON form requires both `--rekey` and `--dry-run`;
+it writes no upgrade source prose, makes no installation and asks no confirmation.

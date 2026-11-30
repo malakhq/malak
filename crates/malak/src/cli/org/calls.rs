@@ -1,5 +1,6 @@
 //! Validated calls shared by the CLI, MCP, pulse, digest and watchers.
 
+mod credential_failures;
 mod model;
 mod names;
 pub(in crate::cli) mod settings;
@@ -194,7 +195,7 @@ pub(in crate::cli) fn load(reader: &Reader) -> Result<Projection, Error> {
                 } else if top.as_deref() == Some(&board) && board != reader.home_board {
                     &["calls"]
                 } else {
-                    &["questions", "calls", "lead", "to/*"]
+                    &["questions", "calls", "lead", "to/*", "rail"]
                 };
             records::retained(&seat.config, &mut seat.session, channels)
         })();

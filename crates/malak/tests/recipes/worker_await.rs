@@ -317,23 +317,24 @@ fn detached_launch_returns_while_the_worker_is_still_running() {
 
 #[test]
 fn detached_worker_prints_working_stop_and_revoke_commands() {
-    let board = Fixture::new();
-    board.start();
-    let worker = Detached::start(
-        &board,
-        &format!(r#"trap 'touch stopped; exit 0' TERM; touch running; {GATE}"#),
-    );
-    wait_for_file(&board, "running");
-
     for label in ["Revoke", "Stop"] {
+        let board = Fixture::new();
+        board.start();
+        let worker = Detached::start(
+            &board,
+            &format!(r#"trap 'touch stopped; exit 0' TERM; touch running; {GATE}"#),
+        );
+        wait_for_file(&board, "running");
         let mut command = Command::new("sh");
         board.recipe_environment(&mut command);
         command.args(["-ec", field(&worker.text, label)]);
         run(command);
+        wait_for_file(&board, "stopped");
+        assert_eq!(
+            participant(&board.status(), "alice")["revoked"],
+            label == "Revoke"
+        );
     }
-
-    wait_for_file(&board, "stopped");
-    assert_eq!(participant(&board.status(), "alice")["revoked"], true);
 }
 
 #[test]

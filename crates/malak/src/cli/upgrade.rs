@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 mod notice;
+pub(super) mod rekey;
 mod seats;
 mod source;
 mod workers;
@@ -40,6 +41,12 @@ pub(super) struct Options {
     /// Allow installation of an older version.
     #[arg(long)]
     force: bool,
+    /// Rotate all managed credentials after installation, while boards are stopped.
+    #[arg(long)]
+    rekey: bool,
+    /// Render the credential reach as JSON without installing or changing files.
+    #[arg(long, requires_all = ["rekey", "dry_run"])]
+    json: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -77,8 +84,18 @@ enum Completion {
     Upgrade(Option<notice::Previous>),
 }
 
+struct Finish<'a> {
+    boards: &'a [Restart],
+    notices: Completion,
+    rotation: Option<super::credentials::UpgradePlan>,
+}
+
 pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCode, Error> {
-    let caller = super::caller_policy::account::Account::prepare(explicit.clone(), "upgrade")?;
+    let caller = if options.dry_run && options.rekey {
+        super::caller_policy::account::Account::inspect(explicit.clone(), "upgrade")?
+    } else {
+        super::caller_policy::account::Account::prepare(explicit.clone(), "upgrade")?
+    };
     let source = source::Source::find(options.path, options.version)?;
     let current = source::Version::parse(board_version::VERSION)?;
     let target = source.version();
@@ -90,13 +107,30 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     let installing = source.local() || target != current;
     let root = board_list::directory()?;
     let seat_changes = seats::pending(explicit.clone())?;
-    let mut boards = collect_boards(&root, explicit.clone(), !installing)?;
+    let mut boards = collect_boards(&root, explicit.clone(), !installing && !options.rekey)?;
+    let rotation = if options.rekey {
+        Some(super::credentials::prepare_upgrade(explicit.clone())?)
+    } else {
+        None
+    };
+    if options.json {
+        rotation
+            .as_ref()
+            .ok_or_else(|| Error::refused("JSON reach requires --rekey"))?
+            .show(true)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let refresh_agents = if installing {
         recipe::agents_installed(&root)?
     } else {
         agents_need_attention(&root)
     };
-    if !installing && boards.running.is_empty() && !refresh_agents && !seat_changes {
+    if !installing
+        && boards.running.is_empty()
+        && !refresh_agents
+        && !seat_changes
+        && !options.rekey
+    {
         caller.confirm()?;
         return up_to_date();
     }
@@ -127,15 +161,24 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         output::result("Cargo must finish installing before the local build IDs can be compared.")?;
     }
     show_boards(&boards)?;
+    if let Some(plan) = &rotation {
+        plan.show(false)?;
+    }
     if options.dry_run {
         if installing {
             show_notice_preview(&source)?;
         }
-        caller.confirm()?;
+        if !options.rekey {
+            caller.confirm()?;
+        }
         return Ok(ExitCode::SUCCESS);
     }
-    let proof = caller.confirm()?;
-    if !installing {
+    let proof = if options.rekey {
+        caller.confirm_rotation()?
+    } else {
+        caller.confirm()?
+    };
+    if !installing && !options.rekey {
         seats::run(explicit.clone())?;
     }
     let exe = std::env::current_exe()
@@ -149,18 +192,40 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
             refresh_agents,
             &boards.running,
             &proof.caller,
+            rotation,
         );
     }
     let (install_root, cargo) = cargo_install::cargo_for(&exe, &cargo_install::search_path())
         .filter(|_| exe.file_name().is_some_and(|name| name == "malak"))
         .ok_or_else(|| Error::refused("could not find Cargo for this Malak install root"))?;
-    source.install(&install_root, &cargo)?;
+    if let Err(error) = source.install(&install_root, &cargo) {
+        if let Some(plan) = &rotation {
+            plan.failure_report(&error)?;
+        }
+        return Err(error);
+    }
     let installed = board_version::build_at(&exe).map_err(config::io_error)?;
-    seats::run(explicit)?;
+    if !options.rekey {
+        seats::run(explicit)?;
+    }
     if installed == previous {
-        boards.running.retain(|board| board.outdated);
+        if !options.rekey {
+            boards.running.retain(|board| board.outdated);
+        }
         let refresh = refresh_agents && agents_need_attention(&root);
-        return finish_pending(&exe, &installed, refresh, &boards.running, &proof.caller);
+        return finish_pending(
+            &exe,
+            &installed,
+            refresh,
+            &boards.running,
+            &proof.caller,
+            rotation,
+        );
+    }
+    if options.rekey && !supports_handoff(&exe, "probe-rekey", rekey::PROBE)? {
+        return Err(Error::refused(
+            "installed target cannot rotate credentials; installation completed, boards and credentials were left unchanged",
+        ));
     }
     let notices = supports_handoff(&exe, "probe-notice", NOTICE_HANDOFF)?;
     if !notices && !supports_handoff(&exe, "probe", HANDOFF)? {
@@ -170,8 +235,11 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
             &installed,
             &format!("Installed Malak {target}."),
             refresh_agents,
-            &boards.running,
-            Completion::Legacy,
+            Finish {
+                boards: &boards.running,
+                notices: Completion::Legacy,
+                rotation: None,
+            },
             &proof.caller,
         );
     }
@@ -185,6 +253,10 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         let previous = notice::Previous::current(previous);
         next.arg("--previous")
             .arg(serde_json::to_string(&previous).map_err(|error| config::io_error(error.into()))?);
+    }
+    let handoff = rotation.as_ref().map(rekey::Handoff::save).transpose()?;
+    if let Some(plan) = &handoff {
+        next.arg("--rekey-plan").arg(&plan.path).arg(&plan.digest);
     }
     let continuation_config = boards
         .running
@@ -263,8 +335,9 @@ fn finish_pending(
     refresh: bool,
     boards: &[Restart],
     caller: &serde_json::Value,
+    rotation: Option<super::credentials::UpgradePlan>,
 ) -> Result<ExitCode, Error> {
-    if !refresh && boards.is_empty() {
+    if !refresh && boards.is_empty() && rotation.is_none() {
         return up_to_date();
     }
     complete(
@@ -275,8 +348,11 @@ fn finish_pending(
             board_version::VERSION
         ),
         refresh,
-        boards,
-        Completion::Pending,
+        Finish {
+            boards,
+            notices: Completion::Pending,
+            rotation,
+        },
         caller,
     )
 }
@@ -399,6 +475,10 @@ fn check_lead_account(settings: &config::Board) -> Result<(), Error> {
 }
 
 pub(super) fn finish(arguments: &[OsString]) -> Result<ExitCode, Error> {
+    if arguments == ["probe-rekey"] {
+        output::line(format_args!("{}", rekey::PROBE))?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if arguments == ["probe"] {
         output::line(format_args!("{HANDOFF}"))?;
         return Ok(ExitCode::SUCCESS);
@@ -425,6 +505,12 @@ pub(super) fn finish(arguments: &[OsString]) -> Result<ExitCode, Error> {
         ),
         _ => (None, boards),
     };
+    let (rotation_path, boards) = match boards {
+        [flag, path, digest, boards @ ..] if flag == "--rekey-plan" => {
+            (Some((PathBuf::from(path), digest)), boards)
+        }
+        _ => (None, boards),
+    };
     let boards = boards
         .iter()
         .map(|board| serde_json::from_slice::<Restart>(board.as_encoded_bytes()))
@@ -449,13 +535,28 @@ pub(super) fn finish(arguments: &[OsString]) -> Result<ExitCode, Error> {
         ),
     )?;
     let _cleanup = super::caller_policy::account::Cleanup(Some(config));
+    let rotation = rotation_path
+        .map(|(path, digest)| {
+            let plan = rekey::load(
+                &path,
+                digest
+                    .to_str()
+                    .ok_or_else(|| Error::refused("invalid credential plan digest"))?,
+            )?;
+            rekey::remove(&path)?;
+            Ok::<_, Error>(plan)
+        })
+        .transpose()?;
     complete(
         &exe,
         build,
         &format!("Installed Malak {}.", board_version::VERSION),
         refresh,
-        &boards,
-        Completion::Upgrade(previous),
+        Finish {
+            boards: &boards,
+            notices: Completion::Upgrade(previous),
+            rotation,
+        },
         &proof.caller,
     )
 }
@@ -465,16 +566,50 @@ fn complete(
     build: &str,
     heading: &str,
     refresh: bool,
-    boards: &[Restart],
-    completion: Completion,
+    plan: Finish<'_>,
     caller: &serde_json::Value,
 ) -> Result<ExitCode, Error> {
+    let rotation = plan.rotation.clone();
+    let result = complete_inner(exe, build, heading, refresh, plan, caller);
+    if let Err(error) = &result
+        && let Some(plan) = rotation
+    {
+        plan.failure_report(error)?;
+    }
+    result
+}
+
+fn complete_inner(
+    exe: &Path,
+    build: &str,
+    heading: &str,
+    refresh: bool,
+    plan: Finish<'_>,
+    caller: &serde_json::Value,
+) -> Result<ExitCode, Error> {
+    let Finish {
+        boards,
+        notices: completion,
+        rotation,
+    } = plan;
     if board_version::build_at(exe).map_err(config::io_error)? != build {
         return Err(Error::unavailable(
             "the installed build changed during the upgrade",
         ));
     }
     output::result(heading)?;
+    let mut stopped = std::collections::BTreeMap::new();
+    if let Some(plan) = &rotation {
+        // Stop every planned running board before any credential save. On a
+        // failure leave the completed stops visible and require a fresh plan.
+        let result = (|| {
+            for board in boards {
+                stopped.insert(board.config.clone(), stop(board, caller)?);
+            }
+            super::credentials::execute_upgrade(plan, caller)
+        })();
+        result?;
+    }
     seats::run(None)?;
     for board in boards {
         seats::run(Some(board.config.clone()))?;
@@ -521,7 +656,7 @@ fn complete(
     }
     let mut restarted = Vec::new();
     for plan in boards {
-        let result = restart(exe, build, plan, caller);
+        let result = restart(exe, build, plan, caller, stopped.get(&plan.config));
         super::caller_policy::account::record(
             &plan.config,
             "upgrade restart",
@@ -620,23 +755,18 @@ fn restart<'a>(
     build: &str,
     plan: &'a Restart,
     caller: &serde_json::Value,
+    already_stopped: Option<&Option<String>>,
 ) -> Result<Restarted<'a>, Error> {
     let settings = config::Config::read(Some(plan.config.clone()))?.board;
     check_lead_account(&settings)?;
-    let (mut client, version, _) = owner_for_board_quiet(&settings)?;
-    let previous = version.build().map(str::to_owned);
-    if owner_commands::current_run(&mut client)? != plan.run {
-        return Err(Error::refused("the board run changed after the plan"));
-    }
-    let stopped = board_group::stop_board(&settings, client, &plan.run);
-    super::caller_policy::account::record(
-        &plan.config,
-        "upgrade stop",
-        &plan.run,
-        caller,
-        stopped.as_ref().map(|_| ()),
-    )?;
-    stopped?;
+    let previous = if let Some(previous) = already_stopped {
+        if board_group::is_running(&settings)? {
+            return Err(Error::refused("board restarted during credential rotation"));
+        }
+        previous.clone()
+    } else {
+        stop(plan, caller)?
+    };
     let permits = super::caller_policy::start_child(
         &plan.config,
         caller,
@@ -671,4 +801,27 @@ fn restart<'a>(
         previous,
         client,
     })
+}
+
+fn stop(plan: &Restart, caller: &serde_json::Value) -> Result<Option<String>, Error> {
+    let settings = config::Config::read(Some(plan.config.clone()))?.board;
+    let (mut client, version, _) = owner_for_board_quiet(&settings)?;
+    let previous = version.build().map(str::to_owned);
+    if owner_commands::current_run(&mut client)? != plan.run {
+        return Err(Error::refused("the board run changed after the plan"));
+    }
+    let stopped = board_group::stop_board(&settings, client, &plan.run);
+    super::caller_policy::account::record(
+        &plan.config,
+        "upgrade stop",
+        &plan.run,
+        caller,
+        stopped.as_ref().map(|_| ()),
+    )?;
+    stopped?;
+    output::result(&format!(
+        "Stopped {} before credential rotation/restart.",
+        plan.name
+    ))?;
+    Ok(previous)
 }

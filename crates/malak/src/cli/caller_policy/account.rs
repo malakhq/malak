@@ -6,11 +6,15 @@ pub(in crate::cli) struct Account {
     caller: Caller,
     request: Request,
     selected: Option<PathBuf>,
+    planning: std::cell::Cell<bool>,
+    preapproved: Option<Authorisation>,
 }
 
 impl Drop for Account {
     fn drop(&mut self) {
-        permits::cleanup_run(Some(&self.request.config));
+        if !self.planning.get() {
+            permits::cleanup_run(Some(&self.request.config));
+        }
     }
 }
 
@@ -25,53 +29,131 @@ impl Account {
     /// Refuse a seated caller before inventory, downloads or changes. Decision
     /// 164 needs a terminal except for upgrade with no running boards.
     pub fn prepare(config: Option<PathBuf>, operation: &str) -> Result<Self, Error> {
+        Self::preflight(config, operation, false, Scope::OwnerOnly, None, false)
+    }
+
+    /// A successful reach-only inspection writes no audit or cleanup state.
+    /// Refusals still retain the caller evidence required by owner policy.
+    pub fn inspect(config: Option<PathBuf>, operation: &str) -> Result<Self, Error> {
+        Self::preflight(config, operation, true, Scope::OwnerOnly, None, false)
+    }
+
+    pub fn inspect_local(
+        config: Option<PathBuf>,
+        operation: &str,
+        participant: &str,
+        consume_preapproved: bool,
+    ) -> Result<Self, Error> {
+        Self::preflight(
+            config,
+            operation,
+            true,
+            if participant == "lead" {
+                Scope::OwnerOnly
+            } else {
+                Scope::OwnBoardAndSubs
+            },
+            Some(participant),
+            consume_preapproved,
+        )
+    }
+
+    fn preflight(
+        config: Option<PathBuf>,
+        operation: &str,
+        planning: bool,
+        scope: Scope,
+        participant: Option<&str>,
+        consume_preapproved: bool,
+    ) -> Result<Self, Error> {
         let selected = config.clone();
         let config =
             std::path::absolute(config.map_or_else(super::super::config::default_path, Ok)?)
                 .map_err(io_error)?;
         let caller = capture(&config, None, std::env::args().collect())?;
+        let confirmation = if participant.is_some() {
+            board_names::name(&super::super::board_group::Entry::read(config.clone()))
+        } else {
+            operation.into()
+        };
         let request = Request {
-            effect: Effect::Changes,
+            effect: if planning {
+                Effect::ReadOnly
+            } else {
+                Effect::Changes
+            },
             config,
             operation: operation.into(),
-            participant: "this account".into(),
-            scope: Scope::OwnerOnly,
-            confirmation: operation.into(),
+            participant: participant.unwrap_or("this account").into(),
+            scope,
+            confirmation,
             prompt: None,
-            audit_root: Some(super::super::board_list::directory()?.join("launches")),
-        };
-        let result = decision(&caller, &request).and_then(|_| {
-            if !needs_confirmation(operation, selected.clone())? || std::io::stdin().is_terminal() {
-                Ok(())
+            audit_root: if participant.is_none() {
+                Some(super::super::board_list::directory()?.join("launches"))
             } else {
-                Err(Error::refused(
-                    "owner operations require typed confirmation at an interactive terminal",
-                ))
-            }
-        });
+                None
+            },
+        };
+        let preapproved = if consume_preapproved && matches!(scope, Scope::OwnBoardAndSubs) {
+            super::preapproved(&caller, &request, &Value::Null)?
+        } else {
+            None
+        };
+        let result = preapproved
+            .as_ref()
+            .map_or_else(|| decision(&caller, &request).map(drop), |_| Ok(()))
+            .and_then(|_| {
+                if planning
+                    || !needs_confirmation(operation, selected.clone())?
+                    || std::io::stdin().is_terminal()
+                {
+                    Ok(())
+                } else {
+                    Err(Error::refused(
+                        "owner operations require typed confirmation at an interactive terminal",
+                    ))
+                }
+            });
         if let Err(error) = result {
             audit(&request, &caller.snapshot, false, &error.to_string())?;
             return Err(error);
         }
-        audit(
-            &request,
-            &caller.snapshot,
-            true,
-            "unseated owner account preflight",
-        )?;
+        if !planning {
+            audit(
+                &request,
+                &caller.snapshot,
+                true,
+                "unseated owner account preflight",
+            )?;
+        }
         Ok(Self {
             caller,
             request,
             selected,
+            planning: std::cell::Cell::new(planning),
+            preapproved,
         })
     }
 
     pub fn confirm(&self) -> Result<Authorisation, Error> {
-        check_confirmation(
-            &self.caller,
-            &self.request,
-            needs_confirmation(&self.request.operation, self.selected.clone())?,
-        )
+        self.confirm_with(needs_confirmation(
+            &self.request.operation,
+            self.selected.clone(),
+        )?)
+    }
+
+    pub fn confirm_rotation(&self) -> Result<Authorisation, Error> {
+        self.confirm_with(true)
+    }
+
+    fn confirm_with(&self, confirmation: bool) -> Result<Authorisation, Error> {
+        let mut request = self.request.clone();
+        request.effect = Effect::Changes;
+        self.planning.set(false);
+        if let Some(proof) = &self.preapproved {
+            return Ok(proof.clone());
+        }
+        check_confirmation(&self.caller, &request, confirmation)
     }
 
     pub fn continuation(

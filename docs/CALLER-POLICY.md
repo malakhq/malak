@@ -175,9 +175,9 @@ A held seat keeps its existing precedence and refusals. No flag grants authority
 | `recipe __board-status` | Read-only | No prompt; existing caller-scoped metadata filtering remains. |
 | `board start` (foreground or `--detach`) | Changes | Existing state prompts; absent state keeps the atomic fresh-start exception. |
 | `board stop` (selected or `--all`) | Changes | Running boards prompt; all targets are checked before any stop. |
-| `rekey` | Changes | Existing prompt; replaces credential and optional session binding. |
+| `rekey` | Changes | Individual form retains board-name confirmation; aggregate/lead form is unseated owner-only and types `rekey` once for the exact plan. |
 | `release` | Changes | Existing target-name prompt; releases a session claim. |
-| `revoke` | Changes | Existing board-name prompt; revokes a participant. |
+| `revoke` | Changes | Individual form retains board-name confirmation; `--everywhere` and `--stop-sessions` require the unseated owner to type `revoke` once. |
 | `channel create` | Changes | Existing prompt; creates a channel. |
 | `channel remove` | Changes | Existing prompt; removes a channel. |
 | `trim` | Changes | Existing prompt; discards earlier history. |
@@ -187,7 +187,7 @@ A held seat keeps its existing precedence and refusals. No flag grants authority
 | `recipe __board-config NAME --create` (`create board`) | Changes | Existing prompt; writes configuration. |
 | `enrol` | Changes | Existing prompt; enrols a participant and writes its seat. |
 | `reissue` | Changes | Existing prompt; reissues a participant's key/grant/session. |
-| `upgrade` | Changes | No prompt only with no running boards and no held seat; otherwise existing `upgrade` prompt. |
+| `upgrade` | Changes | No prompt only with no running boards, no held seat and no `--rekey`; rotation always requires typed `upgrade`. `--rekey --dry-run` is read-only; the ordinary upgrade preview retains its existing owner prompt. |
 | `uninstall` (including `--dry-run`) | Changes | Existing `uninstall` prompt and account preflight remain; dry-run does not bypass its operation policy. |
 | Private `upgrade finish` | Changes | Existing confirmation or exact checked child continuation. |
 | `recipe lead-up`, `guest`, `adopt`, `worker-start`, `queue` | Changes | Existing recipe confirmation/role plan; registration, seats or launch state change. |
@@ -343,3 +343,18 @@ Orders require the proven lead and kind `note`, the exact kind emitted by
 `recipe order`. Their `Until` time, or the existing eight-hour default, still
 applies. Other message kinds are information. Withdrawal and scope checks are
 deferred; no new syntax or matching rule is introduced.
+
+Aggregate credential plans use the same held-seat/native-binding check before
+inventory. A successful dry run writes no audit or cleanup state; refusals still
+record caller evidence. Each changed board gets caller audit and a fixed owner
+rail credential event. Unknown inventories are shown and skipped; an execution
+failure stops later boards and retains exact completed-step output. Public
+`state/managed-seats.json` indexes only issued ID/path/fingerprint; private
+`state/rekey-progress.json` records pending publication without secret bytes.
+Both files remain private to the owner despite containing only public metadata.
+
+`[board.caller_policy] stop_sessions_grace_ms = 10000` sets one total grace
+window after SIGTERM has been sent to all selected processes; the accepted range
+is 1..120000 milliseconds. No SIGKILL follows the window. PID/start-time and
+same-user checks are repeated immediately before signalling; the caller and
+ancestors are protected. Unknown legacy start times are reported and skipped.

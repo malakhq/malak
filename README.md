@@ -195,6 +195,47 @@ Upgrade refreshes the skill and reminders previously installed by
 existing configurations. Connected workers reconnect through their hooks
 on the next call. The plan also lists active worker launchers, which retry their
 final reports for up to 60 seconds when the board connection drops.
+
+Upgrading from 0.1.2: run `malak rekey --everywhere` after upgrading to clear any copied seats.
+
+`malak upgrade --rekey` also rotates managed participant credentials after the
+installation, while all planned running boards are stopped. This option always
+requires the owner to type `upgrade`, including when every board is stopped.
+Previously stopped boards stay stopped. Ordinary upgrades keep credentials.
+Use `--dry-run` to inspect the complete reach without writing files.
+
+For a separate rotation, run `malak rekey --everywhere --dry-run` (add `--json`
+for a machine-readable plan), then `malak rekey --everywhere` and type `rekey`.
+Malak rewrites recorded managed seats in place, preserving valid private modes,
+the declared reader ACL, participant IDs, grants and active claims. Known unsafe
+shared modes are shown in the plan and replaced with 0600 plus the declared
+reader ACL. Unknown copies lose access. Processes keep running. Older running
+boards without credential-notice support are shown and skipped; upgrade them
+before a separate rotation.
+
+`malak revoke --everywhere [NAME_OR_ID]` ends matching access and claims across
+the inventory, including seats and permits linked by the same native session
+or a recorded roster role. The plan explains each inclusion. Omit the target
+to end all participant access. The owner types
+`revoke`. Malak-started processes receive SIGTERM when their recorded PID and
+start time still match. External sessions lose access and continue running;
+add `--stop-sessions` to signal those exact same-user sessions too. The calling
+process and its ancestors are protected. Malak never escalates to SIGKILL and
+reports processes still running after the grace period. Legacy process records
+without a verifiable start time end access without signalling that PID.
+
+`malak rekey --lead BOARD` rotates one lead. To restore an ended or revoked
+lead, use `malak rekey --lead BOARD --out PATH --session PID`; review the exact
+native program, PID and start time in the plan. Revoking the lead preserves the
+board identity, destroys its disposable replacement key and releases its claim.
+A failed publication leaves public progress metadata and reports completed
+steps. Retry with a fresh plan and confirmation; if the fingerprint changed,
+the plan lists old/current fingerprints and every pending destination. After
+a failed `upgrade --rekey`, boards stay stopped; the output gives their reasons
+and exact start commands. Complete a fresh key retry, then start them explicitly.
+A failed fixed credential notice raises a red owner call; a later successful
+notice for that operation and participant clears it.
+
 After a build change, upgrade posts the build IDs and lead-facing changes to
 each restarted board's `lead` inbox and asks the lead to re-read the Malak skill.
 Restart each lead chat's watcher after its board restarts.

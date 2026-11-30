@@ -18,7 +18,10 @@ use std::path::{Component, Path, PathBuf};
 mod acl;
 
 mod shared;
-pub use shared::{AccountAccess, can_traverse, check_credential, open_credential, share_with};
+pub use shared::{
+    AccountAccess, can_traverse, check_credential, credential_reader, open_credential,
+    replacement_permissions, share_with,
+};
 
 const DIRECTORY: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_DIRECTORY)

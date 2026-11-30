@@ -28,7 +28,7 @@ use events::OwnerTarget;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod durable;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use durable::{RecoveryReport, SessionClaim, inspect_session_claim};
+pub use durable::{RecoveryReport, SessionClaim, inspect_participants, inspect_session_claim};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod events;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -36,6 +36,8 @@ mod links;
 mod local;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use local::LocalStartup;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod credential_notice;
 mod inbox;
 mod read;
 mod remove;

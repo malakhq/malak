@@ -56,6 +56,8 @@ pub enum OwnerOperation {
     Stop,
     /// Post the fixed Malak upgrade note to this run's lead inbox.
     UpgradeNotice,
+    /// Post the fixed credential-change event to the board's rail.
+    CredentialNotice,
     /// Check that the connection is responsive.
     Ping,
     /// End a tail on this connection.
@@ -81,6 +83,7 @@ impl OwnerOperation {
             "TAIL" => Self::Tail,
             "STOP" => Self::Stop,
             "UPGRADE_NOTICE" => Self::UpgradeNotice,
+            "CREDENTIAL_NOTICE" => Self::CredentialNotice,
             "PING" => Self::Ping,
             "CANCEL" => Self::Cancel,
             _ => Self::Unsupported,
