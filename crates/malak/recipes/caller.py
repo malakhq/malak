@@ -51,22 +51,91 @@ def private_folder(config):
 def audit(config, name, recipe, caller, allowed, reason):
     entry = {"name": name, "recipe": recipe, "caller": caller, "allowed": allowed,
              "reason": reason, "at_ms": time.time_ns() // 1_000_000}
-    with org_state.private_open(private_folder(config) / "attempts.jsonl", os.O_RDWR | os.O_CREAT) as file:
-        fcntl.flock(file, fcntl.LOCK_EX)
-        file.seek(0, os.SEEK_END)
-        file.write(json.dumps(entry) + "\n")
-        file.flush()
-        os.fsync(file.fileno())
+    record = (json.dumps(entry) + "\n").encode("utf-8")
+    path = private_folder(config) / "attempts.jsonl"
+    timeout = audit_timeout(config)
+    with org_state.private_open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND) as file:
+        audit_lock(file, path, timeout, fcntl.LOCK_EX)
+        fd = file.fileno()
+        length = os.fstat(fd).st_size
+        if length and os.pread(fd, 1, length - 1) != b"\n":
+            os.write(fd, b"\n")
+        remaining = memoryview(record)
+        while remaining:
+            written = os.write(fd, remaining)
+            if not written:
+                raise OSError("could not append audit record")
+            remaining = remaining[written:]
+        os.fsync(fd)
+        fcntl.flock(file, fcntl.LOCK_UN)
     return entry
 
 
-def attempts(config, name):
+def audit_timeout(config):
+    value = board_settings(Path(config)).get("caller_policy", {}).get("audit_lock_timeout_ms", 3000)
+    if type(value) is not int or not 1 <= value <= 60000:
+        raise board.RecipeError("caller_policy.audit_lock_timeout_ms must be between 1 and 60000 (default 3000)")
+    return value / 1000
+
+
+def audit_holder(file):
+    """Linux exposes flock owners; Darwin's flock API does not."""
+    if sys.platform != "linux":
+        return None
     try:
-        with org_state.private_open(private_folder(config) / "attempts.jsonl", os.O_RDONLY) as file:
-            fcntl.flock(file,fcntl.LOCK_SH)
-            return [entry for line in file if (entry := json.loads(line)).get("name") == name]
+        info = os.fstat(file.fileno())
+        identity = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
+        for line in Path("/proc/locks").read_text().splitlines():
+            fields = line.split()
+            if len(fields) < 6 or fields[1] != "FLOCK":
+                continue
+            major, minor, inode = fields[5].split(":")
+            if (int(major, 16), int(minor, 16), int(inode)) == identity and int(fields[4]) > 0:
+                return int(fields[4])
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def audit_lock(file, path, timeout, mode):
+    deadline = time.monotonic() + timeout
+    while True:
+        if time.monotonic() >= deadline:
+            pid = audit_holder(file)
+            holder = f" (held by PID {pid})" if pid else ""
+            raise board.RecipeError(f"audit record busy{holder}: {path}; try again or stop that process")
+        try:
+            fcntl.flock(file, mode | fcntl.LOCK_NB)
+            return
+        except (BlockingIOError, InterruptedError):
+            time.sleep(max(0, min(0.01, deadline - time.monotonic())))
+
+
+def attempts(config, name):
+    path = private_folder(config) / "attempts.jsonl"
+    timeout = audit_timeout(config)
+    try:
+        with org_state.private_open(path, os.O_RDONLY) as file:
+            audit_lock(file, path, timeout, fcntl.LOCK_SH)
+            snapshot = file.buffer.read()
+            fcntl.flock(file, fcntl.LOCK_UN)
     except FileNotFoundError:
         return []
+    entries = []
+    damaged = 0
+    for line in snapshot.splitlines():
+        try:
+            entry = json.loads(line)
+            if not isinstance(entry, dict):
+                raise ValueError("audit record must be an object")
+        except (ValueError, UnicodeDecodeError):
+            damaged += 1
+            continue
+        if entry.get("name") == name:
+            entries.append(entry)
+    if damaged:
+        print(f"Warning: skipped {damaged} damaged audit line(s) in {path}", file=sys.stderr)
+    return entries
 
 
 def notices(config, participant, caller, previous=None, seat=None):

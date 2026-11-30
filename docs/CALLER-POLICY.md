@@ -61,7 +61,21 @@ operation, subject to the existing start/stop/upgrade exceptions.
 Declared read-only operations require no terminal input.
 
 `check` audits both outcomes in private `state/launches/attempts.jsonl` under a
-file lock. The caller snapshot includes native PID/start time, held participant
+file lock. `[board.caller_policy] audit_lock_timeout_ms = 3000` bounds lock
+acquisition for native writers, recipe writers and audit readers; the accepted
+range is 1–60000 milliseconds. If it expires, the command fails closed with
+`audit record busy`, the audit file path and `try again or stop that process`.
+On Linux, `/proc/locks` supplies the holder PID when available; macOS's flock
+interface does not expose that PID. The command never proceeds without its audit.
+
+Writers serialize the complete record before locking. The exclusive lock covers
+only the append and sync, including a leading newline if a killed writer left an
+unterminated fragment. The file stays append-only: earlier bytes and the damaged
+fragment remain. Readers hold a bounded shared lock only to snapshot the file,
+then unlock before parsing. `recipe workers --who` skips unreadable lines and
+reports their count and audit path on stderr, for both text and JSON output.
+
+The caller snapshot includes native PID/start time, held participant
 and home board, current directory and command. Recipe preflight passes that
 snapshot into launch records before detached launchers lose their ancestry.
 Requests before a state directory exists and account-wide actions use the

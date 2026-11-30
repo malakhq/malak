@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 #[path = "recipes/adopt.rs"]
 mod adopt;
+#[path = "recipes/audit_lock.rs"]
+mod audit_lock;
 #[path = "recipes/authz_audit.rs"]
 mod authz_audit;
 #[path = "recipes/briefs.rs"]
