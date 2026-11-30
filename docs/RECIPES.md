@@ -1715,7 +1715,14 @@ ends, or after the configured maximum if it is interrupted:
 ```toml
 [board.caller_policy]
 reader_permit_minutes = 10 # Default; accepted range 1–60 minutes.
+audit_lock_timeout_ms = 3000 # Default; accepted range 1–60000 milliseconds.
 ```
+
+The audit lock timeout applies to native and recipe caller records and to
+`workers --who` audit snapshots. A busy audit fails the operation with the file
+path and a retry/stop-process hint (plus the holder PID where available).
+Writers keep the file append-only after a crash; `workers --who` skips damaged
+lines and reports their count on stderr.
 
 An active lead's `lead-up` can replace only its own existing roster T3/T4 seats,
 under the same reader names and exact grants, after revoking the old IDs. The

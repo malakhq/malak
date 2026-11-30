@@ -1107,7 +1107,8 @@ mod tests {
         for value in [0, 61, u64::MAX] {
             assert!(
                 Options {
-                    reader_permit_minutes: value
+                    reader_permit_minutes: value,
+                    ..Options::default()
                 }
                 .validate()
                 .is_err()
@@ -1116,7 +1117,8 @@ mod tests {
         for value in [1, 10, 60] {
             assert!(
                 Options {
-                    reader_permit_minutes: value
+                    reader_permit_minutes: value,
+                    ..Options::default()
                 }
                 .validate()
                 .is_ok()

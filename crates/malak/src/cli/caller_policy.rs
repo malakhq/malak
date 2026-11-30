@@ -25,11 +25,13 @@ use std::{
 };
 
 mod actions;
+mod audit_log;
 mod demo;
 mod operation;
 pub(in crate::cli) use actions::Action as ChildAction;
 pub(in crate::cli) use actions::startup_consumed;
 pub(in crate::cli) use actions::worker_exit;
+pub(in crate::cli) use audit_log::append as audit;
 pub(in crate::cli) use operation::Operation;
 pub(in crate::cli) mod account;
 pub(in crate::cli) mod metadata;
@@ -55,11 +57,13 @@ type MetadataScope = (Value, Vec<String>, Vec<String>);
 #[serde(default, deny_unknown_fields)]
 pub(in crate::cli) struct Options {
     pub reader_permit_minutes: u64,
+    pub audit_lock_timeout_ms: u64,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             reader_permit_minutes: 10,
+            audit_lock_timeout_ms: 3000,
         }
     }
 }
@@ -68,6 +72,10 @@ impl Options {
         if !(1..=60).contains(&self.reader_permit_minutes) {
             Err(Error::refused(
                 "caller_policy.reader_permit_minutes must be between 1 and 60 (default 10)",
+            ))
+        } else if !(1..=60000).contains(&self.audit_lock_timeout_ms) {
+            Err(Error::refused(
+                "caller_policy.audit_lock_timeout_ms must be between 1 and 60000 (default 3000)",
             ))
         } else {
             Ok(())
@@ -374,43 +382,6 @@ fn decision(caller: &Caller, request: &Request) -> Result<&'static str, Error> {
         )),
         Actor::Owner => Ok("owner terminal"),
     }
-}
-
-pub(in crate::cli) fn audit(
-    request: &Request,
-    caller: &Value,
-    allowed: bool,
-    reason: &str,
-) -> Result<(), Error> {
-    let global = if let Some(root) = &request.audit_root {
-        Some(root.clone())
-    } else if new_board(&request.config) || Config::read(Some(request.config.clone())).is_err() {
-        Some(super::board_list::directory()?.join("launches"))
-    } else {
-        None
-    };
-    let folder = if let Some(root) = &global {
-        super::config::ensure_folder(root)?;
-        super::config::private_directory(root)?
-    } else {
-        let settings = Config::read(Some(request.config.clone()))?.board;
-        let root = super::config::private_directory(&settings.state)?;
-        root.child_or_create("launches".as_ref())
-            .map_err(io_error)?
-            .0
-    };
-    check_user_permissions(folder.file(), geteuid().as_raw(), true).map_err(io_error)?;
-    let mut file = folder
-        .open_file(
-            "attempts.jsonl",
-            OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_APPEND,
-        )
-        .map_err(io_error)?;
-    check_user_permissions(&file, geteuid().as_raw(), true).map_err(io_error)?;
-    file.lock().map_err(io_error)?;
-    let entry = json!({"name":request.participant,"recipe":request.operation,"target_config":request.config,"target_board_id":super::board_id::read(&request.config).ok(),"caller":caller,"allowed":allowed,"reason":reason,"at_ms":super::output::now_ms()});
-    writeln!(file, "{entry}").map_err(io_error)?;
-    file.sync_all().map_err(io_error)
 }
 
 /// The sole policy decision for owner-facing CLI handlers. A caller holding a
