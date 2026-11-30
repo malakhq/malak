@@ -365,6 +365,7 @@ pub(in crate::cli) fn authorise_exit(
         .map_err(io_error)?;
     let caller = capture_enrol(&config, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::Changes,
         config: config.clone(),
         operation: "authorise worker exit".into(),
         participant: id.into(),
@@ -587,6 +588,7 @@ pub(super) fn retire_reader(
         return Ok(None);
     }
     let home_request = Request {
+        effect: Effect::Changes,
         config: home.clone(),
         operation: "retire own roster reader".into(),
         participant: request.participant.clone(),
@@ -858,6 +860,7 @@ pub(in crate::cli) fn reader_replacement(
     let top = config.map_or_else(super::super::config::default_path, Ok)?;
     let caller = capture(&top, None, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::Changes,
         config: input.target.clone(),
         operation: "replace roster reader".into(),
         participant: input.name.clone(),
@@ -924,6 +927,7 @@ pub(in crate::cli) fn reader_replacement(
             actor: Actor::Owner,
         };
         let issuing = Request {
+            effect: Effect::Changes,
             config: top.clone(),
             ..request
         };
@@ -933,6 +937,7 @@ pub(in crate::cli) fn reader_replacement(
         )
     })();
     let audit_request = Request {
+        effect: Effect::Changes,
         config: top,
         operation: "replace roster reader".into(),
         participant: input.id,
@@ -1026,6 +1031,7 @@ mod tests {
         }
         fn request(&self) -> Request {
             Request {
+                effect: Effect::Changes,
                 config: self.config.clone(),
                 operation: "enrol".into(),
                 participant: "reader".into(),

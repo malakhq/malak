@@ -234,7 +234,7 @@ examples! {
         let mut ready = example.shell("malak --board top recipe top ramp --step asking\nmalak --board top recipe top ramp --step ready");
         ready.env("MALAK_SEAT",key);
         run(ready);
-        let text = example.confirmed_owner(example.code, "top\ncandidate");
+        let text = example.confirmed_owner(example.code, "candidate");
         assert!(text.contains("Top lead switched"), "{text}");
     }
     top_daily_stores_a_short_index: "recipe top daily" [stopped] |example| {
@@ -639,7 +639,7 @@ examples! {
     }
 
     org_setup_creates_the_unclaimed_top_board: "recipe org" [stopped] |example| {
-        let output = run(owner_actor::command(example.shell(example.code),Some("top\ntop")));
+        let output = run(owner_actor::command(example.shell(example.code),Some("top")));
         assert!(output.contains("Organisation ready"), "{output}");
         let value:Value=serde_json::from_str(output.lines().last().unwrap()).unwrap();
         assert!(value["lead_session"].is_null());

@@ -31,6 +31,7 @@ impl Account {
                 .map_err(io_error)?;
         let caller = capture(&config, None, std::env::args().collect())?;
         let request = Request {
+            effect: Effect::Changes,
             config,
             operation: operation.into(),
             participant: "this account".into(),
@@ -103,6 +104,7 @@ pub(in crate::cli) fn record(
     result: Result<(), &Error>,
 ) -> Result<(), Error> {
     let request = Request {
+        effect: Effect::Changes,
         config: config.into(),
         operation: operation.into(),
         participant: participant.into(),
@@ -128,6 +130,7 @@ pub(in crate::cli) fn continuation(
 ) -> Result<Authorisation, Error> {
     let caller = capture(&config, None, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::Changes,
         config,
         operation: "upgrade finish".into(),
         participant: build.into(),

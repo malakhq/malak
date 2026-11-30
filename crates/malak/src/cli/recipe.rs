@@ -650,7 +650,7 @@ fn create_named_board(name: &str) -> Result<PathBuf, Error> {
     let folder = named_board_folder(name)?;
     super::caller_policy::command(
         Some(folder.join("board.toml")),
-        "create board",
+        super::caller_policy::Operation::CreateBoard,
         name,
         super::caller_policy::Scope::OwnerOnly,
     )?;

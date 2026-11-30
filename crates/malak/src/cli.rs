@@ -608,7 +608,7 @@ impl Args {
                     serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account});
                 let proof = caller_policy::command_with(
                     self.config.clone(),
-                    "board start",
+                    caller_policy::Operation::BoardStart,
                     "board",
                     caller_policy::Scope::OwnerOnly,
                     parameters.clone(),
@@ -637,7 +637,7 @@ impl Args {
             } => {
                 let proof = caller_policy::command_with(
                     self.config.clone(),
-                    "board start",
+                    caller_policy::Operation::BoardStart,
                     "board",
                     caller_policy::Scope::OwnerOnly,
                     serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account}),
@@ -651,7 +651,7 @@ impl Args {
             } => {
                 caller_policy::command(
                     self.config.clone(),
-                    "board status",
+                    caller_policy::Operation::BoardStatus,
                     target.as_deref().unwrap_or("board"),
                     caller_policy::Scope::OwnBoardAndSubs,
                 )?;
@@ -674,7 +674,7 @@ impl Args {
             } => {
                 caller_policy::command_with(
                     self.config.clone(),
-                    "rekey",
+                    caller_policy::Operation::Rekey,
                     id.as_str(),
                     if id.is_lead() {
                         caller_policy::Scope::OwnerOnly
@@ -693,7 +693,7 @@ impl Args {
             Command::Release { target } => {
                 let auth = caller_policy::command(
                     self.config.clone(),
-                    "release",
+                    caller_policy::Operation::Release,
                     &target,
                     if target == "lead" {
                         caller_policy::Scope::OwnerOnly
@@ -723,6 +723,7 @@ impl Args {
                 let caller =
                     caller_policy::capture_enrol(&caller_config, std::env::args().collect())?;
                 let mut request = caller_policy::Request {
+                    effect: caller_policy::Effect::Changes,
                     config: caller_config.clone(),
                     operation: "reissue".into(),
                     participant: target.clone(),
@@ -782,7 +783,7 @@ impl Args {
             Command::Revoke { target } => {
                 caller_policy::command(
                     self.config.clone(),
-                    "revoke",
+                    caller_policy::Operation::Revoke,
                     &target,
                     caller_policy::Scope::OwnBoardAndSubs,
                 )?;
@@ -790,8 +791,12 @@ impl Args {
             }
             Command::Channel { command } => {
                 let (operation, target) = match &command {
-                    Channel::Create { channel } => ("channel create", channel.as_str()),
-                    Channel::Remove { channel, .. } => ("channel remove", channel.as_str()),
+                    Channel::Create { channel } => {
+                        (caller_policy::Operation::ChannelCreate, channel.as_str())
+                    }
+                    Channel::Remove { channel, .. } => {
+                        (caller_policy::Operation::ChannelRemove, channel.as_str())
+                    }
                 };
                 caller_policy::command(
                     self.config.clone(),
@@ -808,7 +813,7 @@ impl Args {
             } => {
                 caller_policy::command_with(
                     self.config.clone(),
-                    "trim",
+                    caller_policy::Operation::Trim,
                     channel.as_str(),
                     caller_policy::Scope::OwnBoardAndSubs,
                     serde_json::json!({"position":position,"creation":creation.as_ref().map(ToString::to_string)}),
@@ -823,7 +828,7 @@ impl Args {
             Command::Tail { channel, json } => {
                 caller_policy::command(
                     self.config.clone(),
-                    "tail",
+                    caller_policy::Operation::Tail,
                     channel.as_ref().map_or("board", |channel| channel.as_str()),
                     caller_policy::Scope::OwnBoardAndSubs,
                 )?;
@@ -912,6 +917,7 @@ impl Args {
                 let caller =
                     caller_policy::capture_enrol(&caller_config, std::env::args().collect())?;
                 let request = caller_policy::Request {
+                    effect: caller_policy::Effect::Changes,
                     config: caller_config.clone(),
                     operation: "enrol".into(),
                     participant: name.clone(),
@@ -998,7 +1004,7 @@ impl Args {
                 let grant = grant(&grants)?;
                 caller_policy::command_with(
                     self.config.clone(),
-                    "grant",
+                    caller_policy::Operation::Grant,
                     id.as_str(),
                     if id.is_lead() {
                         caller_policy::Scope::OwnerOnly
@@ -1038,7 +1044,7 @@ impl Args {
             } => {
                 caller_policy::command(
                     self.config.clone(),
-                    "recover",
+                    caller_policy::Operation::Recover,
                     "board",
                     caller_policy::Scope::OwnerOnly,
                 )?;

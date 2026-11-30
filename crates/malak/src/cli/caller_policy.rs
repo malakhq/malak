@@ -4,7 +4,7 @@
 //! operation, board, participant and required scope before issuing an owner
 //! request. A held Seat never becomes the owner by opening a terminal. Leads
 //! act only on their own board/subs; subs and foreign Seats are refused. An
-//! unseated owner needs typed confirmation at a terminal. Every outcome is
+//! unseated owner needs typed confirmation for a changing operation. Every outcome is
 //! recorded in the target board's owner-only launch audit. This is CLI policy,
 //! not a wire boundary: same-user raw owner clients remain trusted at the owner door.
 
@@ -26,9 +26,11 @@ use std::{
 
 mod actions;
 mod demo;
+mod operation;
 pub(in crate::cli) use actions::Action as ChildAction;
 pub(in crate::cli) use actions::startup_consumed;
 pub(in crate::cli) use actions::worker_exit;
+pub(in crate::cli) use operation::Operation;
 pub(in crate::cli) mod account;
 pub(in crate::cli) mod metadata;
 pub(in crate::cli) mod owner_reader;
@@ -102,11 +104,19 @@ pub(in crate::cli) enum Scope {
     ExistingTopLead,
 }
 
+/// Declared by the handler, never inferred from arguments or caller input.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::cli) enum Effect {
+    ReadOnly,
+    Changes,
+}
+
 pub(in crate::cli) struct Request {
     pub config: PathBuf,
     pub operation: String,
     pub participant: String,
     pub scope: Scope,
+    pub effect: Effect,
     /// The exact single line the owner must type. The handler may name the
     /// participant (top switch) or the board (ordinary owner enrolment).
     pub confirmation: String,
@@ -407,7 +417,9 @@ pub(in crate::cli) fn audit(
 /// Seat is evaluated before terminal handling, so a sub/foreign lead cannot
 /// promote itself by supplying a TTY. Failed confirmation is audited too.
 pub(in crate::cli) fn check(caller: &Caller, request: &Request) -> Result<Authorisation, Error> {
-    let confirmation = if request.operation == "board start" {
+    let confirmation = if request.effect == Effect::ReadOnly {
+        false
+    } else if request.operation == "board start" {
         !new_board(&request.config)
     } else if request.operation == "board stop" {
         Config::read(Some(request.config.clone()))
@@ -474,6 +486,7 @@ pub(in crate::cli) fn reserve_start(
         .map_err(io_error)?;
     if !created {
         let request = Request {
+            effect: Effect::Changes,
             config: proof.config.clone(),
             operation: "board start".into(),
             participant: "board".into(),
@@ -527,7 +540,10 @@ fn check_confirmation(
             recipe: request.operation.clone(),
             name: request.participant.clone(),
             caller: caller.snapshot.clone(),
-            authority: if authority == "owner terminal" && !confirmation {
+            authority: if authority == "owner terminal"
+                && !confirmation
+                && request.effect == Effect::Changes
+            {
                 "unseated owner; fresh state needs no prompt"
             } else {
                 authority
@@ -546,7 +562,7 @@ fn check_confirmation(
 /// internally by participant verbs does not pass through this owner entry.
 pub(in crate::cli) fn command(
     config: Option<PathBuf>,
-    operation: &str,
+    operation: Operation,
     participant: &str,
     scope: Scope,
 ) -> Result<Authorisation, Error> {
@@ -559,6 +575,7 @@ pub(in crate::cli) fn command(
 pub(in crate::cli) fn bound_lead(config: &Path) -> Result<bool, Error> {
     let caller = capture(config, None, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::Changes,
         config: config.into(),
         operation: "publish lifecycle".into(),
         participant: "board".into(),
@@ -572,16 +589,18 @@ pub(in crate::cli) fn bound_lead(config: &Path) -> Result<bool, Error> {
 
 pub(in crate::cli) fn command_with(
     config: Option<PathBuf>,
-    operation: &str,
+    operation: Operation,
     participant: &str,
     scope: Scope,
     parameters: Value,
 ) -> Result<Authorisation, Error> {
+    let (operation, effect) = operation.policy();
     let selected = config.clone();
     let config = std::path::absolute(config.map_or_else(super::config::default_path, Ok)?)
         .map_err(io_error)?;
     let caller = capture(&config, None, std::env::args().collect())?;
     let request = Request {
+        effect,
         confirmation: if operation == "release" {
             participant.into()
         } else {
@@ -659,6 +678,7 @@ pub(in crate::cli) fn start_child(
         actor: Actor::Owner,
     };
     let request = Request {
+        effect: Effect::Changes,
         config: config.into(),
         operation: "board start".into(),
         participant: "board".into(),
@@ -801,6 +821,7 @@ pub(in crate::cli) fn recipe(config: Option<PathBuf>, input: &str) -> Result<Val
         });
     }
     let request = Request {
+        effect: Effect::Changes,
         config,
         operation: input.operation,
         participant: input.name,
@@ -932,6 +953,7 @@ mod tests {
     }
     fn request(path: &Path) -> Request {
         Request {
+            effect: Effect::Changes,
             config: super::super::board_id::test_config(path),
             operation: "enrol".into(),
             participant: "child".into(),

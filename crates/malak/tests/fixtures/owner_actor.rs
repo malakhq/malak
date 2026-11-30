@@ -1,6 +1,5 @@
 //! A separate native owner, with genuine PTY input.
 use std::{
-    io::Write,
     path::PathBuf,
     process::{Command, Stdio},
     sync::OnceLock,
@@ -17,23 +16,19 @@ fn helper() -> &'static PathBuf {
         ));
         let mut compile = Command::new("cc");
         compile
-            .args(["-x", "c", "-"])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/owner_actor.c"
+            ))
             .arg("-o")
             .arg(&binary)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
         #[cfg(target_os = "linux")]
         compile.arg("-lutil");
-        let mut process = compile.spawn().unwrap();
-        process
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(include_bytes!("owner_actor.c"))
-            .unwrap();
-        let result = process.wait_with_output().unwrap();
-        assert!(result.status.success(), "{result:?}");
+        let result = compile.status().unwrap();
+        assert!(result.success(), "{result:?}");
         binary
     })
 }

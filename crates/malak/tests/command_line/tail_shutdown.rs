@@ -121,3 +121,16 @@ impl Drop for Output {
         let _ = self.child.wait();
     }
 }
+
+#[test]
+fn owner_tail_needs_no_terminal_and_keeps_its_event_output() {
+    let board = Fixture::new();
+    let tail = Output::start(&mut super::owner_confirmation::owner(
+        &board,
+        &["tail", "--json"],
+        None,
+    ));
+    ready_tails(&board, &[&tail]);
+    let target = stop(&board);
+    tail.assert_stop(&target);
+}

@@ -42,6 +42,8 @@ mod hook;
 mod inbox_names;
 #[path = "command_line/output.rs"]
 mod output;
+#[path = "command_line/owner_confirmation.rs"]
+mod owner_confirmation;
 #[path = "command_line/owner_scope.rs"]
 mod owner_scope;
 #[path = "command_line/planned_demo.rs"]

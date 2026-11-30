@@ -6,6 +6,7 @@ pub(in crate::cli) fn status(config: Option<PathBuf>) -> Result<Value, Error> {
         .map_err(io_error)?;
     let caller = capture(&config, None, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::ReadOnly,
         config: config.clone(),
         operation: "recipe board status".into(),
         participant: "metadata".into(),
