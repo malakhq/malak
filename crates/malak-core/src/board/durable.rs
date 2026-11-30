@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+mod offline_claims;
 mod recovery;
 mod restart;
 mod start;
+pub use offline_claims::{SessionClaim, inspect_session_claim};
 pub use recovery::RecoveryReport;
 pub(super) use restart::{LocalReplay, reopen};
 pub(super) use start::Start;

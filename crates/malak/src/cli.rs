@@ -267,6 +267,9 @@ enum Command {
     /// Look for damage and print a recovery plan for a stopped board.
     #[command(after_help = examples::help(&["recover"]))]
     Recover {
+        /// Override unknown stored claims with typed owner confirmation (same-user trust).
+        #[arg(long)]
+        claims_unknown: bool,
         /// Maximum candidate bytes to check per byte of channel data.
         #[arg(long, conflicts_with_all = ["apply", "withdraw"])]
         work_factor: Option<u64>,
@@ -313,6 +316,9 @@ enum Board {
     /// Keep this environment setting for mailbox, board names, lists and cleanup.
     #[command(after_help = examples::help(&["board start"]))]
     Start {
+        /// Resume unknown claim state with typed owner confirmation (same-user trust).
+        #[arg(long)]
+        claims_unknown: bool,
         #[arg(long)]
         lead_seat: Option<PathBuf>,
         #[arg(long)]
@@ -597,6 +603,7 @@ impl Args {
             Command::Board {
                 command:
                     Board::Start {
+                        claims_unknown,
                         lead_seat,
                         lead_account,
                         detach,
@@ -606,12 +613,11 @@ impl Args {
             } if detach => {
                 let parameters =
                     serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account});
-                let proof = caller_policy::command_with(
+                let proof = caller_policy::recovery_command(
                     self.config.clone(),
                     caller_policy::Operation::BoardStart,
-                    "board",
-                    caller_policy::Scope::OwnerOnly,
                     parameters.clone(),
+                    claims_unknown,
                 )?;
                 let (config, path) = board_for_start(self.config)?;
                 caller_policy::reserve_start(&config, &proof)?;
@@ -630,17 +636,17 @@ impl Args {
             Command::Board {
                 command:
                     Board::Start {
+                        claims_unknown,
                         lead_seat,
                         lead_account,
                         ..
                     },
             } => {
-                let proof = caller_policy::command_with(
+                let proof = caller_policy::recovery_command(
                     self.config.clone(),
                     caller_policy::Operation::BoardStart,
-                    "board",
-                    caller_policy::Scope::OwnerOnly,
                     serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account}),
+                    claims_unknown,
                 )?;
                 let (config, _) = board_for_start(self.config)?;
                 caller_policy::reserve_start(&config, &proof)?;
@@ -1037,16 +1043,17 @@ impl Args {
                 )
             }
             Command::Recover {
+                claims_unknown,
                 work_factor,
                 apply,
                 owner_vouches_same_volume,
                 withdraw,
             } => {
-                caller_policy::command(
+                caller_policy::recovery_command(
                     self.config.clone(),
                     caller_policy::Operation::Recover,
-                    "board",
-                    caller_policy::Scope::OwnerOnly,
+                    serde_json::Value::Null,
+                    claims_unknown,
                 )?;
                 let settings = config::Config::read(self.config)?.board;
                 let limits = settings.limits()?;

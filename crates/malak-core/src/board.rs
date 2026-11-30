@@ -28,7 +28,7 @@ use events::OwnerTarget;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod durable;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use durable::RecoveryReport;
+pub use durable::{RecoveryReport, SessionClaim, inspect_session_claim};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod events;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
