@@ -1,4 +1,4 @@
-//! CLI callers keep their own board scope and recorded provenance.
+//! Caller authority, board discovery and owner mailbox boundaries.
 
 use super::*;
 
@@ -299,4 +299,78 @@ fn worker_cannot_run_offline_recovery_through_cli() {
     let result = output(command);
 
     assert!(!result.status.success());
+}
+
+#[test]
+fn board_discovery_stays_inside_the_selected_board_home() {
+    let home = Fixture::new();
+    let selected = home.home.path().join("private-boards");
+    let config = selected.join("isolated/board.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        config,
+        format!(
+            "[board]\nname = 'isolated'\nstate = {:?}\nsocket_folder = {:?}\n",
+            selected.join("state"),
+            selected.join("sockets")
+        ),
+    )
+    .unwrap();
+    let mut list = home.owner(&["board", "list", "--json"]);
+    list.env("MALAK_BOARD_HOME", &selected);
+
+    let found: Value = serde_json::from_str(&run(list)).unwrap();
+
+    assert_eq!(
+        found
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|board| board["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["isolated"],
+        "discovery escaped the selected private board root: {found}"
+    );
+}
+
+#[test]
+fn owner_question_view_does_not_attach_as_the_board_lead() {
+    let board = Fixture::new();
+    board.start();
+    board.lead(&[
+        "send",
+        "questions",
+        "For: owner\n\nA question for the owner?",
+    ]);
+    let _lead = hold_lead_elsewhere(&board);
+    let before = participant(&board.status(), "lead")["claim"]["refused"].clone();
+    let mut view = board.owner(&["mailbox", "--questions"]);
+    view.env_remove("MALAK_SEAT").stdin(Stdio::null());
+
+    let result = output(view);
+    let status = board.status();
+    let after = participant(&status, "lead")["claim"]["refused"].clone();
+
+    assert!(
+        status["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|person| {
+                person["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("owner-reader-"))
+            }),
+        "the owner view must use its own reader seat"
+    );
+
+    assert!(
+        result.status.success()
+            && String::from_utf8_lossy(&result.stdout).contains("A question for the owner?")
+            && after == before,
+        "owner view returned {}; lead claim refusals {before} -> {after}; {}; stdout: {}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr),
+        String::from_utf8_lossy(&result.stdout)
+    );
 }
