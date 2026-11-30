@@ -152,6 +152,7 @@ fn checked_context(
         // Audit the actual current caller without claiming any Seat.
         if let Ok(caller) = capture(config, None, command.to_vec()) {
             let request = Request {
+                effect: Effect::Changes,
                 config: config.to_owned(),
                 operation: operation.into(),
                 participant: name.into(),
@@ -207,6 +208,7 @@ fn board(run: &Run, config: &Path) -> Result<(), Error> {
 }
 fn request(run: &Run, operation: &str, name: &str) -> Request {
     Request {
+        effect: Effect::Changes,
         config: run.config.clone(),
         operation: operation.into(),
         participant: name.into(),
@@ -267,6 +269,7 @@ pub(super) fn authorise(
 ) -> Result<Value, Error> {
     let caller = capture(&config, None, command)?;
     let request = Request {
+        effect: Effect::Changes,
         config: config.clone(),
         operation,
         participant: name,

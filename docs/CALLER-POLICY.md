@@ -56,7 +56,9 @@ never reads another participant's credential. It checks the selected key's
 public fingerprint and board pin against owner status without claiming it.
 An invalid Seat refuses owner fallback. A lead acts only on its own board; a
 sub has no owner scope. A held Seat cannot become an owner by opening a TTY.
-An unseated owner must type the handler's confirmation at a terminal.
+An unseated owner must type the handler's confirmation for a changing
+operation, subject to the existing start/stop/upgrade exceptions.
+Declared read-only operations require no terminal input.
 
 `check` audits both outcomes in private `state/launches/attempts.jsonl` under a
 file lock. The caller snapshot includes native PID/start time, held participant
@@ -125,6 +127,57 @@ verifies both ordinary and reader enrol leave the registry unlocked while waitin
 Test owner actors run beneath a separate native helper, with PTY stdin for typed
 confirmation. Clearing a seat from an already-bound test process does not
 create an owner. Refusal cases retain their actual inherited Seat and input.
+
+## Owner command effects
+
+Declared read-only owner operations
+need no typed confirmation.
+The classification is local CLI policy, independent of caller scope. Existing
+caller audits still record successful and refused reads;
+no participant, channel, acknowledgement or lifecycle record is added by them.
+A held seat keeps its existing precedence and refusals. No flag grants authority.
+
+| Owner entry point | Effect | Owner confirmation / evidence |
+| --- | --- | --- |
+| `board status [TARGET]` | Read-only | No prompt; owner STATUS only. |
+| `tail [CHANNEL]` | Read-only | No prompt; subscribes to owner events. |
+| `recipe __board-status` | Read-only | No prompt; existing caller-scoped metadata filtering remains. |
+| `board start` (foreground or `--detach`) | Changes | Existing state prompts; absent state keeps the atomic fresh-start exception. |
+| `board stop` (selected or `--all`) | Changes | Running boards prompt; all targets are checked before any stop. |
+| `rekey` | Changes | Existing prompt; replaces credential and optional session binding. |
+| `release` | Changes | Existing target-name prompt; releases a session claim. |
+| `revoke` | Changes | Existing board-name prompt; revokes a participant. |
+| `channel create` | Changes | Existing prompt; creates a channel. |
+| `channel remove` | Changes | Existing prompt; removes a channel. |
+| `trim` | Changes | Existing prompt; discards earlier history. |
+| `grant` | Changes | Existing prompt; replaces a grant. |
+| `recover` inspection | Changes | Existing prompt: `look_recovery` takes a repair claim; Markdown `take(Repair)` advances and writes `.owner` generation, and may create the store directory. It returns an in-memory plan but is not a read-only store open. |
+| `recover --apply` / `--withdraw` | Changes | Existing prompt; changes repair/journal state. |
+| `recipe __board-config NAME --create` (`create board`) | Changes | Existing prompt; writes configuration. |
+| `enrol` | Changes | Existing prompt; enrols a participant and writes its seat. |
+| `reissue` | Changes | Existing prompt; reissues a participant's key/grant/session. |
+| `upgrade` | Changes | No prompt only with no running boards and no held seat; otherwise existing `upgrade` prompt. |
+| `uninstall` (including `--dry-run`) | Changes | Existing `uninstall` prompt and account preflight remain; dry-run does not bypass its operation policy. |
+| Private `upgrade finish` | Changes | Existing confirmation or exact checked child continuation. |
+| `recipe lead-up`, `guest`, `adopt`, `worker-start`, `queue` | Changes | Existing recipe confirmation/role plan; registration, seats or launch state change. |
+| `recipe org setup`, `add-lead`, `remove-lead`, `reseat` | Changes | Existing owner confirmation; writes roster/seats. |
+| `recipe top add`, `switch` | Changes | Existing candidate-name confirmation; changes seats/active lead. |
+| `recipe demo`, `demo --remove` | Changes | Existing planned-run/removal confirmation; creates or removes a demo board. |
+| `recipe org trim` | Changes | Existing exact-cut confirmation; trims rail and saves lifecycle links. |
+| Private worker-exit authorisation/report | Changes | Existing check or exact permit; writes continuation/report state. |
+| Private own-roster-reader retirement | Changes | Existing checked home-lead scope/continuation; revokes a prior reader. |
+
+The typed `Operation` entries declare each `command` / `command_with` name
+and effect together. The list macro requires both, and its inventory test visits
+every entry. Other `Request` constructors must supply an `Effect` explicitly;
+there is no default, no deserialised effect and no argument-based inference.
+The first fifteen rows cover all `command` / `command_with` entry points.
+Other rows cover requests reaching `check_confirmation` through `check`, plus
+the account preflight/confirmation path. Private audit/permit helpers do not
+supply additional interactive exceptions. The automatic owner mailbox reader
+retains its separate existing narrow native authority; it does not use
+`check_confirmation` or authorise ordinary owner commands. `board list` and
+participant verbs do not enter this owner confirmation path.
 
 ## Launch completion records
 

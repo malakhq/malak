@@ -180,6 +180,7 @@ pub(super) fn issue(
             return Err(error);
         }
         let child = Request {
+            effect: Effect::Changes,
             config: action.config.clone(),
             operation: action.operation.clone(),
             participant: action.participant.clone(),
@@ -384,6 +385,7 @@ pub(super) fn issue_exit(
     launcher: SessionIdentity,
 ) -> Result<PathBuf, Error> {
     let request = Request {
+        effect: Effect::Changes,
         config: config.into(),
         operation: "worker exit".into(),
         participant: id.into(),
@@ -442,6 +444,7 @@ pub(in crate::cli) fn worker_exit(
         .map_err(io_error)?;
     let caller = capture(&config, None, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::Changes,
         config: config.clone(),
         operation: "worker exit".into(),
         participant: id.into(),
@@ -743,6 +746,7 @@ mod tests {
                 receipt: None,
             };
             let request = Request {
+                effect: Effect::Changes,
                 config,
                 operation: "channel create".into(),
                 participant: "facts".into(),

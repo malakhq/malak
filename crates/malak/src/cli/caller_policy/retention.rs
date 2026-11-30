@@ -17,6 +17,7 @@ pub(in crate::cli) fn run(config: PathBuf, all: bool) -> Result<(), Error> {
     let config = std::path::absolute(config).map_err(io_error)?;
     let caller = capture(&config, None, std::env::args().collect())?;
     let request = Request {
+        effect: Effect::Changes,
         config: config.clone(),
         operation: "org trim".into(),
         participant: "rail".into(),

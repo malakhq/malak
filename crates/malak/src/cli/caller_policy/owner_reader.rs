@@ -41,6 +41,7 @@ fn owner(caller: &Caller) -> Result<(), Error> {
 
 fn request(config: &Path, name: &str, operation: &str) -> Request {
     Request {
+        effect: Effect::Changes,
         config: config.to_owned(),
         participant: name.into(),
         operation: format!("owner mailbox reader {operation}"),

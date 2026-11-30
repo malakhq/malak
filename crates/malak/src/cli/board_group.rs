@@ -34,7 +34,7 @@ pub(super) fn stop_all(explicit: Option<PathBuf>) -> Result<(), Error> {
 pub(super) fn stop_selected(path: Option<PathBuf>, run: Option<CreationId>) -> Result<(), Error> {
     super::caller_policy::command(
         path.clone(),
-        "board stop",
+        super::caller_policy::Operation::BoardStop,
         "board",
         super::caller_policy::Scope::OwnerOnly,
     )?;
@@ -72,7 +72,7 @@ pub(super) fn stop(
     for board in boards {
         if let Err(error) = super::caller_policy::command(
             Some(board.primary().path.clone()),
-            "board stop",
+            super::caller_policy::Operation::BoardStop,
             "board",
             super::caller_policy::Scope::OwnerOnly,
         ) {
