@@ -3,6 +3,7 @@
 import argparse
 import ast
 from contextlib import contextmanager
+from dataclasses import dataclass
 import fcntl
 import io
 import os
@@ -351,21 +352,92 @@ def validate_text_changes(before, after):
     return sorted(changed)
 
 
+def apply_export_patch(files, patch, checkout, scratch, env, description, *, reverse=False):
+    with tempfile.TemporaryDirectory(prefix="patch-", dir=scratch) as folder:
+        index = Path(folder) / "index"
+        tree = release_tree(checkout, files, index, env)
+        index_env = {**env, "GIT_INDEX_FILE": str(index)}
+        direction = ("--reverse",) if reverse else ()
+        try:
+            git(checkout, "apply", "--cached", "--whitespace=nowarn", *direction, "-",
+                input=patch, env=index_env, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            raise ReleaseError(f"{description} does not apply to the filtered export") from error
+        patched_tree = git_output(checkout, "write-tree", env=index_env).strip()
+        patched = list(archived_files(checkout, patched_tree, scratch, env, set()))
+        return patched, tree != patched_tree
+
+
 def apply_text_patch(files, patch, checkout, scratch, env):
-    index = scratch / "text-patch-index"
-    tree = release_tree(checkout, files, index, env)
-    index_env = {**env, "GIT_INDEX_FILE": str(index)}
-    try:
-        git(checkout, "apply", "--cached", "--whitespace=nowarn", "-",
-            input=patch.read_bytes(), env=index_env, stderr=subprocess.PIPE)
-    except subprocess.CalledProcessError as error:
-        raise ReleaseError("text patch does not apply to the filtered export") from error
-    patched_tree = git_output(checkout, "write-tree", env=index_env).strip()
-    patched = list(archived_files(checkout, patched_tree, scratch, env, set()))
+    patched, _changed = apply_export_patch(files, patch.read_bytes(), checkout, scratch, env, "text patch")
     changed = validate_text_changes(files, patched)
-    if not changed or tree == patched_tree:
+    if not changed:
         raise ReleaseError("text patch makes no changes")
     return patched, changed
+
+
+@dataclass(frozen=True)
+class CarriedChange:
+    name: str
+    introduced: bytes
+    patch: bytes
+
+
+def load_carried_changes(build, env):
+    """Read the current reviewed registry, including for historical exports."""
+    changes = []
+    for path in sorted((build / "internal/carried").glob("*.diff")):
+        header, separator, patch = path.read_bytes().partition(b"\n")
+        match = re.fullmatch(rb"Introduced-by: ([0-9a-f]{40}|[0-9a-f]{64})", header)
+        if not separator or not match:
+            raise ReleaseError(f"carried change {path.name!r} needs an Introduced-by: FULL_SHA first line")
+        introduced = match[1]
+        if resolve(build, introduced + b"^{commit}", env) != introduced:
+            raise ReleaseError(f"carried change {path.name!r} has an unknown introducing commit")
+        # Inspect both directions: --numstat reports only the destination of a
+        # rename, so the reverse check also covers its source path.
+        for direction in ((), ("--reverse",)):
+            try:
+                stats = git_output(build, "apply", "--numstat", "-z", *direction, "-",
+                                   input=patch, env=env, stderr=subprocess.PIPE)
+            except subprocess.CalledProcessError as error:
+                raise ReleaseError(f"invalid carried change {path.name!r}") from error
+            if not stats:
+                raise ReleaseError(f"carried change {path.name!r} makes no changes")
+            for row in stats.rstrip(b"\0").split(b"\0"):
+                name = PurePosixPath(os.fsdecode(row.split(b"\t", 2)[2]))
+                if name.is_absolute() or ".." in name.parts or len(name.parts) < 2 or name.parts[0] != ".github":
+                    raise ReleaseError(f"carried change {path.name!r} touches a path outside .github/: {str(name)!r}")
+        changes.append(CarriedChange(path.name, introduced, patch))
+    return tuple(changes)
+
+
+def is_ancestor(build, ancestor, descendant, env):
+    result = subprocess.run(["git", "-C", build, "merge-base", "--is-ancestor", ancestor, descendant],
+                            env=env, stderr=subprocess.PIPE)
+    if result.returncode not in (0, 1):
+        raise ReleaseError("cannot establish carried change ancestry")
+    return result.returncode == 0
+
+
+def carried_changes_for(build, commit, changes, env):
+    active = []
+    for change in changes:
+        if is_ancestor(build, change.introduced, commit, env):
+            continue
+        if not is_ancestor(build, commit, change.introduced, env):
+            raise ReleaseError(f"carried change {change.name!r} has an unrelated introducing commit")
+        active.append(change)
+    return tuple(active)
+
+
+def apply_carried_changes(files, changes, checkout, scratch, env, *, reverse=False):
+    for change in reversed(changes) if reverse else changes:
+        files, changed = apply_export_patch(files, change.patch, checkout, scratch, env,
+                                            f"carried change {change.name!r}", reverse=reverse)
+        if not changed:
+            raise ReleaseError(f"carried change {change.name!r} makes no changes")
+    return files
 
 
 def scan(files, author_email):
@@ -534,7 +606,8 @@ def publish_incremental(repo, branch, base, message, files, scratch, identity, e
 
 
 def export_release(tag, release, branch, fixes, allow_email, *, source_commit=None, lane_parent=None,
-                   settings_file=None, check_log=None, public_base=None, text_patch=None):
+                   settings_file=None, check_log=None, public_base=None, text_patch=None,
+                   carried_changes=None):
     # Inherited Git repository and index overrides must never redirect a command
     # from the build or release repository named by this script.
     local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True)
@@ -548,6 +621,9 @@ def export_release(tag, release, branch, fixes, allow_email, *, source_commit=No
         if tag is None:
             raise ReleaseError("private main does not exist or does not point to a commit")
         raise ReleaseError(f"build tag {tag} does not exist or does not point to a commit")
+    if carried_changes is None:
+        carried_changes = load_carried_changes(build, env)
+    carried = carried_changes_for(build, commit, carried_changes, env) if branch is not None else ()
     release = release.expanduser().resolve()
     existing = existing_release_repo(build, release, env)
     if branch is not None:
@@ -580,11 +656,12 @@ def export_release(tag, release, branch, fixes, allow_email, *, source_commit=No
             patched = []
             if text_patch is not None:
                 files, patched = apply_text_patch(files, text_patch, checkout, scratch, env)
+            files = apply_carried_changes(files, carried, checkout, scratch, env)
             scan(files, os.fsencode(identity[1]))
             check_export(checkout, message, files, scratch, identity, env, check_log)
             publish_incremental(release, branch, base, message, files, scratch, identity, env)
             print(f"Created {title} on {branch} in {release}.")
-            return patched
+            return patched, [change.name for change in carried]
         scan(files, os.fsencode(identity[1]))
         if not existing:
             git(build, "init", "--quiet", release, env=env)
