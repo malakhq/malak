@@ -40,11 +40,14 @@ class TempCheckTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         source = Path(__file__).resolve().parents[1]
         scripts = root / "scripts"
-        for tests in (scripts / "tests", root / "crates/malak/recipes/tests"):
+        for tests in (scripts / "tests", root / "crates/malak/recipes/tests", root / "internal/tests"):
             tests.mkdir(parents=True)
             (tests / "test_smoke.py").write_text(
                 "import unittest\nclass Smoke(unittest.TestCase):\n    def test_pass(self): pass\n"
             )
+        internal_fixtures = root / "internal/tests/fixtures"
+        internal_fixtures.mkdir()
+        shutil.copy2(source / "tests/fixtures/run_suite.py", internal_fixtures)
         for name in ("check", "process_cleanup.py", "release_export.py", "release_identity.py"):
             shutil.copy2(source / name, scripts / name)
         shutil.copy2(ROOT / ".release-exclude", root)
@@ -110,6 +113,87 @@ class TempCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("1 before, 1 after, 0 new", result.stderr)
         self.assertEqual(existing.read_text(), "keep")
+
+    def test_an_internal_fixture_failure_fails_the_check(self):
+        (self.root / "internal/tests/test_smoke.py").write_text(
+            "import unittest\n"
+            "class BoardSandbox(unittest.TestCase):\n"
+            "    def setUp(self): raise RuntimeError('broken internal board fixture')\n"
+            "    def test_worker_enrolment(self): pass\n"
+        )
+
+        result = self.run_check("exit 0")
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("broken internal board fixture", result.stderr)
+
+    def test_an_export_without_internal_tests_passes(self):
+        shutil.rmtree(self.root / "internal")
+
+        result = self.run_check("exit 0")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("-s internal/tests", result.stderr)
+
+    def rust_gate(self, marker, status=0):
+        wait = (
+            "from pathlib import Path\nimport sys, time\n"
+            f"marker = Path({str(marker)!r})\n"
+            "deadline = time.monotonic() + 5\n"
+            "while not marker.exists():\n"
+            "    if time.monotonic() >= deadline: sys.exit(9)\n"
+            "    time.sleep(0.01)\n"
+        )
+        return ('if [ "$1" = test ]; then\n'
+                f'{shlex.join([sys.executable, "-B", "-c", wait])}\nexit {status}\nfi')
+
+    def test_internal_tests_overlap_the_rust_phase(self):
+        marker = self.root / "internal-started"
+        (self.root / "internal/tests/test_smoke.py").write_text(
+            "from pathlib import Path\nimport tempfile, unittest\n"
+            "class Smoke(unittest.TestCase):\n"
+            f"    def test_started(self): Path({str(marker)!r}).write_text(tempfile.gettempdir())\n"
+        )
+
+        result = self.run_check(self.rust_gate(marker))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        temporary = Path(marker.read_text())
+        self.assertNotEqual(temporary, self.temp)
+        self.assertFalse(temporary.exists())
+
+    def test_a_failed_rust_phase_stops_internal_tests(self):
+        marker = self.root / "internal-pid"
+        cleaned = self.root / "internal-cleaned"
+        (self.root / "internal/tests/test_smoke.py").write_text(
+            "from pathlib import Path\nimport sys, unittest\n"
+            f"sys.path.insert(0, {str(self.root / 'scripts')!r})\n"
+            "from process_cleanup import command_process\n"
+            "class Smoke(unittest.TestCase):\n"
+            "    def test_wait(self):\n"
+            f"        self.addCleanup(Path({str(cleaned)!r}).touch)\n"
+            "        with command_process([sys.executable, '-c', 'import time; time.sleep(15)']) as child:\n"
+            f"            Path({str(marker)!r}).write_text(str(child.pid))\n"
+            "            child.wait()\n"
+        )
+
+        def stop_internal():
+            if marker.exists():
+                try:
+                    os.kill(int(marker.read_text()), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+
+        self.addCleanup(stop_internal)
+        started = time.monotonic()
+
+        result = self.run_check(self.rust_gate(marker, status=12))
+
+        self.assertEqual(result.returncode, 12, result.stderr)
+        self.assertLess(time.monotonic() - started, 8, result.stderr)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(marker.read_text()), 0)
+        self.assertTrue(cleaned.exists())
 
     def test_failed_checks_still_report_leftovers(self):
         result = self.run_check('touch "$TMPDIR/malak-leftover"\nexit 12')
