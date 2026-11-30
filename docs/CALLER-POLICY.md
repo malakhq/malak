@@ -30,12 +30,29 @@ with no running boards, without a prompt. Existing-board starts, stopping runnin
 boards, upgrades while any board is running, and uninstall require typed terminal
 confirmation. `--yes` is accepted but grants no authority. Every target of `board stop --all`
 is checked before any board is stopped. A held Seat cannot become the owner
-by opening a terminal or clearing its seat environment while its board
-serves STATUS. Offline binding detection has a limitation: when all relevant
-boards are offline and a seated caller clears `MALAK_SEAT`, the CLI cannot
-discover that native binding. An explicit offline Seat refuses owner fallback;
-an apparently unseated terminal owner can still confirm recovery. A read-only
-offline claim API is a separate core item.
+by opening a terminal or clearing its seat environment. For offline boards,
+capture reads the saved session claims through a read-only journal snapshot,
+using the same native PID and start time as live STATUS. An active stored
+binding retains the participant's caller attribution and scope, so clearing
+`MALAK_SEAT` cannot authorise recovery. Torn, changing, unreadable or undecodable
+claim state is unknown: changing owner commands refuse fallback, naming the
+board and advising a board start or a terminal not bound to a seat. A genuinely
+unseated owner can still confirm recovery when the complete snapshot proves
+there is no matching active binding. Inspection takes no board or store
+ownership, locks no files and changes no stored bytes or generations. It grants
+no custody; its answer can be stale by the time it returns. A readable journal
+without a complete first run is classified as never ran: no session enrolment
+can have happened, and the unseated owner proceeds under the existing typed
+confirmation rules without an extra flag. A selected seat still refuses owner
+fallback. Accepted limit: truncating a journal back to before its first run is
+indistinguishable from interrupted initialization and is treated as never ran.
+`recover --claims-unknown` and `board start --claims-unknown` offer an explicit
+owner escape for that board: the owner must type its name at a terminal, and
+the audit records `claims-unknown recovery` or `claims-unknown resume` with the
+captured caller. A selected seat or a proven native binding refuses the flag
+outright. This escape relies on the same-user trust limit described below;
+when claims cannot be proven, typed confirmation cannot establish that a
+same-user caller is unseated. The flag does not bypass journal or store checks.
 The explicit `reissue` command also calls the shared check: a bound
 lead may reissue its own subs, while reissuing `lead` is owner-only. Each allowed
 or refused request records its caller. Registered reader grants must still

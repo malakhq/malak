@@ -19,10 +19,13 @@ without a prompt. Starting an existing board, stopping running boards, upgrading
 while any board is running, and uninstall require typed terminal confirmation;
 a seated caller is refused for those operations. Every permitted/refused decision
 records session PID/start time, held participant/home board, folder and command.
-Native binding lookup currently requires a live STATUS reply. If every relevant
-board is offline and a seated caller clears `MALAK_SEAT`, the CLI cannot
-detect that binding; typed terminal recovery remains available. An explicit
-offline Seat still refuses owner fallback.
+When a board is offline, native binding lookup reads its saved claims without
+locking or changing the journal or store. A saved bound seat still refuses
+owner fallback after `MALAK_SEAT` is cleared. Torn, changing or unreadable claims
+refuse changing owner commands by default. A readable journal before its first
+run keeps the existing typed owner startup rules. Recovery or board resume can use
+`--claims-unknown` only with typed board-name confirmation and no selected or
+proven bound seat; this audited escape relies on the same-user trust limit.
 
 This is CLI policy. The owner wire protocol continues to trust possession of
 the private owner credential under the same OS user. A handwritten raw
