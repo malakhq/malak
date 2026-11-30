@@ -184,6 +184,105 @@ fn a_shared_handover_is_refused_before_reading_private_bytes() {
     assert!(HandoverFile::read(&fixture.path).is_err());
 }
 
+#[test]
+fn replacing_a_private_read_only_seat_preserves_its_mode() {
+    let fixture = Fixture::new();
+    fixture
+        .prepare(HandoverWrite::New)
+        .write(&handover(1))
+        .unwrap();
+    fs::set_permissions(&fixture.path, Permissions::from_mode(0o400)).unwrap();
+
+    fixture
+        .prepare(HandoverWrite::Replace)
+        .write(&handover(2))
+        .unwrap();
+
+    assert_eq!(
+        fixture.path.metadata().unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+    assert_eq!(
+        HandoverFile::read(&fixture.path).unwrap().private_key(),
+        &[2; 32]
+    );
+}
+
+#[test]
+fn replacing_a_shared_read_only_seat_normalizes_its_mode() {
+    let fixture = Fixture::new();
+    fixture
+        .prepare(HandoverWrite::New)
+        .write(&handover(1))
+        .unwrap();
+    fs::set_permissions(&fixture.path, Permissions::from_mode(0o644)).unwrap();
+
+    fixture
+        .prepare(HandoverWrite::Replace)
+        .write(&handover(2))
+        .unwrap();
+
+    assert_eq!(
+        fixture.path.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn replacing_a_seat_preserves_its_declared_reader_acl_and_owner_mode() {
+    let fixture = Fixture::new();
+    fixture
+        .prepare(HandoverWrite::New)
+        .write(&handover(1))
+        .unwrap();
+    fs::set_permissions(&fixture.path, Permissions::from_mode(0o400)).unwrap();
+    // Root is the distinct named reader able to traverse a private OS home;
+    // the test never relaxes permissions on directories outside its fixture.
+    if uid() == 0 {
+        return;
+    }
+    let reader = 0;
+    for directory in [fixture.root.path(), fixture.directory.as_path()] {
+        malak_fs::share_with(
+            &fs::File::open(directory).unwrap(),
+            reader,
+            malak_fs::AccountAccess::Search,
+        )
+        .unwrap();
+    }
+    malak_fs::share_with(
+        &fs::File::open(&fixture.path).unwrap(),
+        reader,
+        malak_fs::AccountAccess::Read,
+    )
+    .unwrap();
+    let expected = fixture.path.metadata().unwrap().permissions().mode() & 0o777;
+
+    HandoverTarget::prepare(&fixture.path, reader, HandoverWrite::Replace)
+        .unwrap()
+        .write(&handover(2))
+        .unwrap();
+
+    let file = fs::File::open(&fixture.path).unwrap();
+    malak_fs::check_credential(&file, uid(), reader).unwrap();
+    assert_eq!(
+        file.metadata().unwrap().permissions().mode() & 0o777,
+        expected
+    );
+}
+
+#[test]
+fn replacing_a_seat_refuses_a_file_writable_by_others() {
+    let fixture = Fixture::new();
+    fixture
+        .prepare(HandoverWrite::New)
+        .write(&handover(1))
+        .unwrap();
+    fs::set_permissions(&fixture.path, Permissions::from_mode(0o666)).unwrap();
+
+    assert!(HandoverTarget::prepare(&fixture.path, uid(), HandoverWrite::Replace).is_err());
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_writable_ancestor_acl_disqualifies_the_handover_path() {

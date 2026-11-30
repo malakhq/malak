@@ -45,9 +45,15 @@ impl Kind {
             {
                 Some(Self::PrivateFile)
             }
-            (Self::StateTree, "reader-seats.json" | "reader-seats.tmp" | "reader-seats.lock") => {
-                Some(Self::PrivateFile)
-            }
+            (
+                Self::StateTree,
+                "reader-seats.json"
+                | "reader-seats.tmp"
+                | "reader-seats.lock"
+                | "managed-seats.json"
+                | "managed-seats.lock"
+                | "rekey-progress.json",
+            ) => Some(Self::PrivateFile),
             (
                 Self::StateTree,
                 "active-limits.lock"
@@ -61,6 +67,9 @@ impl Kind {
                 Some(Self::PrivateFile)
             }
             (Self::StateTree, file) if StateFolder::manages_file(file) => Some(Self::PrivateFile),
+            (Self::StateTree, file) if crate::cli::managed_seats::manages_temporary(file) => {
+                Some(Self::PrivateFile)
+            }
             (Self::StateTree, name) => recipe_data::state_child(name),
             (Self::Markdown, file) if MarkdownStore::manages_file(file) => Some(Self::PrivateFile),
             (Self::Sqlite, file) if SqliteStore::manages_file(file) => Some(Self::PrivateFile),

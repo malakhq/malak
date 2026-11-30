@@ -19,6 +19,7 @@ pub(super) enum Folder {
     PythonCache,
     WorkerHooks,
     Observe,
+    Discard,
 }
 
 pub(super) fn state_child(name: &str) -> Option<Kind> {
@@ -34,6 +35,12 @@ pub(super) fn state_child(name: &str) -> Option<Kind> {
         _ if python_temporary(name, "demo") => Some(Kind::RecipeFolder(Folder::Demo)),
         _ if python_temporary(name, "demo-briefs") => Some(Kind::RecipeFolder(Folder::DemoBriefs)),
         _ if HandoverTarget::manages_temporary(name) => Some(Kind::PrivateFile),
+        _ if name
+            .strip_prefix(".rekey-discard-")
+            .is_some_and(|id| hex(id, 32)) =>
+        {
+            Some(Kind::RecipeFolder(Folder::Discard))
+        }
         // wrapper.sh can use state as its result directory. TMPDIR can also
         // point directly at state, just as it points at demo scratch below.
         _ if result_folder(name) => Some(Kind::RecipeFolder(Folder::Result)),
@@ -78,8 +85,14 @@ impl Folder {
             (Self::Launches, name) if launch_record(name) => Some(Kind::PrivateFile),
             (Self::Launches, "attempts.jsonl") => Some(Kind::PrivateFile),
             (Self::CallerPermits, name)
-                if name.strip_suffix(".json").is_some_and(|id| hex(id, 32)) =>
+                if name.strip_suffix(".json").is_some_and(|id| hex(id, 32))
+                    || crate::cli::upgrade::rekey::manages_file(name)
+                    || crate::cli::managed_seats::manages_temporary(name) =>
             {
+                Some(Kind::PrivateFile)
+            }
+            (Self::Discard, "seat") => Some(Kind::PrivateFile),
+            (Self::Discard, name) if HandoverTarget::manages_temporary(name) => {
                 Some(Kind::PrivateFile)
             }
             (

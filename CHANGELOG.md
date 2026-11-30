@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add owner-confirmed `rekey --everywhere`, `rekey --lead BOARD`,
+  `revoke --everywhere [NAME_OR_ID]`, `revoke --stop-sessions` and opt-in
+  `upgrade --rekey`, with read-only reach plans and interrupted publication repair.
+- Add fixed owner `CREDENTIAL_NOTICE` rail records and the additive STATUS
+  `credential_notice_supported` capability. Preserve valid private seat modes
+  and named reader ACLs during replacement; normalize unsafe shared modes.
+- Add `board.caller_policy.stop_sessions_grace_ms` (default 10000, 1..120000).
+
 - Refuse parent-sub `lead-up --parent` before creating child state, changing a
   running child or sending a child-board report. The parser remains compatible;
   the owner activates a child board separately. Subs do tasks and do not run

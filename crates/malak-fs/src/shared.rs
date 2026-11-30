@@ -50,6 +50,35 @@ pub fn check_credential(file: &File, owner: u32, reader: u32) -> io::Result<()> 
     Ok(())
 }
 
+/// Return the sole declared reader of a valid credential, or its owner.
+/// This inspects permissions and ACL metadata without reading key bytes.
+pub fn credential_reader(file: &File) -> io::Result<u32> {
+    let owner = file.metadata()?.uid();
+    let reader = platform::sole_reader(file)?.unwrap_or(owner);
+    check_credential(file, owner, reader)?;
+    Ok(reader)
+}
+
+/// Permissions for a replacement written by the credential's owner.
+/// Keep valid private access; normalize a shared read-only file to 0600.
+/// Writable ancestors, another file owner, links and non-files still refuse.
+pub fn replacement_permissions(
+    file: &File,
+    owner: u32,
+    reader: u32,
+) -> io::Result<std::fs::Permissions> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = file.metadata()?;
+    if metadata.uid() != owner || !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(denied());
+    }
+    if check_credential(file, owner, reader).is_ok() {
+        return Ok(metadata.permissions());
+    }
+    check_user_permissions(file, owner, false)?;
+    Ok(std::fs::Permissions::from_mode(0o600))
+}
+
 /// Check that a trusted directory can be traversed by the given account.
 pub fn can_traverse(directory: &Directory, account: u32) -> io::Result<()> {
     if platform::can_traverse(directory.file(), account)? {

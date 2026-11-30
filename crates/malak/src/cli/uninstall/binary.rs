@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -152,23 +151,7 @@ fn manual(exe: Option<&Path>, links: &[PathLink]) -> Result<(), Error> {
     let arguments = exe
         .into_iter()
         .chain(links.iter().map(|link| link.path.as_path()))
-        .map(shell_word)
+        .map(output::shell_word)
         .collect::<Vec<_>>();
     output::line(format_args!("rm -- {}", arguments.join(" ")))
-}
-
-fn shell_word(path: &Path) -> String {
-    if let Some(text) = path.to_str()
-        && output::display(text) == text
-    {
-        return format!("'{}'", text.replace('\'', "'\\''"));
-    }
-    // Quote unusual Unix filenames byte for byte without printing control sequences.
-    use std::fmt::Write as _;
-    let mut word = String::from("$'");
-    for byte in path.as_os_str().as_bytes() {
-        write!(word, "\\{byte:03o}").unwrap();
-    }
-    word.push('\'');
-    word
 }

@@ -2852,6 +2852,10 @@ fn worker_start_keeps_the_retry_hint_when_the_board_stays_stopped() {
 
 #[test]
 fn worker_start_does_not_retry_a_silent_refusal_of_a_revoked_credential() {
+    use malak_core::{LocalClient, OwnerCredential};
+    use malak_transport_unix::UnixTransport;
+    use std::sync::Arc;
+
     let board = Fixture::new();
     board.start();
     let child = board
@@ -2862,7 +2866,23 @@ fn worker_start_does_not_retry_a_silent_refusal_of_a_revoked_credential() {
         .unwrap();
     wait_for_file(&board, "worker-ready");
 
-    run(board.owner(&["revoke", "alice"]));
+    // Isolate report refusal from the owner's CLI revoke, which now also
+    // stops managed workers before they can attempt a final report.
+    let status = board.status();
+    let id = participant(&status, "alice")["id"].as_str().unwrap();
+    let credential = OwnerCredential::read(&board.state).unwrap();
+    let mut owner = LocalClient::owner(Arc::new(UnixTransport::default()), credential).unwrap();
+    let request = malak_proto::encode_frame(
+        1,
+        "REVOKE",
+        1,
+        |out| {
+            out.str("id").unwrap().str(id).unwrap();
+        },
+        &[],
+    )
+    .unwrap();
+    owner.owner_call(request, 1).unwrap();
     fs::write(board.home.path().join("worker-release"), "").unwrap();
     let result = child.wait_with_output().unwrap();
 

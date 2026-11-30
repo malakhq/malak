@@ -1716,6 +1716,7 @@ ends, or after the configured maximum if it is interrupted:
 [board.caller_policy]
 reader_permit_minutes = 10 # Default; accepted range 1–60 minutes.
 audit_lock_timeout_ms = 3000 # Default; accepted range 1–60000 milliseconds.
+stop_sessions_grace_ms = 10000 # One SIGTERM grace window; range 1–120000 milliseconds.
 ```
 
 The audit lock timeout applies to native and recipe caller records and to

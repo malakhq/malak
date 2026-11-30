@@ -2,14 +2,14 @@ use super::HandoverFile;
 use crate::{Error, random};
 use malak_fs::{
     AccountAccess, Directory, check_credential, check_user_permissions, open_credential,
-    share_with, sync, trusted_parent, trusted_parent_for_account,
+    replacement_permissions, share_with, sync, trusted_parent, trusted_parent_for_account,
 };
 use nix::errno::Errno;
 use nix::fcntl::{AtFlags, OFlag};
 use nix::sys::stat::fstatat;
 use nix::unistd::{AccessFlags, faccessat, geteuid};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -35,6 +35,7 @@ pub struct HandoverTarget {
     mode: HandoverWrite,
     owner: u32,
     reader: u32,
+    permissions: std::fs::Permissions,
 }
 
 impl HandoverTarget {
@@ -83,14 +84,17 @@ impl HandoverTarget {
         let name = name
             .to_str()
             .ok_or_else(|| Error::refused("handover name must be UTF-8"))?;
+        let mut permissions = std::fs::Permissions::from_mode(0o600);
         let mode = match fstatat(&folder, name, AtFlags::AT_SYMLINK_NOFOLLOW) {
             Err(Errno::ENOENT) => mode,
             Ok(_) if accept.is_none() && matches!(mode, HandoverWrite::New) => {
                 return Err(Error::refused("handover file already exists"));
             }
             Ok(_) => {
-                let file = folder.open_file(name, OFlag::O_RDONLY).map_err(report)?;
-                check_credential(&file, owner, uid).map_err(report)?;
+                let file = folder
+                    .open_file(name, OFlag::O_RDONLY | OFlag::O_NONBLOCK)
+                    .map_err(report)?;
+                permissions = replacement_permissions(&file, owner, uid).map_err(report)?;
                 if let Some(accept) = accept {
                     let mut bytes = Zeroizing::new(Vec::new());
                     file.take(4097).read_to_end(&mut bytes).map_err(report)?;
@@ -111,6 +115,7 @@ impl HandoverTarget {
             mode,
             owner,
             reader: uid,
+            permissions,
         })
     }
 
@@ -167,11 +172,20 @@ impl HandoverTarget {
 
     fn write_new(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let mut file = self.folder.open_file(name, NEW)?;
-        let permissions = if self.owner == self.reader {
-            Ok(())
-        } else {
-            share_with(&file, self.reader, AccountAccess::Read)
-        };
+        // POSIX ACL masks occupy group mode bits. Install the retained owner
+        // mode first, then the sole declared reader ACL; chmod afterwards
+        // would silently clear that reader's effective mask on Linux.
+        let permissions = file
+            .set_permissions(std::fs::Permissions::from_mode(
+                self.permissions.mode() & !0o077,
+            ))
+            .and_then(|()| {
+                if self.owner == self.reader {
+                    Ok(())
+                } else {
+                    share_with(&file, self.reader, AccountAccess::Read)
+                }
+            });
         let result = permissions
             .and_then(|()| check_credential(&file, self.owner, self.reader))
             .and_then(|()| file.write_all(bytes))

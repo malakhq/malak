@@ -30,6 +30,8 @@ mod board_lifecycle;
 mod board_version;
 #[path = "command_line/briefs.rs"]
 mod briefs;
+#[path = "command_line/credentials.rs"]
+mod credentials;
 #[path = "command_line/defaults.rs"]
 mod defaults;
 #[path = "command_line/detach.rs"]
@@ -106,7 +108,7 @@ impl Fixture {
         self.socket.path().join("st/lead.seat")
     }
 
-    fn owner_command(&self, words: &[&str]) -> Command {
+    fn raw_owner_command(&self, words: &[&str]) -> Command {
         let mut command = Command::new(MALAK);
         command
             .arg("--config")
@@ -115,6 +117,11 @@ impl Fixture {
             .env("MALAK_BOARD_HOME", self.socket.path().join(".malak"))
             .env_remove("MALAK_SEAT")
             .args(words);
+        command
+    }
+
+    fn owner_command(&self, words: &[&str]) -> Command {
+        let command = self.raw_owner_command(words);
         if matches!(
             words.first(),
             Some(

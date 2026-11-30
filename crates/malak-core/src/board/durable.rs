@@ -12,10 +12,12 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 mod offline_claims;
+mod participants;
 mod recovery;
 mod restart;
 mod start;
 pub use offline_claims::{SessionClaim, inspect_session_claim};
+pub use participants::inspect_participants;
 pub use recovery::RecoveryReport;
 pub(super) use restart::{LocalReplay, reopen};
 pub(super) use start::Start;

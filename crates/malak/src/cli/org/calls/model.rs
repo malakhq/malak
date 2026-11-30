@@ -449,6 +449,7 @@ pub(in crate::cli) fn project_with_settings(
             .max(typed::at_ms(question));
         result.calls.push(json!({"type":"call","board":link.0,"channel":names::QUESTION_CHANNEL,"creation":link.2,"position":link.3,"link":link,"level":call_level,"delivery":behaviour.delivery,"pulse":behaviour.pulse,"severity":severity,"proposed":askers[0]["proposed"],"subject":typed::text(question).lines().find(|line| !line.starts_with("For: ")).unwrap_or("Question"),"text":typed::text(question),"askers":askers,"open":any_open,"decisions":decisions,"decision":latest,"at_ms":activity,"fetch":fetch}));
     }
+    super::credential_failures::append(&mut result, boards, options);
     result
 }
 

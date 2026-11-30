@@ -134,29 +134,9 @@ impl Replay {
                 "board initialization has not completed; start a new run with create_durable",
             )
         })?;
-        let keys = loaded.keys.as_ref().ok_or_else(invalid)?;
         let creation = loaded.creation().ok_or_else(invalid)?;
         let mut replay = Replay::new(creation, first_run, limits, loaded.lead_enrolled_at_ms());
-        if let Some(local) = local {
-            let lead_key = loaded.current_lead_key().ok_or_else(invalid)?;
-            replay
-                .table
-                .authority
-                .set_local_keys(
-                    *keys.board.public(),
-                    *keys.owner.public(),
-                    *lead_key,
-                    local.lead_uid,
-                )
-                .map_err(|_| invalid())?;
-            for key in loaded.retired_lead_keys() {
-                replay
-                    .table
-                    .authority
-                    .retire_key(key)
-                    .map_err(|_| invalid())?;
-            }
-        }
+        replay.table.authority = loaded.initial_authority(local.map(|local| local.lead_uid))?;
         let mut checkpoints = HashMap::new();
         let entries = loaded
             .inspected
@@ -202,6 +182,28 @@ impl Replay {
         checkpoints: &HashMap<u64, Checkpoint>,
         local: Option<&LocalReplay<'_>>,
     ) -> Result<(), Error> {
+        let enrolled = match &change {
+            Change::Enrol { id, creation, .. } => Some((id.inbox(), *creation)),
+            _ => None,
+        };
+        let revoked = match &change {
+            Change::Revoke(id, _) => Some(id.clone()),
+            _ => None,
+        };
+        let Some(change) = super::participants::apply(
+            &mut self.table.authority,
+            change,
+            local.map(|local| local.mechanism),
+        )?
+        else {
+            if let Some((inbox, creation)) = enrolled {
+                self.create(inbox, creation, limits)?;
+            }
+            if let Some(id) = revoked {
+                self.table.readers.revoke(&id);
+            }
+            return Ok(());
+        };
         match change {
             Change::Repair(change) => self.apply_repair(change)?,
             Change::Run(run) => {
@@ -210,94 +212,13 @@ impl Replay {
                 }
                 self.run = run;
             }
-            Change::Enrol {
-                id,
-                name,
-                creation,
-                grant,
-                socket,
-                enrolled_at_ms,
-            } => {
-                if self.table.authority.has_id(&id)
-                    || self.table.authority.check_name(&name).is_err()
-                {
-                    return Err(invalid());
-                }
-                self.create(id.inbox(), creation, limits)?;
-                self.table
-                    .authority
-                    .insert(id.clone(), name, grant, enrolled_at_ms);
-                if let Some(socket) = socket {
-                    let local = local.ok_or_else(invalid)?;
-                    if socket.mechanism != local.mechanism
-                        || socket
-                            .record
-                            .as_ref()
-                            .is_some_and(|record| record.len() > crate::authority::MAX_RECORD)
-                    {
-                        return Err(invalid());
-                    }
-                    self.table
-                        .authority
-                        .require_new_key(&socket.key)
-                        .map_err(|_| invalid())?;
-                    self.table.authority.register_socket(
-                        &id,
-                        Some(socket.key),
-                        socket.place,
-                        Some(socket.uid),
-                        socket.record,
-                    );
-                    if let Some(session) = socket.session {
-                        self.table
-                            .authority
-                            .restore_claim(
-                                &id,
-                                crate::authority::ClaimChange::Event(crate::ClaimEvent::Issued {
-                                    at_ms: enrolled_at_ms.ok_or_else(invalid)?,
-                                    session,
-                                    issuer: ParticipantId::lead(),
-                                }),
-                            )
-                            .map_err(|_| invalid())?;
-                    }
-                }
-            }
-            Change::Claim(id, change) => self
-                .table
-                .authority
-                .restore_claim(&id, change)
-                .map_err(|_| invalid())?,
-            Change::Grant(id, generation, grant, changed_at_ms) => {
-                self.table
-                    .authority
-                    .restore_grant(&id, generation, grant, changed_at_ms)
-                    .map_err(|_| invalid())?;
-            }
-            Change::Revoke(id, revoked_at_ms) => {
-                self.table
-                    .authority
-                    .revoke(&id, revoked_at_ms, || Ok(()))
-                    .map_err(|_| invalid())?;
-                self.table.readers.revoke(&id);
-            }
-            Change::Rekey {
-                id,
-                generation,
-                key,
-                record,
-                issue,
-            } => {
-                if local.is_none() {
-                    return Err(invalid());
-                }
-                self.table
-                    .authority
-                    .restore_key(&id, generation, key, record)
-                    .map_err(|_| invalid())?;
-                if let Some((session, at_ms)) = issue {
-                    self.table.authority.issue_session(&id, session, at_ms)?;
-                }
+            Change::Enrol { .. }
+            | Change::Claim(..)
+            | Change::Grant(..)
+            | Change::Revoke(..)
+            | Change::Rekey { .. }
+            | Change::SocketRecord(..) => {
+                unreachable!("authority changes were consumed before channel replay")
             }
             Change::Create(name, creation, creator) => {
                 if !self.table.authority.has_id(&creator) {
@@ -398,15 +319,6 @@ impl Replay {
                 self.table
                     .readers
                     .restore(creation, participant, position)?;
-            }
-            Change::SocketRecord(id, generation, record) => {
-                if local.is_none() {
-                    return Err(invalid());
-                }
-                self.table
-                    .authority
-                    .restore_socket_record(&id, generation, record)
-                    .map_err(|_| invalid())?;
             }
             Change::WitnessHanded(at) => {
                 if checkpoints.get(&at.sequence) != Some(&at)

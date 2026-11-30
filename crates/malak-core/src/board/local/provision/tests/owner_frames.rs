@@ -247,6 +247,7 @@ fn check_status_schema(body: &[u8], fingerprint: &str) {
         keys(body),
         [
             "channels",
+            "credential_notice_supported",
             "layers",
             "participants",
             "repair",

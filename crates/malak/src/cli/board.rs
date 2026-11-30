@@ -355,6 +355,16 @@ pub(super) fn start(
     )?;
     step("entrance sockets prepared");
     let lead_seat = lead_seat.unwrap_or_else(|| config.lead_seat());
+    // Default paths are already proven by configuration. Record an explicit
+    // destination only when first startup actually writes it; reopening an
+    // existing run does not issue a lead seat at its startup argument.
+    let managed = if lead_seat != config.lead_seat()
+        && malak_core::inspect_participants(&config.state).is_err()
+    {
+        Some(super::managed_seats::Registry::for_state(&config.state)?)
+    } else {
+        None
+    };
     let (board_owner, server) = Server::create(
         config.store(),
         limits,
@@ -369,6 +379,10 @@ pub(super) fn start(
         Arc::new(Key),
         lead_uid,
     )?;
+    if let Some(managed) = &managed {
+        managed.record(&malak::ParticipantId::lead(), &lead_seat)?;
+    }
+    drop(managed);
     board_owner.set_upgrade_changelog(super::upgrade::CHANGELOG);
     step("store opened");
     for name in STANDARD_CHANNELS {
@@ -409,6 +423,111 @@ fn ready_screen(title: &str, label: &str, path: &Path) -> Result<(), Error> {
         "Run malak board status with the same configuration.",
     );
     output::write(&block)
+}
+
+/// Take a confirmed stopped board into private administrative custody.
+/// Only one owner link is accepted; participant entrances never listen.
+pub(super) fn administer<T>(
+    config: &Board,
+    change: impl FnOnce(&mut owner_commands::Client) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let credential = super::owner_credential(config)?;
+    let socket_folder = owned_directory(&config.socket_folder)?;
+    match socket_folder.file().try_lock() {
+        Ok(()) => (),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            return Err(Error::refused("board started after the credential plan"));
+        }
+        Err(std::fs::TryLockError::Error(error)) => return Err(io_error(error)),
+    }
+    let door = Door::prepare(
+        &config.socket_folder,
+        OWNER_FOLDER,
+        Entrance::Owner,
+        1,
+        Access::Private,
+    )?;
+    let address = |folder: &str| {
+        format!(
+            "unix:{}",
+            config
+                .socket_folder
+                .join(folder)
+                .join(SOCKET_FILE)
+                .display()
+        )
+    };
+    let lead_uid = config
+        .lead_account
+        .as_deref()
+        .map(user_id)
+        .transpose()?
+        .unwrap_or(geteuid().as_raw());
+    let (admin_owner, server) = Server::create(
+        config.store(),
+        config.limits()?,
+        &config.state,
+        LocalStartup {
+            owner_address: door.address.clone(),
+            lead_address: address(LEAD_FOLDER),
+            general_address: address(GENERAL_FOLDER),
+            lead_handover: config.lead_seat(),
+            mechanism_name: "key".into(),
+        },
+        Arc::new(Key),
+        lead_uid,
+    )?;
+    admin_owner.create_channel("rail")?;
+    if door.stale {
+        door.directory.remove(SOCKET_FILE).map_err(io_error)?;
+    }
+    let transport = Arc::new(UnixTransport::bind(&door.address)?);
+    let entrances = server.entrances().clone();
+    let owner_address = door.address;
+    let bound = BoundSocket(door.directory);
+    let serving = std::thread::spawn(move || {
+        let link = administrative_link(&transport, &owner_address)?;
+        entrances
+            .open(Entrance::Owner, transport, link)?
+            .serve_owner()
+    });
+    let result = match LocalClient::owner(Arc::new(ClientTransport::default()), credential) {
+        Ok(mut client) => {
+            let result = change(&mut client);
+            let stopped = owner_commands::current_run(&mut client)
+                .and_then(|run| owner_commands::stop_run(&mut client, &run));
+            drop(client);
+            result.and_then(|value| stopped.map(|()| value))
+        }
+        Err(error) => {
+            // Wake the single accept even if the client failed before dialing.
+            let _ = std::os::unix::net::UnixStream::connect(
+                config.socket_folder.join(OWNER_FOLDER).join(SOCKET_FILE),
+            );
+            Err(error)
+        }
+    };
+    let _ = serving.join();
+    drop(bound);
+    result
+}
+
+fn administrative_link(
+    transport: &UnixTransport,
+    address: &str,
+) -> Result<malak_layers::Link<malak_transport_unix::UnixLink>, Error> {
+    use malak_layers::{Source, Transport};
+    loop {
+        let link = transport.accept(address)?;
+        // Background owner readers may reconnect while the board is stopped.
+        // Only this process's prepared owner client may enter private custody.
+        if link.process_id == Some(std::process::id())
+            && link.source == Some(Source::LocalUser(geteuid().as_raw()))
+        {
+            return Ok(link);
+        }
+        let _ = transport.send(&link.io, &[]);
+    }
 }
 
 fn public_search(directory: &Directory) -> Result<(), Error> {
@@ -606,6 +725,26 @@ impl Drop for BoundSocket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_custody_rejects_a_queued_background_owner_connection() {
+        use malak_layers::Transport;
+        let root = malak_testkit::unix_socket::SocketDir::new().unwrap();
+        let address = root.address();
+        let transport = UnixTransport::bind(&address).unwrap();
+        let mut background = Command::new("python3").args(["-c", "import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect(sys.argv[1]); print('ready',flush=True); assert s.recv(1)==b''", root.path().join("s").to_str().unwrap()]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut ready = String::new();
+        BufReader::new(background.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready, "ready\n");
+        let client = transport.dial(&address).unwrap();
+        let accepted = administrative_link(&transport, &address).unwrap();
+        assert_eq!(accepted.process_id, Some(std::process::id()));
+        assert!(background.wait().unwrap().success());
+        let _ = transport.send(&accepted.io, &[]);
+        let _ = transport.send(&client.io, &[]);
+    }
 
     #[test]
     fn detach_keeps_the_reason_read_before_the_child_exits() {

@@ -32,9 +32,11 @@ fn environment_seat_precedes_the_bound_lead_default() {
     run(board
         .owner_command(&["send", "lead", "from worker"])
         .env("MALAK_SEAT", worker));
+    // Board notices can arrive on `lead` after this message, so find it by text.
     let message = messages(&call(&board.lead(), &["read", "--json", "lead"]))
-        .pop()
-        .unwrap();
+        .into_iter()
+        .find(|message| message["text"] == "from worker")
+        .expect("the worker's message is on lead");
     assert_eq!(message["sender_name"], "worker");
 }
 

@@ -18,6 +18,7 @@ use minicbor::{Decoder, Encoder};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+mod credential_notice;
 mod mechanism_rules;
 mod rate_events;
 mod tail_pressure;

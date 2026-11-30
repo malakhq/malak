@@ -7,7 +7,7 @@ pub const SENDER_ID: &str = "malakowner";
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn sent_by_owner(sender: &crate::ParticipantId, channel: &crate::ChannelName) -> bool {
-    sender.as_str() == SENDER_ID && channel.as_str() == "lead"
+    sender.as_str() == SENDER_ID && matches!(channel.as_str(), "lead" | "rail")
 }
 
 /// Return the newest entry of a changelog, to mark what an older build knew.

@@ -58,12 +58,14 @@ type MetadataScope = (Value, Vec<String>, Vec<String>);
 pub(in crate::cli) struct Options {
     pub reader_permit_minutes: u64,
     pub audit_lock_timeout_ms: u64,
+    pub stop_sessions_grace_ms: u64,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             reader_permit_minutes: 10,
             audit_lock_timeout_ms: 3000,
+            stop_sessions_grace_ms: 10000,
         }
     }
 }
@@ -76,6 +78,10 @@ impl Options {
         } else if !(1..=60000).contains(&self.audit_lock_timeout_ms) {
             Err(Error::refused(
                 "caller_policy.audit_lock_timeout_ms must be between 1 and 60000 (default 3000)",
+            ))
+        } else if !(1..=120000).contains(&self.stop_sessions_grace_ms) {
+            Err(Error::refused(
+                "caller_policy.stop_sessions_grace_ms must be between 1 and 120000 (default 10000)",
             ))
         } else {
             Ok(())
@@ -120,6 +126,7 @@ pub(in crate::cli) enum Effect {
     Changes,
 }
 
+#[derive(Clone)]
 pub(in crate::cli) struct Request {
     pub config: PathBuf,
     pub operation: String,
@@ -133,7 +140,7 @@ pub(in crate::cli) struct Request {
     pub audit_root: Option<PathBuf>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(in crate::cli) struct Authorisation {
     pub config: PathBuf,
     pub recipe: String,
@@ -229,13 +236,7 @@ pub(in crate::cli) fn capture(
                 .into_iter()
                 .flatten()
                 .find(|person| person["id"] == snapshot["participant"]);
-            use sha2::{Digest, Sha256};
-            let public = malak_proto::KeyPair::public_for(key.private_key())
-                .map_err(|_| Error::refused("invalid caller Seat key"))?;
-            let fingerprint = Sha256::digest(public)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
+            let fingerprint = super::participant::seat_fingerprint(&key)?;
             if person.is_none_or(|person| {
                 person["revoked"] == true || person["fingerprint"] != fingerprint
             }) {
@@ -678,19 +679,27 @@ fn command_inner(
     if claims_unknown {
         return confirm_unknown_claims(&caller, request);
     }
-    if let Some(auth) = actions::check(&caller, &request, &parameters)? {
-        return Ok(auth);
-    }
-    if let Some(auth) = demo::start(&request, &parameters)? {
-        return Ok(auth);
-    }
-    if let Some(auth) = permits::child(&caller, &request, &parameters)? {
-        return Ok(auth);
-    }
-    if let Some(auth) = permits::retire_reader(&caller, &request)? {
+    if let Some(auth) = preapproved(&caller, &request, &parameters)? {
         return Ok(auth);
     }
     check(&caller, &request)
+}
+
+fn preapproved(
+    caller: &Caller,
+    request: &Request,
+    parameters: &Value,
+) -> Result<Option<Authorisation>, Error> {
+    if let Some(auth) = actions::check(caller, request, parameters)? {
+        return Ok(Some(auth));
+    }
+    if let Some(auth) = demo::start(request, parameters)? {
+        return Ok(Some(auth));
+    }
+    if let Some(auth) = permits::child(caller, request, parameters)? {
+        return Ok(Some(auth));
+    }
+    permits::retire_reader(caller, request)
 }
 
 fn confirm_unknown_claims(caller: &Caller, mut request: Request) -> Result<Authorisation, Error> {

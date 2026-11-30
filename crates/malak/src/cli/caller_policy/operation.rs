@@ -7,7 +7,7 @@ macro_rules! operations {
         pub(in crate::cli) enum Operation { $($variant),+ }
 
         impl Operation {
-            pub(super) fn policy(self) -> (&'static str, Effect) {
+            pub(in crate::cli) fn policy(self) -> (&'static str, Effect) {
                 match self { $(Self::$variant => ($name, Effect::$effect)),+ }
             }
 

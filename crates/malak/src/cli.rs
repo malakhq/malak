@@ -21,11 +21,13 @@ mod caller_policy;
 mod cargo_install;
 mod client_transport;
 mod config;
+mod credentials;
 mod examples;
 mod guest_inbox;
 mod help;
 mod hook;
 mod mailbox;
+mod managed_seats;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod org;
@@ -156,15 +158,7 @@ enum Command {
     },
     /// Replace the credential for an enrolled participant or the lead.
     #[command(after_help = examples::help(&["rekey"]))]
-    Rekey {
-        id: ParticipantId,
-        #[arg(long)]
-        fingerprint: Option<String>,
-        #[arg(long, hide = true)]
-        session: Option<u32>,
-        #[arg(long)]
-        out: PathBuf,
-    },
+    Rekey(credentials::RekeyOptions),
     /// Explicitly reissue a participant with exactly the requested grant.
     #[command(after_help = examples::help(&["reissue"]))]
     Reissue {
@@ -190,10 +184,7 @@ enum Command {
     },
     /// Revoke a participant by ID or active name and close its connections.
     #[command(after_help = examples::help(&["revoke"]))]
-    Revoke {
-        #[arg(value_name = "ID_OR_NAME")]
-        target: String,
-    },
+    Revoke(credentials::RevokeOptions),
     /// Create or remove a channel.
     #[command(after_help = examples::help(&["channel create", "channel remove"]))]
     Channel {
@@ -672,30 +663,7 @@ impl Args {
             } => board_group::stop_selected(self.config, run),
             Command::Uninstall(options) => return uninstall::run(self.config, options),
             Command::Upgrade(options) => return upgrade::run(self.config, options),
-            Command::Rekey {
-                id,
-                fingerprint,
-                session,
-                out,
-            } => {
-                caller_policy::command_with(
-                    self.config.clone(),
-                    caller_policy::Operation::Rekey,
-                    id.as_str(),
-                    if id.is_lead() {
-                        caller_policy::Scope::OwnerOnly
-                    } else {
-                        caller_policy::Scope::OwnBoardAndSubs
-                    },
-                    serde_json::json!({"fingerprint":fingerprint,"out":std::path::absolute(&out).map_err(config::io_error)?,"session":session}),
-                )?;
-                let mut activation =
-                    org::activation::Guard::begin(self.config.clone(), Some(&id), false)?;
-                if let Some(activation) = activation.as_mut() {
-                    activation.record(&id, true)?;
-                }
-                owner_commands::rekey(&mut owner(self.config)?, &id, fingerprint, &out, session)
-            }
+            Command::Rekey(options) => return credentials::rekey(self.config, options),
             Command::Release { target } => {
                 let auth = caller_policy::command(
                     self.config.clone(),
@@ -774,6 +742,7 @@ impl Args {
                 if let Some(activation) = activation.as_mut() {
                     activation.record(&id, true)?;
                 }
+                let registry = managed_seats::Registry::open(self.config.clone())?;
                 owner_commands::reissue(
                     &mut client,
                     &id,
@@ -783,18 +752,11 @@ impl Args {
                     session,
                     json,
                 )?;
+                registry.record(&id, &out)?;
                 caller_policy::finish_registration(&request.config, &id)?;
                 Ok(())
             }
-            Command::Revoke { target } => {
-                caller_policy::command(
-                    self.config.clone(),
-                    caller_policy::Operation::Revoke,
-                    &target,
-                    caller_policy::Scope::OwnBoardAndSubs,
-                )?;
-                owner_commands::revoke(&mut owner(self.config)?, &target)
-            }
+            Command::Revoke(options) => return credentials::revoke(self.config, options),
             Command::Channel { command } => {
                 let (operation, target) = match &command {
                     Channel::Create { channel } => {
@@ -960,12 +922,14 @@ impl Args {
                         ));
                     }
                 }
+                let managed = managed_seats::Registry::open(self.config.clone())?;
                 let (id, path) = if let Some(launch) = session.zip(launch_program.as_deref()) {
                     client
                         .enrol_starting_session(&name, &grant, path, account, only_user, launch)?
                 } else {
                     client.enrol_with_session(&name, &grant, path, account, only_user, session)?
                 };
+                managed.record(&id, std::path::Path::new(&path))?;
                 caller_policy::finish_registration(&request.config, &id)?;
                 if let Some(activation) = activation.as_mut()
                     && let Err(error) = activation.record(&id, false)
@@ -1308,10 +1272,7 @@ impl Args {
                 format!("replace the grant for {id}"),
                 "Check the participant ID and use PATTERN:ACTIONS with send, read, get, ack or create.",
             ),
-            Command::Rekey { id, out, .. } => (
-                format!("replace the credential for {id} at {}", out.display()),
-                check_participant,
-            ),
+            Command::Rekey(options) => (options.description(), check_participant),
             Command::Reissue { target, out, .. } => (
                 format!("reissue {target} with seat at {}", out.display()),
                 "Check the requested grant, current fingerprint and running session.",
@@ -1320,9 +1281,9 @@ impl Args {
                 format!("release the session claim for {target}"),
                 "Check the participant's claim with malak recipe workers NAME.",
             ),
-            Command::Revoke { target } => (
-                format!("revoke access for {target}"),
-                "Check the participant ID or active name with malak board status.",
+            Command::Revoke(options) => (
+                options.description(),
+                "Review the credential reach plan and current participant inventory.",
             ),
             Command::Channel { command } => match command {
                 Channel::Create { channel } => (format!("create channel {channel}"), check_board),

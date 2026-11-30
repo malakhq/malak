@@ -529,15 +529,25 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             return Ok(ExitCode::SUCCESS);
         }
         Some(SESSION_PROCESS) => {
-            let [pid] = arguments else {
-                return Err(Error::refused("supply one session PID"));
+            let (pid, exact) = match arguments {
+                [pid] => (pid, false),
+                [flag, pid] if flag == "--exact" => (pid, true),
+                _ => {
+                    return Err(Error::refused(
+                        "supply one session PID, optionally with --exact",
+                    ));
+                }
             };
             let pid = pid
                 .to_str()
                 .and_then(|value| value.parse::<u32>().ok())
                 .filter(|&pid| pid != 0)
                 .ok_or_else(|| Error::refused("supply a positive session PID"))?;
-            if let Some(session) = malak_transport_unix::session_at(pid) {
+            if let Some(session) = if exact {
+                malak_transport_unix::starting_session_at(pid)
+            } else {
+                malak_transport_unix::session_at(pid)
+            } {
                 let process = session.process;
                 let details = serde_json::json!({
                     "pid": process.identity.pid,

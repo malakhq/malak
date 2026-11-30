@@ -196,6 +196,9 @@ impl LocalEntrances {
             OwnerOperation::UpgradeNotice => self
                 .operation_upgrade_notice(frame, sender)
                 .and_then(|()| ok(ticket)),
+            OwnerOperation::CredentialNotice => self
+                .operation_credential_notice(frame, sender)
+                .and_then(|()| ok(ticket)),
             OwnerOperation::Stop => owner_fields(frame)
                 .and_then(|fields| fields.required("run")?.parse())
                 .and_then(|run| self.board.begin_stop(run))
@@ -251,6 +254,10 @@ impl LocalEntrances {
             OwnerOperation::UpgradeNotice => {
                 ("UPGRADE_NOTICE", OwnerTarget::Channel(Some("lead"), None))
             }
+            OwnerOperation::CredentialNotice => (
+                "CREDENTIAL_NOTICE",
+                OwnerTarget::Channel(Some("rail"), None),
+            ),
             OwnerOperation::Stop => (
                 "STOP",
                 OwnerTarget::Run(text("run").and_then(|run| run.parse().ok())),
@@ -276,6 +283,23 @@ impl LocalEntrances {
         let previous_entry = fields.text("previous_entry")?;
         self.board
             .post_upgrade_notice(run, previous, installed, previous_entry, peer)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn operation_credential_notice(
+        &self,
+        frame: &Frame,
+        peer: &Arc<malak_layers::SenderPeer>,
+    ) -> Result<(), Error> {
+        let fields = owner_fields(frame)?;
+        fields.only(&["operation", "id", "name", "outcome"])?;
+        self.board.post_credential_notice(
+            fields.required("operation")?,
+            &fields.required("id")?.parse()?,
+            &fields.required("name")?.parse()?,
+            fields.required("outcome")?,
+            peer,
+        )
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

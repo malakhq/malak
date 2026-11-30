@@ -33,6 +33,15 @@ pub(super) const EMPTY_BODY: &str = "message body is empty";
 /// The board's refusal of an `ack` for a position no `read` has given the reader.
 pub(super) const NOT_GIVEN: &str = "position was not given to this reader";
 
+pub(super) fn seat_fingerprint(seat: &HandoverFile) -> Result<String, Error> {
+    let public = malak_proto::KeyPair::public_for(seat.private_key())
+        .map_err(|_| Error::refused("invalid seat key"))?;
+    Ok(Sha256::digest(public)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
 pub(super) fn report_connection_failed(error: &Error) -> bool {
     link_failed(error)
 }

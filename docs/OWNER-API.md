@@ -47,8 +47,8 @@ anything, including before retry lookup or channel creation. The board can
 still retry its own messages with the same ID and receipt. Saved legacy claim
 receipts retain their old ID across an upgrade.
 
-`UPGRADE_NOTICE` is the single exception to the rule that the owner door
-never writes messages. It accepts the current `run`, `previous_build`,
+`UPGRADE_NOTICE` and `CREDENTIAL_NOTICE` are the two fixed exceptions to the
+rule that the owner door never writes messages. `UPGRADE_NOTICE` accepts the current `run`, `previous_build`,
 `installed_build` and an optional `previous_entry` from the lead changelog.
 Build IDs are distinct lowercase SHA-256 digests. `unknown` is accepted as
 the previous build when its digest is unavailable.
@@ -62,6 +62,22 @@ message content, and general `SEND`.
 
 Reopening a board with a stored notice requires a build that recognizes the
 owner sender in its journal.
+
+`CREDENTIAL_NOTICE` accepts only `operation` (`rekey` or `revoke`), participant
+`id` and current `name`, and `outcome` (`done` or `failed`). It posts the fixed
+nonsecret credential-change record to `rail`, attributed to `malakowner` / owner
+with provenance and native caller identity from the observed connection. It
+accepts no free text or destination. A failed fixed notice is projected as a
+red owner call, linked to its rail record; a later successful notice for the
+same operation and participant clears it automatically. A participant-written
+lookalike never raises that call. The reserved message ID includes public
+participant state so an unchanged retry is deduplicated.
+
+STATUS adds `credential_notice_supported: true` at the payload root. A missing
+field means an older running board: aggregate credential changes skip it before
+mutation. Upgrade can inventory that older board read-only and rotate it with
+the installed new build while stopped. A board containing credential notices
+requires a build recognizing owner records on `rail` when it is reopened.
 
 ## Fresh enrolment and explicit reissue
 
