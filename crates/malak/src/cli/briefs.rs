@@ -250,7 +250,7 @@ pub(super) fn list(
     {
         return Err(Error::refused(format!("unknown brief kind {kind:?}")));
     }
-    let config = if config.is_none() && std::env::var_os("MALAK_HANDOVER").is_none() {
+    let config = if config.is_none() && crate::cli::caller_policy::selected_seat().is_none() {
         board.map(super::board_names::resolve).transpose()?
     } else {
         config
@@ -359,7 +359,7 @@ pub(super) fn put(
 ) -> Result<ResultView, Error> {
     let selected = config.clone();
     let reader = Reader::open(config)?;
-    if !participant::preview_handover(Some(selected.unwrap_or_else(|| reader.home.clone())))?
+    if !participant::preview_seat(Some(selected.unwrap_or_else(|| reader.home.clone())))?
         .id()
         .is_lead()
     {

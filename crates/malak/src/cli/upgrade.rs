@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 mod notice;
+mod seats;
 mod source;
 mod workers;
 use workers::Worker;
@@ -88,13 +89,14 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     }
     let installing = source.local() || target != current;
     let root = board_list::directory()?;
-    let mut boards = collect_boards(&root, explicit, !installing)?;
+    let seat_changes = seats::pending(explicit.clone())?;
+    let mut boards = collect_boards(&root, explicit.clone(), !installing)?;
     let refresh_agents = if installing {
         recipe::agents_installed(&root)?
     } else {
         agents_need_attention(&root)
     };
-    if !installing && boards.running.is_empty() && !refresh_agents {
+    if !installing && boards.running.is_empty() && !refresh_agents && !seat_changes {
         caller.confirm()?;
         return up_to_date();
     }
@@ -133,6 +135,9 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         return Ok(ExitCode::SUCCESS);
     }
     let proof = caller.confirm()?;
+    if !installing {
+        seats::run(explicit.clone())?;
+    }
     let exe = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(config::io_error)?;
@@ -151,6 +156,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         .ok_or_else(|| Error::refused("could not find Cargo for this Malak install root"))?;
     source.install(&install_root, &cargo)?;
     let installed = board_version::build_at(&exe).map_err(config::io_error)?;
+    seats::run(explicit)?;
     if installed == previous {
         boards.running.retain(|board| board.outdated);
         let refresh = refresh_agents && agents_need_attention(&root);
@@ -469,6 +475,10 @@ fn complete(
         ));
     }
     output::result(heading)?;
+    seats::run(None)?;
+    for board in boards {
+        seats::run(Some(board.config.clone()))?;
+    }
     let mut failed = false;
     let mut hooks_changed = false;
     if refresh {
@@ -630,7 +640,7 @@ fn restart<'a>(
     let permits = super::caller_policy::start_child(
         &plan.config,
         caller,
-        serde_json::json!({"lead_handover":null,"lead_account":null}),
+        serde_json::json!({"lead_seat":null,"lead_account":null}),
     )?;
     let status = Command::new(exe)
         .env_remove("MALAK_CALLER_ACTION")

@@ -51,6 +51,9 @@ mod worker_launch;
     )
 )]
 struct Args {
+    /// Use this participant seat file (before MALAK_SEAT).
+    #[arg(long, global = true, value_name = "PATH")]
+    seat: Option<PathBuf>,
     /// Use the board configuration file at PATH.
     #[arg(long, global = true, value_name = "PATH")]
     config: Option<PathBuf>,
@@ -127,10 +130,10 @@ enum Command {
         only_from: Option<String>,
         #[arg(long)]
         account: Option<String>,
-        /// Bind the handover to the session of this running PID on the board host.
+        /// Bind the seat to the session of this running PID on the board host.
         #[arg(long, value_name = "PID", conflicts_with = "unbound")]
         session: Option<u32>,
-        /// Allow the handover to be used from different local sessions.
+        /// Allow the seat to be used from different local sessions.
         #[arg(long)]
         unbound: bool,
         #[arg(long, hide = true, requires = "session")]
@@ -140,7 +143,7 @@ enum Command {
         reader_seat: bool,
         #[arg(long)]
         out: PathBuf,
-        /// Print the participant ID and handover path as JSON.
+        /// Print the participant ID and seat path as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -216,7 +219,7 @@ enum Command {
     },
     /// Watch the owner's Calls and Pulse, or your own agent's activity.
     ///
-    /// Without MALAK_HANDOVER, use a private read-only owner reader on each board.
+    /// An unseated owner uses a private read-only reader on each board.
     /// Calls show red ticks and orange items; press d for the blue digest,
     /// 3 for Briefs, 4 for Rail, or o to open a qualified message link.
     /// --config and --board show one board: other boards' calls are not shown.
@@ -233,7 +236,7 @@ enum Command {
         /// Show activity involving one enrolled participant by name.
         #[arg(long = "for", value_name = "NAME")]
         name: Option<String>,
-        /// Stream Calls and Pulse as the owner, or events with your own handover.
+        /// Stream Calls and Pulse as the owner, or events with your own seat.
         #[arg(long)]
         plain: bool,
         /// Wait for a message in your inbox, or a lead event with --plain --for lead.
@@ -311,7 +314,7 @@ enum Board {
     #[command(after_help = examples::help(&["board start"]))]
     Start {
         #[arg(long)]
-        lead_handover: Option<PathBuf>,
+        lead_seat: Option<PathBuf>,
         #[arg(long)]
         lead_account: Option<String>,
         /// Run in the background; exit once the board is ready, or at once if it is running.
@@ -380,6 +383,14 @@ fn every_cli_command_has_an_example_in_help() {
 
 pub(super) fn run() -> ExitCode {
     let argv: Vec<_> = std::env::args_os().collect();
+    if let Err(error) = caller_policy::reject_legacy_seat(&argv) {
+        output::error(
+            "select a seat",
+            &error.to_string(),
+            "Run malak upgrade to rename managed seat files and agent configuration.",
+        );
+        return ExitCode::from(2);
+    }
     if argv.get(1).is_some_and(|arg| arg == upgrade::FINISH) {
         return match upgrade::finish(&argv[2..]) {
             Ok(exit) => exit,
@@ -432,6 +443,7 @@ pub(super) fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
+    caller_policy::configure_seat(args.seat.clone());
     let (operation, next) = args.diagnostic_context();
     let legacy = args.structured_output();
     let launcher_report =
@@ -585,7 +597,7 @@ impl Args {
             Command::Board {
                 command:
                     Board::Start {
-                        lead_handover,
+                        lead_seat,
                         lead_account,
                         detach,
                         wait,
@@ -593,7 +605,7 @@ impl Args {
                     },
             } if detach => {
                 let parameters =
-                    serde_json::json!({"lead_handover":lead_handover,"lead_account":lead_account});
+                    serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account});
                 let proof = caller_policy::command_with(
                     self.config.clone(),
                     "board start",
@@ -606,7 +618,7 @@ impl Args {
                 board::detach(
                     &path,
                     config,
-                    lead_handover,
+                    lead_seat,
                     lead_account,
                     board::Wait {
                         limit: std::time::Duration::from_secs(wait),
@@ -618,7 +630,7 @@ impl Args {
             Command::Board {
                 command:
                     Board::Start {
-                        lead_handover,
+                        lead_seat,
                         lead_account,
                         ..
                     },
@@ -628,11 +640,11 @@ impl Args {
                     "board start",
                     "board",
                     caller_policy::Scope::OwnerOnly,
-                    serde_json::json!({"lead_handover":lead_handover,"lead_account":lead_account}),
+                    serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account}),
                 )?;
                 let (config, _) = board_for_start(self.config)?;
                 caller_policy::reserve_start(&config, &proof)?;
-                board::start(config, lead_handover, lead_account)
+                board::start(config, lead_seat, lead_account)
             }
             Command::Board {
                 command: Board::Status { target, json },
@@ -969,7 +981,7 @@ impl Args {
                     return Err(error);
                 }
                 if json {
-                    let receipt = serde_json::json!({ "id": id.as_str(), "handover": path });
+                    let receipt = serde_json::json!({ "id": id.as_str(), "seat": path });
                     output::line(format_args!("{receipt}"))
                 } else {
                     output::details(
@@ -977,7 +989,7 @@ impl Args {
                         &[
                             ("ID", id.as_str()),
                             ("Inbox", &format!("to/{id}")),
-                            ("Handover", &path),
+                            ("Seat", &path),
                         ],
                     )
                 }
@@ -1229,15 +1241,15 @@ impl Args {
         match &self.command {
             Command::Calls { .. } => (
                 "read calls".into(),
-                "Use your board lead handover or the top lead seat.",
+                "Use your board lead seat or the top lead seat.",
             ),
             Command::Rail { .. } => (
                 "read the organisation rail".into(),
-                "Use a lead handover and an org read seat for the requested board.",
+                "Use a lead seat and an org read seat for the requested board.",
             ),
             Command::Pulse { .. } => (
                 "read the organisation pulse".into(),
-                "Use the chief of staff's lead handover on the top board.",
+                "Use the chief of staff's lead seat on the top board.",
             ),
             Command::Board { command } => match command {
                 Board::List { .. } => (
@@ -1276,8 +1288,8 @@ impl Args {
                 "Review the output or run malak upgrade --help.",
             ),
             Command::Enrol { name, out, .. } => (
-                format!("enrol {name} with handover at {}", out.display()),
-                "Check the name, grant and destination. Use a new private handover path.",
+                format!("enrol {name} with seat at {}", out.display()),
+                "Check the name, grant and destination. Use a new private seat path.",
             ),
             Command::Grant { id, .. } => (
                 format!("replace the grant for {id}"),
@@ -1288,7 +1300,7 @@ impl Args {
                 check_participant,
             ),
             Command::Reissue { target, out, .. } => (
-                format!("reissue {target} with handover at {}", out.display()),
+                format!("reissue {target} with seat at {}", out.display()),
                 "Check the requested grant, current fingerprint and running session.",
             ),
             Command::Release { target } => (
@@ -1365,7 +1377,7 @@ impl Args {
             #[cfg(feature = "mcp")]
             Command::Mcp => (
                 "serve the Malak tools".into(),
-                "Check the handover. An MCP client starts this command with MALAK_HANDOVER set.",
+                "Check the seat. An MCP client starts this command with MALAK_SEAT set.",
             ),
             Command::Hook(_) => (
                 "run the Malak hook".into(),
@@ -1386,7 +1398,7 @@ impl Args {
                 ),
                 participant::Command::Read { channels, .. } => (
                     format!("read {}", channels.join(", ")),
-                    "Check the handover and ask the lead to verify your read access.",
+                    "Check the seat and ask the lead to verify your read access.",
                 ),
                 participant::Command::Get {
                     channel,

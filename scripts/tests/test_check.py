@@ -122,7 +122,7 @@ class TempCheckTests(unittest.TestCase):
         with BoardFixture(short_home=False) as board:
             self.env["TMPDIR"] = str(board.root)
             self.env.update(HOME=board.env["HOME"], XDG_CONFIG_HOME=board.env["XDG_CONFIG_HOME"])
-            self.env.pop("MALAK_HANDOVER", None)
+            self.env.pop("MALAK_SEAT", None)
             board.detach()
             # Use the existing board as a control, then start it again during
             # the check. It will have a different process ID.
@@ -159,7 +159,7 @@ class BoardFixture:
             f'[board]\nstate = "{self.root}/st"\nsocket_folder = "{self.root}/d"\n'
         )
         self.env = {**os.environ, "HOME": str(self.root), "XDG_CONFIG_HOME": str(self.root / "xdg")}
-        self.env.pop("MALAK_HANDOVER", None)
+        self.env.pop("MALAK_SEAT", None)
         self.owner_actor = self.root / "native-owner"
         compile_owner = ["cc", ROOT / "crates/malak/tests/fixtures/owner_actor.c", "-o", self.owner_actor]
         if sys.platform.startswith("linux"):

@@ -181,12 +181,12 @@ four virtual CPUs and its own virtual disk. The runs were sequential after the p
 figures include guest and host scheduling and the virtual disk.
 
 - **Unix attach** opens the lead socket, completes Noise IK and `ATTACH`,
-  and drops the connection. The benchmark builds the handover in memory.
+  and drops the connection. The benchmark builds the seat in memory.
 - **Warm Unix GET** reuses an attached connection to an in-process board
   with the memory store. It times request framing, record verification,
   the message and the closing reply.
 - **CLI GET** spawns `malak get --json`. The board uses SQLite. The CLI
-  reads its handover, attaches, retrieves the record and serializes it.
+  reads its seat, attaches, retrieves the record and serializes it.
   The child sends stdout to the null device.
 - **CLI synced send** spawns `malak send` and writes 64 bytes on stdin.
   The Markdown board has syncing enabled. SQLite uses its stock synced mode.

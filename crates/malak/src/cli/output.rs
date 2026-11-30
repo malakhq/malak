@@ -10,6 +10,8 @@ mod time;
 mod usage;
 
 pub(super) use time::{age, clock, local_zone, now_ms, timestamp};
+#[cfg(feature = "mcp")]
+pub(super) use usage::seat_reason;
 pub(super) use usage::{error, help, operation_error, usage_error};
 
 pub(super) fn line(args: fmt::Arguments<'_>) -> Result<(), Error> {

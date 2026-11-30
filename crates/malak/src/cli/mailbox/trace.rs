@@ -41,7 +41,9 @@ pub(in crate::cli) fn run(
     plain: bool,
     json: bool,
 ) -> Result<(), Error> {
-    if std::env::var_os("MALAK_HANDOVER").is_none() {
+    if crate::cli::caller_policy::selected_seat().is_none()
+        && crate::cli::caller_policy::seat_path(config.clone()).is_err()
+    {
         return super::owner_view::trace(config, trace, plain, json);
     }
     check_preview_board(config.clone())?;

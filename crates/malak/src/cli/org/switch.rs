@@ -25,7 +25,7 @@ pub(in crate::cli) fn moved(config: Option<PathBuf>) -> Option<Error> {
         .as_ref()
         .filter(|_| crate::cli::board_id::read(&home).is_ok_and(|id| roster.is_top(&id)))?;
     let fingerprint = top["fingerprint"].as_str()?;
-    let key = participant::preview_handover(Some(home.clone())).ok()?;
+    let key = participant::preview_seat(Some(home.clone())).ok()?;
     if !key.id().is_lead() {
         return None;
     }
@@ -80,7 +80,7 @@ pub(super) fn publish(
     let Some(fingerprint) = top["fingerprint"].as_str() else {
         return Ok(());
     };
-    if !participant::preview_handover(Some(config.to_owned()))?
+    if !participant::preview_seat(Some(config.to_owned()))?
         .id()
         .is_lead()
     {

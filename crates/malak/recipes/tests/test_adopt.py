@@ -72,14 +72,14 @@ class AdoptTests(unittest.TestCase):
                                       "--session", "24", "--out", Path("handover"), "--json",
                                       "--grant", "lead:send", "--grant", "extra:read")
 
-    def test_bootstrap_quotes_the_handover_path_without_reading_its_key(self):
+    def test_bootstrap_quotes_the_seat_path_without_reading_its_key(self):
         with TemporaryDirectory() as root:
             handover = Path(root) / "priv 'ate" / "handover"
             handover.parent.mkdir()
             handover.write_bytes(b"secret_key_material")
             text = adopt["bootstrap"]("--board team", "researcher", handover, "to/worker-id")
         export = next(line for line in text.splitlines() if line.startswith("export "))
-        self.assertEqual(shlex.split(export), ["export", f"MALAK_HANDOVER={handover}"])
+        self.assertEqual(shlex.split(export), ["export", f"MALAK_SEAT={handover}"])
         self.assertNotIn("secret_key_material", text)
         self.assertIn("malak --board team read --ack to/worker-id", text)
         self.assertIn("malak --board team send lead -", text)

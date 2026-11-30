@@ -32,7 +32,7 @@ pub(in crate::cli) struct Seat {
     #[serde(default)]
     pub board_id: Option<String>,
     pub id: String,
-    pub handover: PathBuf,
+    pub seat: PathBuf,
     pub top: bool,
 }
 
@@ -190,7 +190,7 @@ pub(in crate::cli) struct ReadSeat {
 }
 
 /// A foreign read uses the caller's own recorded reader seat. The selector
-/// names the board; it never supplies a handover or another lead's authority.
+/// names the board; it never supplies a seat or another lead's authority.
 pub(in crate::cli) fn foreign(config: &Option<PathBuf>) -> Result<Option<ReadSeat>, Error> {
     foreign_with(config, true)
 }
@@ -204,16 +204,19 @@ pub(in crate::cli) fn foreign_metadata(
 
 fn foreign_with(config: &Option<PathBuf>, reconcile: bool) -> Result<Option<ReadSeat>, Error> {
     let Some(path) = config else { return Ok(None) };
-    let handover = primary_handover(
-        config.clone(),
-        std::env::var_os("MALAK_HANDOVER").map(PathBuf::from),
-    )?;
+    let seat = primary_seat(config.clone(), crate::cli::caller_policy::selected_seat())?;
     if Config::read(config.clone())?
         .board
-        .check_handover(path, &handover)
+        .check_seat(path, &seat)
         .is_ok()
     {
         return Ok(None);
+    }
+    if !seat.id().is_lead() {
+        let selected = crate::cli::caller_policy::identity_seat(config.clone())?;
+        Config::read(config.clone())?
+            .board
+            .check_seat(&selected, &seat)?;
     }
     let reader = Reader::open_with(config.clone(), reconcile)?;
     let id = board_id::read(path)?;
@@ -291,12 +294,9 @@ pub(in crate::cli) fn load(config: &Path) -> Result<Option<Roster>, Error> {
 pub(in crate::cli) fn primary_home(
     config: Option<PathBuf>,
 ) -> Result<(PathBuf, Vec<PathBuf>), Error> {
-    // An explicit board is the requested view, while the inherited handover
+    // An explicit board is the requested view, while the inherited seat
     // still identifies the reader's home board.
-    let handover = primary_handover(
-        config.clone(),
-        std::env::var_os("MALAK_HANDOVER").map(PathBuf::from),
-    )?;
+    let seat = primary_seat(config.clone(), crate::cli::caller_policy::selected_seat())?;
     let mut paths: Vec<PathBuf> = config.into_iter().collect();
     paths.extend(
         board_names::list_quiet()?
@@ -307,14 +307,14 @@ pub(in crate::cli) fn primary_home(
         .iter()
         .find(|path| {
             Config::read(Some((*path).clone()))
-                .is_ok_and(|config| config.board.check_handover(path, &handover).is_ok())
+                .is_ok_and(|config| config.board.check_seat(path, &seat).is_ok())
         })
         .cloned()
         .ok_or_else(|| Error::refused("cannot find the reader's home board"))?;
-    if !handover.id().is_lead()
+    if !seat.id().is_lead()
         && !load(&home)?.as_ref().is_some_and(|roster| {
             roster.is_top(
-                &handover
+                &seat
                     .board_key()
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
@@ -322,7 +322,7 @@ pub(in crate::cli) fn primary_home(
             ) && roster
                 .candidate
                 .as_ref()
-                .is_some_and(|candidate| candidate["id"] == handover.id().as_str())
+                .is_some_and(|candidate| candidate["id"] == seat.id().as_str())
         })
     {
         return Err(Error::refused(
@@ -346,7 +346,7 @@ impl Reader {
         }
         let home_id = board_id::read(&home)?;
         let mut home_name = board_names::name(&crate::cli::board_group::Entry::read(home.clone()));
-        let identity = participant::preview_handover(Some(home.clone()))?;
+        let identity = participant::preview_seat(Some(home.clone()))?;
         let roster = find(&home)?;
         if let Some(found) = &roster {
             home_name = if let Some((name, _)) = found.lead(&home_id) {
@@ -443,7 +443,7 @@ impl Reader {
             return Ok(ReadSeat {
                 board: name.to_owned(),
                 config: self.home.clone(),
-                id: participant::preview_handover(Some(self.home.clone()))?
+                id: participant::preview_seat(Some(self.home.clone()))?
                     .id()
                     .clone(),
                 session: Session::open(Some(self.home.clone()))?,
@@ -475,15 +475,15 @@ impl Reader {
                 "board {name} was removed from the organisation"
             )));
         }
-        let handover = HandoverFile::read(&seat.handover).map_err(|_| {
+        let key = HandoverFile::read(&seat.seat).map_err(|_| {
             Error::refused(format!(
                 "cannot open your read seat on board {name}; ask the owner to run org reseat"
             ))
         })?;
-        if handover.id().as_str() != seat.id || handover.id().is_lead() {
+        if key.id().as_str() != seat.id || key.id().is_lead() {
             return Err(Error::refused("organisation read seat changed identity"));
         }
-        let pin = handover
+        let pin = key
             .board_key()
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -494,7 +494,7 @@ impl Reader {
         let config = config_for(&pin, &seat.config)?;
         Config::read(Some(config.clone()))?
             .board
-            .check_handover(&seat.handover, &handover)
+            .check_seat(&seat.seat, &key)
             .map_err(|_| {
                 Error::refused(format!(
                     "your read seat no longer matches board {name}; ask the owner to run org reseat"
@@ -503,13 +503,13 @@ impl Reader {
         Ok(ReadSeat {
             board: name.to_owned(),
             config,
-            id: handover.id().clone(),
-            session: Session::open_guest(handover, Duration::from_secs(2))?,
+            id: key.id().clone(),
+            session: Session::open_guest(key, Duration::from_secs(2))?,
         })
     }
 }
 
-fn primary_handover(
+fn primary_seat(
     config: Option<PathBuf>,
     inherited: Option<PathBuf>,
 ) -> Result<HandoverFile, Error> {
@@ -517,7 +517,7 @@ fn primary_handover(
         // Resolve the home board from this pinned identity, then validate and
         // attach there. An unrelated or absent default config is irrelevant.
         Some(path) => HandoverFile::read(path),
-        None => participant::preview_handover(config),
+        None => HandoverFile::read(crate::cli::caller_policy::identity_seat(config)?),
     }
 }
 
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn explicit_config_with_inherited_key_does_not_require_a_default_board() {
         let root = SocketDir::new().unwrap();
-        let path = root.path().join("lead.handover");
+        let path = root.path().join("lead.seat");
         let key = HandoverFile::new(
             Binding {
                 version: 1,
@@ -560,7 +560,7 @@ mod tests {
         )
         .unwrap();
         assert!(!root.path().join("default/board.toml").exists());
-        let inherited = primary_handover(Some(config), Some(path)).unwrap();
+        let inherited = primary_seat(Some(config), Some(path)).unwrap();
         assert_eq!(inherited.board_key(), &[3; 32]);
     }
 

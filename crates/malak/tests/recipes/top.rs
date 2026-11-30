@@ -69,7 +69,7 @@ pub(super) fn seated(top: &Fixture) -> PathBuf {
         "candidate",
     );
     assert!(success, "{text}");
-    let path = PathBuf::from(roster(top)["candidate"]["handover"].as_str().unwrap());
+    let path = PathBuf::from(roster(top)["candidate"]["seat"].as_str().unwrap());
     run(candidate(
         top,
         &path,
@@ -81,7 +81,7 @@ pub(super) fn seated(top: &Fixture) -> PathBuf {
 fn candidate(top: &Fixture, key: &Path, words: &[&str]) -> Command {
     let mut command = top.owner(words);
     top.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", key);
+    command.env("MALAK_SEAT", key);
     command
 }
 
@@ -169,7 +169,7 @@ fn a_candidate_reads_briefs_through_its_own_read_only_seats() {
         .unwrap()
         .clone();
     for seat in seats {
-        let path = Path::new(seat["handover"].as_str().unwrap());
+        let path = Path::new(seat["seat"].as_str().unwrap());
         let output = candidate(&top, path, &["send", "lead", "Forged order"])
             .output()
             .unwrap();
@@ -472,8 +472,8 @@ fn a_candidate_handover_cannot_attach_from_another_session() {
         "candidate",
     );
     assert!(success, "{text}");
-    let key = PathBuf::from(roster(&top)["candidate"]["handover"].as_str().unwrap());
-    let output = candidate(&top, &key, &["send", "lead", "Copied handover"])
+    let key = PathBuf::from(roster(&top)["candidate"]["seat"].as_str().unwrap());
+    let output = candidate(&top, &key, &["send", "lead", "Copied seat"])
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -574,7 +574,7 @@ fn old_top_calls_print_that_the_seat_moved() {
     let board = Fixture::new();
     let top = placeholder(&board);
     let old = top.home.path().join("old-top");
-    fs::copy(top.state.join("lead.handover"), &old).unwrap();
+    fs::copy(top.state.join("lead.seat"), &old).unwrap();
     seated(&top);
     let (success, text) = switch(&top, "candidate", &current_fingerprint(&top));
     assert!(success, "{text}");
@@ -780,14 +780,14 @@ fn watcher_discovery_uses_the_new_claim_before_the_first_lead_send() {
 
 #[cfg(feature = "mcp")]
 #[test]
-fn a_candidate_mcp_connection_follows_its_new_lead_handover() {
+fn a_candidate_mcp_connection_follows_its_new_lead_seat() {
     use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProcess};
     let board = Fixture::new();
     let top = placeholder(&board);
     let key = seated(&top);
     let mut command = top.owner(&["mcp"]);
     top.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", key);
+    command.env("MALAK_SEAT", key);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -845,7 +845,7 @@ fn worker_sends_cross_the_switch_with_one_registered_top_lead_key() {
                 .arg("--config")
                 .arg(&config)
                 .args(["send", "lead", &format!("Racing worker {index}")])
-                .env("MALAK_HANDOVER", &worker)
+                .env("MALAK_SEAT", &worker)
                 .output()
                 .unwrap();
             assert!(result.status.success(), "{result:?}");

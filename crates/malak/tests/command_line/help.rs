@@ -32,7 +32,7 @@ const COMMANDS: &[&[&str]] = &[
 
 fn help(board: &Fixture, command: &[&str], argument: &str) -> String {
     let output = board
-        .without_handover(command)
+        .without_seat(command)
         .env("HOME", board.socket.path())
         .env_remove("XDG_CONFIG_HOME")
         .arg(argument)
@@ -49,7 +49,7 @@ fn help(board: &Fixture, command: &[&str], argument: &str) -> String {
 fn every_command_and_recipe_accepts_the_same_three_help_forms() {
     let board = Fixture::new();
     let before = board.status();
-    let recipes = run(&mut board.without_handover(&["recipe"]));
+    let recipes = run(&mut board.without_seat(&["recipe"]));
     assert!(!recipes.is_empty());
 
     for command in COMMANDS
@@ -115,8 +115,7 @@ fn help_is_still_valid_as_an_option_value_or_message_body() {
 #[test]
 fn a_recipe_recognizes_help_after_its_options() {
     let board = Fixture::new();
-    let output =
-        run(&mut board.without_handover(&["recipe", "forward", "--board", "missing", "help"]));
+    let output = run(&mut board.without_seat(&["recipe", "forward", "--board", "missing", "help"]));
     assert_eq!(output, help(&board, &["recipe", "forward"], "--help"));
 }
 
@@ -134,15 +133,15 @@ fn reserved_commands() -> impl Iterator<Item = &'static str> {
 fn reserved_commands_cannot_be_enrolled_as_participants() {
     let board = Fixture::new();
     for name in reserved_commands() {
-        let handover = board.socket.path().join(name);
+        let seat = board.socket.path().join(name);
         let output = board
             .owner_command(&["enrol", "--out"])
-            .arg(&handover)
+            .arg(&seat)
             .args(["--", name])
             .output()
             .unwrap();
         assert_reserved("participant", name, &output);
-        assert!(!handover.exists());
+        assert!(!seat.exists());
     }
 }
 
@@ -166,7 +165,8 @@ fn reserved_commands_cannot_receive_messages() {
     let before = board.status();
     for name in reserved_commands() {
         let output = board
-            .without_handover(&["send", "--", name, "body"])
+            .without_seat(&["send", "--", name, "body"])
+            .env("MALAK_SEAT", board.lead())
             .output()
             .unwrap();
         assert_reserved("channel", name, &output);

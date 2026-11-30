@@ -57,7 +57,7 @@ pub(super) fn command(original: Command, confirmation: Option<&str>) -> Command 
         }
     }
     command
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .env_remove("MALAK_CALLER_ACTION")
         .env_remove("MALAK_CALLER_PERMIT")
         .env_remove("MALAK_CALLER_PERMITS")

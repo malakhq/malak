@@ -53,19 +53,19 @@ def ticked_recently(directory):
     )
 
 
-def first_waiting(config, handover, channel, reader):
+def first_waiting(config, seat, channel, reader):
     for pos in range(first_due(channel, reader), channel["head"]):
-        message = get_message(channel["name"], str(pos), config=config, handover=handover,
+        message = get_message(channel["name"], str(pos), config=config, seat=seat,
                               allow_missing=True)
         if message is not None and message["creation"] == channel["creation"]:
             return pos
     return None
 
 
-def lead_due(config, handover, status, now):
+def lead_due(config, seat, status, now):
     lead = channel_status(status, "lead")
     if lead is not None and can_get_lead(status, now):
-        if (pos := first_waiting(config, handover, lead, "lead")) is not None:
+        if (pos := first_waiting(config, seat, lead, "lead")) is not None:
             return lead["head"] - pos
     return None
 
@@ -113,8 +113,8 @@ def available(check, *args):
         return None
 
 
-def pending_guests(config, handover):
-    result = malak("--config", config, "recipe", "__guest-replies", handover=handover)
+def pending_guests(config, seat):
+    result = malak("--config", config, "recipe", "__guest-replies", seat=seat)
     return json.loads(result.stdout)
 
 
@@ -127,11 +127,11 @@ def guest_reply_ack(command, message):
     return ack_command(command, "lead", message["creation"], message["position"])
 
 
-def reminder_lines(name, config, handover, status, session):
+def reminder_lines(name, config, seat, status, session):
     command = f"malak {board_selector(config, name)}"
-    if session and (position := available(pending_answer, config, handover, status, session)) is not None:
+    if session and (position := available(pending_answer, config, seat, status, session)) is not None:
         yield f"Record the answer: `{command} recipe answer questions {position}`"
-    count = available(lead_due, config, handover, status, int(time.time() * 1000))
+    count = available(lead_due, config, seat, status, int(time.time() * 1000))
     lead = channel_status(status, "lead")
     if count:
         ack = ack_command(command, "lead", lead["creation"], lead["head"] - 1)
@@ -144,6 +144,6 @@ def reminder_lines(name, config, handover, status, session):
             f"{worker_name} exited: read its final report with `{command} get lead {position}`, "
             "then merge or retire it."
         )
-    for message in available(pending_guests, config, handover) or ():
+    for message in available(pending_guests, config, seat) or ():
         ack = guest_reply_ack(command, message)
         yield f"{guest_label(message)} waiting: `{command} read lead`, handle, then `{ack}`."

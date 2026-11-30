@@ -184,8 +184,8 @@ def main(argv):
     agent_name, position, options = parse(argv)
     config = config_path(options)
     board_data.use_board(config)
-    if handover := os.environ.get("MALAK_HANDOVER"):
-        board_data.check_board(config, handover)
+    if seat := os.environ.get("MALAK_SEAT"):
+        board_data.check_board(config, seat)
     status = board_data.board_status(config)
     names = {p["id"]: p["name"] for p in status["participants"]}
     target = participant(status, options["to"])

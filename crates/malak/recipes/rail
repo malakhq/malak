@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 
 import board_data as board
 from rail_events import emit, event_link, open_wait, replay_finished
-from recipe_board import board_config, board_settings, handover_identity, selected_config
+from recipe_board import board_config, board_settings, seat_identity, selected_config
 import recipe_output as out
 
 
@@ -45,10 +45,10 @@ def main():
         if not event_link({"Link": json.dumps(work)}):
             parser.error("--link must name board, channel, creation and a positive position")
     config = Path(selected_config(args.board, args.config) or board_config()).absolute()
-    credential = os.environ.get("MALAK_HANDOVER")
-    if credential and handover_identity(credential)[1] != "lead":
+    credential = os.environ.get("MALAK_SEAT")
+    if credential and seat_identity(credential)[1] != "lead":
         raise board.RecipeError("only the board's lead may write rail events")
-    board.check_board(config, credential or Path(board_settings(config)["state"]) / "lead.handover")
+    board.check_board(config, credential or Path(board_settings(config)["state"]) / "lead.seat")
     if args.action == "emit":
         args.link[3] = int(args.link[3])
         receipt = (replay_finished(config, args.subject, args.link, credential) if args.event == "finished"
@@ -76,5 +76,5 @@ if __name__ == "__main__":
     try:
         main()
     except (board.RecipeError, OSError, KeyError, ValueError) as error:
-        out.error("record the rail event", error, "Use your own board's lead handover.")
+        out.error("record the rail event", error, "Use your own board's lead seat.")
         sys.exit(getattr(error, "code", 3))

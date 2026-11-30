@@ -119,7 +119,7 @@ fn attempt(board: &Fixture, operation: &str) -> Value {
 }
 
 fn own_sub(board: &Fixture) -> (String, PathBuf) {
-    let handover = board.home.path().join("own-sub");
+    let seat = board.home.path().join("own-sub");
     let mut enrol = board.owner(&[
         "enrol",
         "own-sub",
@@ -127,13 +127,13 @@ fn own_sub(board: &Fixture) -> (String, PathBuf) {
         &std::process::id().to_string(),
         "--out",
     ]);
-    enrol.arg(&handover);
+    enrol.arg(&seat);
     run(enrol);
     let id = participant(&board.status(), "own-sub")["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    (id, handover)
+    (id, seat)
 }
 
 fn allowed(operation: &str, action: impl FnOnce(&Fixture, &str) -> Command) {
@@ -255,7 +255,7 @@ fn a_sub_cannot_open_the_owner_event_stream() {
     let board = Fixture::new();
     board.start();
     let (id, key) = own_sub(&board);
-    let result = bounded(lead_command(&board, &["tail", "--json"]).env("MALAK_HANDOVER", key));
+    let result = bounded(lead_command(&board, &["tail", "--json"]).env("MALAK_SEAT", key));
     assert!(!result.status.success());
     let entry = attempt(&board, "tail");
     assert_eq!(entry["allowed"], false);
@@ -299,7 +299,7 @@ fn scoped_metadata_returns_only_the_sub_and_its_granted_channels() {
         &["grant", &id, "lead:send", &format!("{inbox}:read,get,ack")],
     ));
     let mut command = lead_command(&board, &["recipe", "__board-status"]);
-    command.env("MALAK_HANDOVER", key);
+    command.env("MALAK_SEAT", key);
     let status: Value = serde_json::from_str(&run(command)).unwrap();
     assert_eq!(status["participants"].as_array().unwrap().len(), 1);
     assert_eq!(status["participants"][0]["id"], id);
@@ -397,7 +397,7 @@ fn a_sub_cannot_report_another_workers_exit() {
             "",
         ],
     );
-    command.env("MALAK_HANDOVER", key);
+    command.env("MALAK_SEAT", key);
     assert!(!output(command).status.success());
     let entry = attempt(&board, "worker exit");
     assert_eq!(entry["allowed"], false);
@@ -425,7 +425,7 @@ fn refuse_account(operation: &str) {
     board.start();
     let (id, key) = own_sub(&board);
     let mut command = lead_command(&board, &[operation, "--yes", "--dry-run"]);
-    command.env("MALAK_HANDOVER", key);
+    command.env("MALAK_SEAT", key);
     let (_master, slave) = terminal::terminal_pair(32, 180);
     command.stdin(slave);
     let result = output(command);
@@ -509,7 +509,7 @@ fn private_config_creation_requires_the_terminal_owner() {
     let mut unattended = board.recipe("__board-config");
     unattended
         .args(["direct", "--create"])
-        .env_remove("MALAK_HANDOVER");
+        .env_remove("MALAK_SEAT");
     let result = output(unattended);
     assert_eq!(result.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&result.stderr).contains("typed confirmation"));
@@ -528,7 +528,7 @@ fn private_config_creation_requires_the_terminal_owner() {
     let mut refused = board.recipe("__board-config");
     refused
         .args(["forbidden", "--create"])
-        .env("MALAK_HANDOVER", key);
+        .env("MALAK_SEAT", key);
     assert_eq!(output(refused).status.code(), Some(2));
     assert!(
         !board
@@ -548,7 +548,7 @@ fn a_sub_cannot_create_a_named_lead_board() {
     board.start();
     let (id, key) = own_sub(&board);
     let mut command = board.recipe("lead-up");
-    command.arg("brand-new").env("MALAK_HANDOVER", key);
+    command.arg("brand-new").env("MALAK_SEAT", key);
     assert!(!output(command).status.success());
     assert!(
         !board
@@ -570,8 +570,8 @@ fn a_terminal_owner_creates_a_named_lead_with_one_confirmation() {
     let shown = run(owner_actor::command(command, Some("brand-new")));
     let folder = board.home.path().join(".malak/brand-new");
     assert!(folder.join("board.toml").is_file());
-    assert!(folder.join("state/lead.handover").is_file());
-    assert!(shown.contains("export MALAK_HANDOVER="));
+    assert!(folder.join("state/lead.seat").is_file());
+    assert!(shown.contains("export MALAK_SEAT="));
     let entry = account_attempt(&board, "lead-up");
     assert_eq!(entry["allowed"], true);
     assert!(entry["caller"]["participant"].is_null());

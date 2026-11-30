@@ -14,14 +14,14 @@ import adapters
 import board_data as board
 import caller
 from recipe_board import (
-    board_config, board_entries, board_name, board_settings, config_for_socket, handover_identity,
+    board_config, board_entries, board_name, board_settings, config_for_socket, seat_identity,
     local_board_label, matches_session, recorded_lead_session, selected_config,
 )
 import recipe_output as out
 from worker_queue import LaunchRecord, select_enrolment
 
 
-def ensure_guest(config, name, handover, session, defer_reader_grant=False):
+def ensure_guest(config, name, seat, session, defer_reader_grant=False):
     settings = board_settings(config)
     state = Path(settings["state"])
     with select_enrolment(state, name):
@@ -35,9 +35,9 @@ def ensure_guest(config, name, handover, session, defer_reader_grant=False):
         if active is not None:
             participant=active["id"]
         elif defer_reader_grant:
-            participant=json.loads(board.malak("--config",config,"enrol",name,"--out",handover,"--session",str(session),"--reader-seat","--json").stdout)["id"]
+            participant=json.loads(board.malak("--config",config,"enrol",name,"--out",seat,"--session",str(session),"--reader-seat","--json").stdout)["id"]
         else:
-            participant=board.enrol_lead_sender(config,name,handover,"--session",str(session),"--reader-seat")
+            participant=board.enrol_lead_sender(config,name,seat,"--session",str(session),"--reader-seat")
         inbox = f"to/{participant}"
         if defer_reader_grant:
             return participant, inbox
@@ -51,9 +51,9 @@ def ensure_guest(config, name, handover, session, defer_reader_grant=False):
             grant = [ends, sorted(rules)]
             if grant not in (legacy, current):
                 raise board.RecipeError(f"{name!r} already has a non-guest grant")
-            socket, holder, _ = handover_identity(handover)
+            socket, holder, _ = seat_identity(seat)
             if (socket, holder) != (Path(settings["socket_folder"]), participant):
-                raise board.RecipeError(f"use the existing handover for guest {name!r} on this board")
+                raise board.RecipeError(f"use the existing seat for guest {name!r} on this board")
             claim = active.get("claim")
             if claim is not None and claim["state"] == "bound":
                 requested = board.malak("recipe", "__session-process", str(session)).stdout
@@ -67,7 +67,7 @@ def ensure_guest(config, name, handover, session, defer_reader_grant=False):
                 board.malak("--config", config, "channel", "create", inbox)
             if claim is not None and claim["state"] in ("released", "ended"):
                 board.malak("--config", config, "reissue", participant,
-                            "--fingerprint", active["fingerprint"], "--out", handover,
+                            "--fingerprint", active["fingerprint"], "--out", seat,
                             "--session", str(session), "--grant", "lead:send",
                             "--grant", f"{inbox}:read,get,ack")
             if grant == current:
@@ -78,10 +78,10 @@ def ensure_guest(config, name, handover, session, defer_reader_grant=False):
 
 
 def home_for_session(receiving, process):
-    inherited = os.environ.get("MALAK_HANDOVER")
+    inherited = os.environ.get("MALAK_SEAT")
     if inherited:
         try:
-            socket, holder, _ = handover_identity(inherited)
+            socket, holder, _ = seat_identity(inherited)
             if holder == "lead" and (home := config_for_socket(socket)) is not None:
                 if home != receiving:
                     board.check_board(home, inherited)
@@ -102,22 +102,22 @@ def home_for_session(receiving, process):
     return homes[0] if len(homes) == 1 else None
 
 
-def register(home, name, handover):
-    board.malak("--config", home, "recipe", "__register-guest", name, handover)
+def register(home, name, seat):
+    board.malak("--config", home, "recipe", "__register-guest", name, seat)
 
 
 def main():
     parser = out.ArgumentParser(
         prog="malak recipe guest",
-        usage=("%(prog)s NAME --out HANDOVER [--session PID] [--json] [--board NAME | --config PATH]\n"
-               "  %(prog)s --register-home HANDOVER [--board HOME | --config PATH]"),
+        usage=("%(prog)s NAME --out SEAT [--session PID] [--json] [--board NAME | --config PATH]\n"
+               "  %(prog)s --register-home SEAT [--board HOME | --config PATH]"),
         allow_abbrev=False,
     )
     parser.add_argument("name", nargs="?", metavar="NAME", help="Guest name on the receiving board")
-    parser.add_argument("--out", type=Path, metavar="HANDOVER",
-                        help="Private handover path, or the existing guest handover to upgrade")
-    parser.add_argument("--register-home", type=Path, metavar="HANDOVER",
-                        help="Add an existing guest handover to the selected home board's lead inbox")
+    parser.add_argument("--out", type=Path, metavar="SEAT",
+                        help="Private seat path, or the existing guest seat to upgrade")
+    parser.add_argument("--register-home", type=Path, metavar="SEAT",
+                        help="Add an existing guest seat to the selected home board's lead inbox")
     parser.add_argument("--session", type=int, metavar="PID",
                         help="Bind to this running session. Defaults to the invoking session.")
     parser.add_argument("--json", action="store_true", help="Print the guest and commands as JSON")
@@ -131,37 +131,37 @@ def main():
     config = (selected_config(args.board, args.config) or board_config()).absolute()
     if args.register_home is not None:
         if args.name is not None or args.out is not None or args.session is not None or args.json or args.org_reader:
-            parser.error("--register-home takes a handover and an optional home board selector")
+            parser.error("--register-home takes a seat and an optional home board selector")
         path = args.register_home.absolute()
-        socket, _, _ = handover_identity(path)
+        socket, _, _ = seat_identity(path)
         receiving = config_for_socket(socket)
         label = board_name(receiving) if receiving is not None else local_board_label(socket)
         register(config, label, path)
         out.details(f"Guest replies from {label} will appear on {board_name(config)}.")
         return
     if args.name is None or args.out is None:
-        parser.error("supply NAME --out HANDOVER")
+        parser.error("supply NAME --out SEAT")
     if args.name == "lead":
         raise board.RecipeError("'lead' is reserved for the lead")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.name):
         raise board.RecipeError(board.PARTICIPANT_NAME_RULE)
     proof = caller.authorise(config,args.name,"guest",["malak","recipe","guest",*sys.argv[1:]],org_reader=args.org_reader)
-    handover = args.out.absolute()
+    seat = args.out.absolute()
     process = board.current_session() if args.session is None else None
     session = args.session if args.session is not None else process["pid"]
     if args.defer_reader_grant and not args.org_reader:
         parser.error("deferred reader grants are internal to org/top")
-    participant, inbox = ensure_guest(config, args.name, handover, session,args.defer_reader_grant)
+    participant, inbox = ensure_guest(config, args.name, seat, session,args.defer_reader_grant)
     record = LaunchRecord(Path(board_settings(config)["state"]),participant)
     with record.claim():
-        record.save({"id":participant,"name":args.name,"board":handover_identity(handover)[2],
+        record.save({"id":participant,"name":args.name,"board":seat_identity(seat)[2],
                      "phase":"guest","ready":False,"caller":proof["caller"],
                      "caller_notices":caller.notices(config,participant,proof["caller"],record.load())})
     if process and (home := home_for_session(config, process)) is not None:
-        register(home, board_name(config), handover)
-    cli = board.guest_command(handover)
+        register(home, board_name(config), seat)
+    cli = board.guest_command(seat)
     result = {
-        "id": participant, "inbox": inbox, "handover": str(handover),
+        "id": participant, "inbox": inbox, "seat": str(seat),
         "send": f"{cli} send lead -", "watch": f"{cli} read --wait 60 {inbox}",
         "ack": board.ack_command(cli, inbox, "CREATION", "POSITION"),
     }
@@ -169,7 +169,7 @@ def main():
         print(json.dumps(result))
     else:
         out.details(f"Guest {args.name} is ready.")
-        out.fields_output((("ID", participant), ("Inbox", inbox), ("Handover", handover),
+        out.fields_output((("ID", participant), ("Inbox", inbox), ("Seat", seat),
                            ("Send", result["send"]), ("Watch", result["watch"]),
                            ("Ack", result["ack"])), stream=sys.stdout)
 
@@ -179,5 +179,5 @@ if __name__ == "__main__":
     try:
         main()
     except (board.RecipeError, OSError, KeyError, ValueError) as error:
-        out.error("set up the guest", error, "Check the receiving board and the handover path.")
+        out.error("set up the guest", error, "Check the receiving board and the seat path.")
         sys.exit(getattr(error, "code", 3))

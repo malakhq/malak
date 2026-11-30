@@ -74,7 +74,7 @@ pub(in crate::cli) fn status(config: Option<PathBuf>) -> Result<Value, Error> {
             return Ok((status, snapshot));
         }
         let roster = permits::roster_metadata(&caller, &config)?;
-        if std::env::var_os("MALAK_HANDOVER").is_some()
+        if crate::cli::caller_policy::selected_seat().is_some()
             && let Some(seat) =
                 match super::super::org::seats::foreign_metadata(&Some(config.clone())) {
                     Ok(seat) => seat,
@@ -106,10 +106,10 @@ pub(in crate::cli) fn status(config: Option<PathBuf>) -> Result<Value, Error> {
             );
             return Ok((status, snapshot));
         }
-        if std::env::var_os("MALAK_HANDOVER").is_some() {
+        if crate::cli::caller_policy::selected_seat().is_some() {
             // The selected receiving Seat must authenticate on this board.
             // A home lead's key is never substituted for a foreign reader.
-            let key = super::super::participant::preview_handover(Some(config.clone()))?;
+            let key = super::super::participant::preview_seat(Some(config.clone()))?;
             if matches!(caller.actor, Actor::InvalidSeat | Actor::MissingSeat(_)) {
                 return Err(Error::refused("the metadata Seat could not be proven"));
             }
@@ -136,7 +136,7 @@ pub(in crate::cli) fn status(config: Option<PathBuf>) -> Result<Value, Error> {
             return Ok((status, snapshot));
         }
         // A native bound sub can inspect its own public claim/grant without
-        // borrowing a handover; its native binding was captured above.
+        // borrowing a seat; its native binding was captured above.
         if matches!(caller.actor, Actor::Sub)
             && caller.snapshot["home_board_id"] == json!(super::super::board_id::read(&config)?)
         {

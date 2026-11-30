@@ -240,6 +240,19 @@ def refresh(plan, save, dry_run):
     say = (lambda _message: None) if dry_run else print
     changed = False
     hooks_changed = False
+    for index, change in enumerate(plan.get("mcp", [])):
+        update = codec_of(change).seat_upgrade(change)
+        if update is None:
+            continue
+        if dry_run:
+            return REFRESH_PENDING
+        path, previous, updated, tracked = update
+        if previous != updated:
+            replace_file(path, previous, updated)
+        plan["mcp"][index] = tracked
+        save()
+        say(f"Renamed generated seat configuration in {out.display(path)}.")
+        changed = True
     if not plan["complete"]:
         if dry_run:
             return REFRESH_PENDING

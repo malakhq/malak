@@ -29,7 +29,7 @@ The in-process board checks validity, counts the call, validates its shape and c
 - The CLI hook uses the same `sha2` dependency to find existing per-session receipts left by the Python recipe. [RustCrypto SHA-2](https://docs.rs/sha2/)
 - `criterion` measures the record check in release builds and is a development dependency only. [Criterion](https://bheisler.github.io/criterion.rs/book/)
 - `cobs` frames journal entries so replay can find a later complete entry after damaged bytes without interpreting a payload byte as a delimiter. `sha2` supplies the running hash and the checksum. [COBS documentation](https://docs.rs/cobs/)
-- `snow` implements the fixed Noise IK exchange in `malak-proto`, with only the crypto features for X25519, ChaCha20-Poly1305 and BLAKE2s. `zeroize` clears the wrapper's private key and handover buffers on drop. [Snow features](https://docs.rs/crate/snow/0.10.0/source/Cargo.toml.orig) · [Noise protocol](https://noiseprotocol.org/noise.html) · [zeroize](https://docs.rs/zeroize/)
+- `snow` implements the fixed Noise IK exchange in `malak-proto`, with only the crypto features for X25519, ChaCha20-Poly1305 and BLAKE2s. `zeroize` clears the wrapper's private key and seat buffers on drop. [Snow features](https://docs.rs/crate/snow/0.10.0/source/Cargo.toml.orig) · [Noise protocol](https://noiseprotocol.org/noise.html) · [zeroize](https://docs.rs/zeroize/)
 - `minicbor` reads CBOR primitives. Malak enforces definite lengths, bounded nesting, text keys and unique keys before a decoded frame can reach the connection state machine. [minicbor decoder](https://docs.rs/minicbor/latest/minicbor/decode/struct.Decoder.html)
 - `parking_lot` gives the core a timed, owned channel guard. The core hands that guard to a store worker so its write can settle after the caller's deadline. Authority saves register ahead of new validity checks. [parking_lot synchronization primitives](https://docs.rs/parking_lot/0.12.5/parking_lot/)
 - `arc-swap` publishes immutable owner status snapshots. A status request can read them while the authority save lock is held. [ArcSwap](https://docs.rs/arc-swap/)
@@ -39,9 +39,9 @@ The in-process board checks validity, counts the call, validates its shape and c
 - `smallvec` holds small record metadata and the single-channel read plan inline. The same code handles larger metadata and multi-channel reads. [SmallVec](https://docs.rs/smallvec/)
 - `strsim` supplies Levenshtein distance for inbox typo suggestions in board authority and the owner's inventory-only creation lookup. It was already in the lockfile, and avoids maintaining two edit-distance algorithms. Board-side suggestions keep Direct, socket and MCP clients consistent without a grant-discovery API. Only inboxes the caller's send/read/get/ack grants cover contribute candidates; owner inventory already includes every participant. Resolved calls do not compute distances. [strsim](https://docs.rs/strsim/0.11.1/strsim/fn.levenshtein.html)
 - The state folder uses descriptor-relative access and a directory lock. The macOS adapter checks extended ACLs on the open descriptor and requests the full flush for durable state. [Nix file operations](https://docs.rs/nix/latest/nix/fcntl/) · [Apple ACL retrieval](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/acl_get_fd.3.html) · [Apple full flush](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fcntl.2.html)
-- Handover ACLs use Darwin extended ACLs and Linux POSIX ACLs on open file descriptors. A separate recipient's search access is checked against the pinned ancestors. The temporary handover gets its final read ACL before the board writes the first byte. [Darwin descriptor ACLs](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/acl_set_fd_np.3.html) · [Linux POSIX ACL layout](https://github.com/torvalds/linux/blob/master/include/uapi/linux/posix_acl_xattr.h)
+- Seat ACLs use Darwin extended ACLs and Linux POSIX ACLs on open file descriptors. A separate recipient's search access is checked against the pinned ancestors. The temporary seat gets its final read ACL before the board writes the first byte. [Darwin descriptor ACLs](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man3/acl_set_fd_np.3.html) · [Linux POSIX ACL layout](https://github.com/torvalds/linux/blob/master/include/uapi/linux/posix_acl_xattr.h)
 - Unix sender tracing reads Linux procfs and uses the existing `libc` bindings from Nix for macOS libproc. [Linux procfs](https://docs.kernel.org/filesystems/proc.html) · [Apple libproc](https://github.com/apple-oss-distributions/xnu/blob/main/libsyscall/wrappers/libproc/libproc.h)
-- `rustix` exposes the exclusive rename on Linux and macOS. A new handover is first written and synced at a private sibling, then published without overwriting an existing destination. [Rustix rename flags](https://docs.rs/rustix/latest/rustix/fs/fn.renameat_with.html)
+- `rustix` exposes the exclusive rename on Linux and macOS. A new seat is first written and synced at a private sibling, then published without overwriting an existing destination. [Rustix rename flags](https://docs.rs/rustix/latest/rustix/fs/fn.renameat_with.html)
 - `data-encoding` supplies canonical encodings for the Markdown store. File names use one case for case-insensitive volumes. Record lines use base64 to keep the marker out of stored payloads. [data-encoding](https://docs.rs/data-encoding/)
 
 ## Markdown repair
@@ -69,11 +69,11 @@ socket_folder = "/path/to/malak/doors"
 sync = true
 ```
 
-Run `malak board start --config PATH` in the foreground. Starting it again with the same configuration reopens the saved state and credentials. Owner commands use the same config and read the private owner credential from the state folder. `malak enrol NAME --out FILE` prints the assigned ID and output path. Use `malak grant ID lead:send to/ID:read,get,ack` to give the worker access to the lead's inbox and its own. Set `MALAK_HANDOVER` explicitly for each participant command. The lead handover defaults to `lead.handover` in the state folder. Use `--creation` with `ack` to identify the creation ID returned by `read`. Message JSON uses one object per line, with each body encoded as an array of bytes.
+Run `malak board start --config PATH` in the foreground. Starting it again with the same configuration reopens the saved state and credentials. Owner commands use the same config and read the private owner credential from the state folder. `malak enrol NAME --out FILE` prints the assigned ID and output path. Use `malak grant ID lead:send to/ID:read,get,ack` to give the worker access to the lead's inbox and its own. Set `MALAK_SEAT` explicitly for each participant command. The lead seat defaults to `lead.seat` in the state folder. Use `--creation` with `ack` to identify the creation ID returned by `read`. Message JSON uses one object per line, with each body encoded as an array of bytes.
 
 In the same-account setup, any program running as the board account can also read its credentials and use the owner door. This setup trusts the lead and all other programs sharing that account.
 
-For a separate lead account, set `board.lead_account` or pass `--lead-account USER` each time the board starts. Supply `--lead-handover` at a path outside the private state folder. The board account must control the handover and socket ancestors, and the lead account must be able to traverse those ancestors. The lead entrance directory admits the board and the named lead account. The owner entrance and state remain private to the board. The general entrance admits local connections and authenticates them separately. Use `enrol --account USER` for a participant's handover, and `--only-from USER` to separately bind the participant's key to that source account.
+For a separate lead account, set `board.lead_account` or pass `--lead-account USER` each time the board starts. Supply `--lead-seat` at a path outside the private state folder. The board account must control the seat and socket ancestors, and the lead account must be able to traverse those ancestors. The lead entrance directory admits the board and the named lead account. The owner entrance and state remain private to the board. The general entrance admits local connections and authenticates them separately. Use `enrol --account USER` for a participant's seat, and `--only-from USER` to separately bind the participant's key to that source account.
 
 To run the two real-account tests, set `MALAK_TEST_SECOND_ACCOUNT` to a separate unprivileged OS account. The test runner needs passwordless `sudo -n -u` access to run the probe as that account. Set `MALAK_TEST_SHARED_ROOT` if the second account cannot traverse the board account's home. Only the board account or the system administrator may be able to change the supplied directory or its ancestors. The second account needs permission to traverse them, and the resulting socket path must fit the Unix socket path limit. The default test run marks the two account tests as ignored with the variable name in the reason.
 
@@ -105,9 +105,9 @@ platforms use the same SQLite behavior.
 
 `malak mcp` serves the four participant verbs over stdio JSON-RPC. Configure
 the agent host to start that command with the participant's
-`MALAK_HANDOVER`. The bridge attaches once and keeps its connection across
+`MALAK_SEAT`. The bridge attaches once and keeps its connection across
 tool calls. After a connection failure, the next call can reconnect with the
-current handover. Retrying a send with its original ID preserves the board's
+current seat. Retrying a send with its original ID preserves the board's
 deduplication behavior.
 
 The `read` and `get` tools return structured message fields with a JSON text
@@ -129,7 +129,7 @@ The CLI's `mailbox/model.rs` folds those records into lanes, a waiting
 list and a bounded feed using plain values. `mailbox/render.rs` draws
 the pinned panes and formats the same event lines for stdout. `mailbox.rs`
 owns the connections, clocks and terminal loop. It uses the existing
-participant door for optional previews with the viewer's handover.
+participant door for optional previews with the viewer's seat.
 
 `ratatui` supplies terminal layout and buffered rendering. Its Crossterm
 backend handles raw mode, key events and resizing. The dependency is
@@ -160,8 +160,8 @@ general address. The runner captures the foreground VMM child with
 `Vmm::capture`, opens a distinct `VsockTransport::bind_verified` route
 for that launch, and passes accepted links to the general entrance.
 Unix peer credentials and the VMM's live pidfd identify the verified route.
-A VM-specific handover from `LocalEntrances::enrol_for_vm` binds its key to
-that launch's ID in the state journal. The runner installs the handover
+A VM-specific seat from `LocalEntrances::enrol_for_vm` binds its key to
+that launch's ID in the state journal. The runner installs the seat
 privately in the guest. Guest `malak` and `malak mcp` clients select vsock
 from its address. The runner owns each route's socket directory and removes
 its listener when the VM ends.

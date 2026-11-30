@@ -13,7 +13,7 @@ import board_data as board
 import caller
 import org_seats
 import org_state
-from recipe_board import board_config, board_name, config_for_socket, handover_identity, selected_config
+from recipe_board import board_config, board_name, config_for_socket, seat_identity, selected_config
 import recipe_output as out
 
 
@@ -35,11 +35,11 @@ def confirm(config,name,action,expected=None):
     if action == "switch" and candidate:
         from top_switch import load
         pending = load(config)
-        switch_path = pending["new_handover"] if pending else str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.handover")
+        switch_path = pending["new_seat"] if pending else str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.seat")
         actions.append(caller.child_action(config,"rekey","lead",{"fingerprint":"@current-lead-fingerprint","out":switch_path,"session":candidate["session"]["pid"]}))
     proof = caller.authorise(config,name,f"top {action}",["malak","recipe","top",*sys.argv[1:]],owner=True,
                             confirmation=name,prompt=f"Type {name} to top {action}: ",plan=plan,actions=actions)
-    return {**proof,"switch_handover":switch_path}
+    return {**proof,"switch_seat":switch_path}
 
 
 def candidate_active(config, candidate):
@@ -77,11 +77,11 @@ def add(config, name, session, claim_self):
                 org_seats.revoke_seat(seat)
         board.malak("--config", config, "channel", "create", "top/ramp")
         token = uuid.uuid4().hex
-        path = org_state.folder(config) / f"candidate-{token}.handover"
+        path = org_state.folder(config) / f"candidate-{token}.seat"
         caller.use_reader(config,f"candidate:{name}")
         guest = json.loads(board.malak("--config", config, "recipe", "guest", name,
             "--out", path, "--session", str(process["pid"]), "--json", "--org-reader", "--defer-reader-grant").stdout)
-        candidate = {"name": name, "id": guest["id"], "session": process, "handover": str(path)}
+        candidate = {"name": name, "id": guest["id"], "session": process, "seat": str(path)}
         if retirement:
             candidate["retirement"] = retirement
         roster["candidate"] = candidate
@@ -98,10 +98,10 @@ def add(config, name, session, claim_self):
             raise
         org_seats.issue(config, roster, f"candidate:{name}")
     out.details(f"Candidate {name} seated on {board_name(config)}.",
-                (("Handover", path), ("Session", process["pid"]),
-                 ("Next", "In the candidate's own shell set MALAK_HANDOVER to this handover, then run malak recipe top ramp --step seated on this top board.")))
+                (("Seat", path), ("Session", process["pid"]),
+                 ("Next", "In the candidate's own shell set MALAK_SEAT to this seat, then run malak recipe top ramp --step seated on this top board.")))
     if claim_self:
-        board.malak("--config", config, "recipe", "__top-ramp", "seated", handover=path)
+        board.malak("--config", config, "recipe", "__top-ramp", "seated", seat=path)
 
 
 def main():
@@ -123,8 +123,8 @@ def main():
     selectors.add_argument("--config", type=Path, metavar="PATH")
     args = parser.parse_args()
     config = selected_config(args.board, args.config)
-    if config is None and (inherited := os.environ.get("MALAK_HANDOVER")):
-        home = config_for_socket(handover_identity(inherited)[0])
+    if config is None and (inherited := os.environ.get("MALAK_SEAT")):
+        home = config_for_socket(seat_identity(inherited)[0])
         found = org_state.find(home) if home else None
         config = found[0] if found else None
     config = (config or board_config("top")).absolute()
@@ -137,7 +137,7 @@ def main():
             parser.error("top switch requires CANDIDATE --expect-lead FINGERPRINT")
         proof = confirm(config,args.name,"switch",args.expect_lead)
         from top_switch import switch
-        switch(config, args.name, args.expect_lead, new_handover=proof["switch_handover"])
+        switch(config, args.name, args.expect_lead, new_seat=proof["switch_seat"])
     else:
         if args.name or args.session or args.claim_self or args.expect_lead:
             parser.error("ramp and daily take no name, binding or fingerprint")

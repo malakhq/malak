@@ -3,8 +3,8 @@
 use super::{Fixture, call, messages};
 
 fn worker(board: &Fixture) -> (std::path::PathBuf, String) {
-    let (inbox, handover) = board.enrol("reviewer");
-    (handover, inbox)
+    let (inbox, seat) = board.enrol("reviewer");
+    (seat, inbox)
 }
 
 #[test]
@@ -64,7 +64,8 @@ fn inbox_names_a_typo_is_refused_without_creating_a_channel() {
     let board = Fixture::new();
     worker(&board);
     let output = board
-        .without_handover(&["send", "to/revewer", "Review this."])
+        .without_seat(&["send", "to/revewer", "Review this."])
+        .env("MALAK_SEAT", board.lead())
         .output()
         .unwrap();
 

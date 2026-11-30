@@ -11,7 +11,7 @@ import board_data as board
 import caller
 import org_seats
 import org_state
-from recipe_board import _board_query, board_config, board_name, board_id, config_for_socket, handover_identity, recorded_lead_session, selected_config
+from recipe_board import _board_query, board_config, board_name, board_id, config_for_socket, seat_identity, recorded_lead_session, selected_config
 import recipe_output as out
 
 
@@ -48,8 +48,8 @@ def main():
     args = parser.parse_args()
     selected = selected_config(args.board, args.config)
     config = selected
-    if config is None and args.action != "setup" and (inherited := os.environ.get("MALAK_HANDOVER")):
-        home = config_for_socket(handover_identity(inherited)[0])
+    if config is None and args.action != "setup" and (inherited := os.environ.get("MALAK_SEAT")):
+        home = config_for_socket(seat_identity(inherited)[0])
         found = org_state.find(home) if home else None
         config = home if args.action == "trim" and found else found[0] if found else None
     if config is None:
@@ -58,7 +58,7 @@ def main():
     if args.action == "setup":
         planned={"top":str(config),"leads":{name:{"config":str(board_config(name).absolute()),"active":True} for name in args.names},"seats":{}}
         caller.authorise(config,board_name(config),"org setup",["malak","recipe","org",*sys.argv[1:]],owner=True,
-                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned),actions=[caller.child_action(config,"board start",parameters={"lead_handover":None,"lead_account":None}),*caller.reader_actions(config,planned)],create_board="top" if not config.exists() else None)
+                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned),actions=[caller.child_action(config,"board start",parameters={"lead_seat":None,"lead_account":None}),*caller.reader_actions(config,planned)],create_board="top" if not config.exists() else None)
         board.start_board(config)
         status = board.board_status(config)
         if recorded_lead_session(status):

@@ -11,7 +11,7 @@ fn hold_elsewhere(board: &Fixture) -> RunningWorker {
         &process.0.id().to_string(),
         "--out",
     ]);
-    rekey.arg(board.state.join("lead.handover"));
+    rekey.arg(board.state.join("lead.seat"));
     run(rekey);
     process
 }
@@ -35,7 +35,7 @@ fn start(board: &Fixture, name: &str) -> Command {
 fn owner_mailbox(board: &Fixture) -> Command {
     let mut command = board.owner(&["mailbox", "--questions", "--json"]);
     board.recipe_environment(&mut command);
-    command.env_remove("MALAK_HANDOVER");
+    command.env_remove("MALAK_SEAT");
     command
 }
 
@@ -55,11 +55,38 @@ fn refused_owner_mailbox(board: &Fixture, participant: &str) {
 }
 
 #[test]
-fn a_native_lead_cannot_open_the_owner_mailbox_by_clearing_its_handover() {
+fn a_native_lead_clearing_its_seat_gets_only_its_lead_questions_view() {
     let board = Fixture::new();
     board.start();
 
-    refused_owner_mailbox(&board, "lead");
+    let output = owner_mailbox(&board).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!([])
+    );
+    assert!(!board.state.join("mailbox/readers").exists());
+    let mut identity = board.owner(&[
+        "recipe",
+        "__caller-check",
+        r#"{"operation":"fixture identity","name":"lead","confirmation":"malak","prompt":null}"#,
+    ]);
+    board.recipe_environment(&mut identity);
+    identity.env_remove("MALAK_SEAT");
+    let caller: Value = serde_json::from_str(&run(identity)).unwrap();
+    assert_eq!(caller["caller"]["participant"], "lead");
+    let attempts = board.state.join("launches/attempts.jsonl");
+    if attempts.exists() {
+        for line in fs::read_to_string(attempts).unwrap().lines() {
+            let attempt: Value = serde_json::from_str(line).unwrap();
+            assert!(
+                !attempt["recipe"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("owner mailbox reader")
+            );
+        }
+    }
 }
 
 #[test]
@@ -67,7 +94,7 @@ fn a_native_sub_cannot_open_the_owner_mailbox_by_clearing_its_handover() {
     let board = Fixture::new();
     board.start();
     let _lead = hold_elsewhere(&board);
-    let handover = board.home.path().join("sub");
+    let seat = board.home.path().join("sub");
     let mut enrol = board.owner(&[
         "enrol",
         "sub",
@@ -76,7 +103,7 @@ fn a_native_sub_cannot_open_the_owner_mailbox_by_clearing_its_handover() {
         &std::process::id().to_string(),
         "--out",
     ]);
-    enrol.arg(&handover);
+    enrol.arg(&seat);
     let sub: Value = serde_json::from_str(&run(enrol)).unwrap();
 
     refused_owner_mailbox(&board, sub["id"].as_str().unwrap());
@@ -196,7 +223,7 @@ fn a_noninteractive_owner_cannot_confirm_a_start() {
     board.start();
     let _held = hold_elsewhere(&board);
     let mut command = start(&board, "owner-start");
-    command.env_remove("MALAK_HANDOVER").stdin(Stdio::null());
+    command.env_remove("MALAK_SEAT").stdin(Stdio::null());
     let output = owner_actor::command(command, None).output().unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("typed confirmation"));
@@ -208,7 +235,7 @@ fn a_terminal_owner_can_start_without_borrowing_the_lead_key() {
     board.start();
     let _held = hold_elsewhere(&board);
     let mut command = start(&board, "owner-start");
-    command.env_remove("MALAK_HANDOVER");
+    command.env_remove("MALAK_SEAT");
     let (success, text) = top::terminal_confirmation(
         owner_actor::command(command, None),
         "Type malak to start owner-start:",
@@ -235,7 +262,7 @@ fn an_owner_start_with_a_brief_refuses_before_enrolment() {
     ]);
     board.recipe_environment(&mut command);
     command
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .arg(brief)
         .args(["--", "printf", "finished"]);
     let (success, text) = top::terminal_confirmation(
@@ -346,7 +373,7 @@ fn a_sub_cannot_use_a_terminal_to_raw_enrol_on_its_home_board() {
         .args(["enrol", "forbidden", "--out"])
         .arg(board.home.path().join("forbidden"));
     board.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", sub);
+    command.env("MALAK_SEAT", sub);
     let (_master, slave) = terminal::terminal_pair(32, 180);
     let output = command.stdin(slave).output().unwrap();
     assert!(!output.status.success());

@@ -145,7 +145,7 @@ def main():
         assert Path(os.environ["TMPDIR"]).resolve().is_relative_to(Path.cwd().resolve())
         assert "MALAK_DEMO_REPORT_RECORD" not in os.environ
         assert "MALAK_DEMO_AGENT_TMPDIR" not in os.environ
-        assert "MALAK_DEMO_HANDOVER" not in os.environ
+        assert "MALAK_DEMO_SEAT" not in os.environ
         inbox = os.environ["MALAK_HOOK_INBOX"]
         deadline = time.monotonic() + WATCHDOG
         while True:

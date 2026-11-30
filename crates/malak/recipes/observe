@@ -47,7 +47,7 @@ class HookDeadline(Exception):
     pass
 
 
-def worker_context(board, participant, config, handover, intro, review):
+def worker_context(board, participant, config, seat, intro, review):
     name = local_board_label(board)
     status = None
     if config is not None:
@@ -63,7 +63,7 @@ def worker_context(board, participant, config, handover, intro, review):
         label = person["name"] if person else participant
         lines.append(
             f"{INTRO} You are {label} on board {json.dumps(name)}. "
-            "Use the inherited MALAK_HANDOVER for this session and its subagents. "
+            "Use the inherited MALAK_SEAT for this session and its subagents. "
             "Ask the person before joining another board."
         )
     if review:
@@ -73,8 +73,8 @@ def worker_context(board, participant, config, handover, intro, review):
         if person and not person["revoked"] and person["grant"] == guest_grant(inbox):
             from lead_status import available, first_waiting
 
-            if channel and (pos := available(first_waiting, config, handover, channel, participant)):
-                command = guest_command(handover)
+            if channel and (pos := available(first_waiting, config, seat, channel, participant)):
+                command = guest_command(seat)
                 ack = ack_command(command, inbox, channel["creation"], pos)
                 lines.append(f"Guest reply waiting: `{command} read --limit 1 {inbox}`, handle, then `{ack}`.")
         else:
@@ -84,12 +84,12 @@ def worker_context(board, participant, config, handover, intro, review):
     return lines
 
 
-def lead_handover_for(config):
+def lead_seat_for(config):
     try:
         settings = board_settings(config)
-        handover = Path(settings["state"]) / "lead.handover"
-        if board_identity(handover) == (Path(settings["socket_folder"]), "lead"):
-            return handover
+        seat = Path(settings["state"]) / "lead.seat"
+        if board_identity(seat) == (Path(settings["socket_folder"]), "lead"):
+            return seat
     except (KeyError, OSError, TypeError, ValueError):
         pass
     return None
@@ -130,11 +130,11 @@ def matching_leads(config, session_id):
         return
 
 
-def hook_context(config, handover, intro, session_id, *, installed=False, review=False,
+def hook_context(config, seat, intro, session_id, *, installed=False, review=False,
                  question=None, replied=(), delegating=None):
     inherited_board = None
-    if handover is not None:
-        board, participant = board_identity(handover)
+    if seat is not None:
+        board, participant = board_identity(seat)
         if participant != "lead" and not (intro or review):
             return []
         if config is None and participant != "lead":
@@ -143,9 +143,9 @@ def hook_context(config, handover, intro, session_id, *, installed=False, review
             except (HookDeadline, OSError, ValueError):
                 pass
         if config is not None and Path(board_settings(config)["socket_folder"]) != board:
-            raise ValueError("MALAK_HANDOVER does not match the selected board")
+            raise ValueError("MALAK_SEAT does not match the selected board")
         if participant != "lead":
-            return worker_context(board, participant, config, handover, intro, review)
+            return worker_context(board, participant, config, seat, intro, review)
         inherited_board = board
     lines = []
     try:
@@ -159,10 +159,10 @@ def hook_context(config, handover, intro, session_id, *, installed=False, review
         if (question or replied) and len(leads) == 1:
             _, path, status = leads[0]
             same_board = inherited_board is None or Path(board_settings(path)["socket_folder"]) == inherited_board
-            if same_board and (lead_handover := lead_handover_for(path)):
+            if same_board and (lead_seat := lead_seat_for(path)):
                 try:
                     if question:
-                        review = record(question, path, lead_handover, status) or review
+                        review = record(question, path, lead_seat, status) or review
                     else:
                         review = note_async_replies(replied, path, status, session_id) or review
                 except (RecipeError, OSError, ValueError, KeyError, TypeError):
@@ -184,8 +184,8 @@ def hook_context(config, handover, intro, session_id, *, installed=False, review
                     lines[0] = first
             if review:
                 for name, path, status in leads:
-                    if lead_handover := lead_handover_for(path):
-                        lines.extend(reminder_lines(name, path, lead_handover, status, session_id))
+                    if lead_seat := lead_seat_for(path):
+                        lines.extend(reminder_lines(name, path, lead_seat, status, session_id))
         elif intro:
             lines.extend(lead_context(name, path) for name, path, _ in leads)
         if delegating and len(leads) == 1:
@@ -361,14 +361,14 @@ def turn_end_reply(payload, path, config, session_id):
     from lead_status import watcher_running
     from lead_turn_end import turn_end
 
-    inherited = os.environ.get("MALAK_HANDOVER")
+    inherited = os.environ.get("MALAK_SEAT")
     if inherited is not None and board_identity(inherited)[1] != "lead":
         return None
     active = payload.get("stop_hook_active") is True
     block = False
     mail, watchers = [], []
     for name, board, status in matching_leads(config, session_id):
-        if (handover := lead_handover_for(board)) is None:
+        if (seat := lead_seat_for(board)) is None:
             continue
         board_key = digest(str(board))
         mail_key = f"turn-end-{board_key}"
@@ -383,7 +383,7 @@ def turn_end_reply(payload, path, config, session_id):
                 clear_marker(path, watcher_key)
             reserved = len(line.encode()) + 2 if line else 0
             reply, current = turn_end(
-                name, board, handover, status, recall_hand_over(path, mail_key), active, reserved,
+                name, board, seat, status, recall_hand_over(path, mail_key), active, reserved,
             )
         except (RecipeError, OSError, ValueError, KeyError, TypeError):
             continue
@@ -457,9 +457,9 @@ def main(installed, config, named_tool=None):
             if installed and (reply := turn_end_reply(payload, path, config, session_id)):
                 emit(tool, event, reply)
             return
-        handover = os.environ.get("MALAK_HANDOVER")
+        seat = os.environ.get("MALAK_SEAT")
         marker = (reminder_marker(payload) if installed
-                  else marker_for(payload, handover is not None or config is not None))
+                  else marker_for(payload, seat is not None or config is not None))
         if installed:
             intro = marker if marker and not (path / marker).exists() else None
             review = event in {"UserPromptSubmit", "PreToolUse"} and should_show(
@@ -473,7 +473,7 @@ def main(installed, config, named_tool=None):
             if intro and not should_show(path, intro, once=True):
                 intro = None
             lines = hook_context(
-                config, handover, intro, session_id, installed=True, review=review,
+                config, seat, intro, session_id, installed=True, review=review,
                 question=question, replied=replied, delegating=delegating,
             )
             context = bounded_context(lines)
@@ -481,14 +481,14 @@ def main(installed, config, named_tool=None):
         else:
             if marker is None:
                 return
-            context = "\n".join(hook_context(config, handover, marker, session_id))
+            context = "\n".join(hook_context(config, seat, marker, session_id))
             if not should_show(path, marker):
                 return
         if context:
             emit(tool, event, context)
     except Exception:
         # A missing or malformed input, an unreachable board or a bug here is
-        # never a reason to block agent work or to look for another handover.
+        # never a reason to block agent work or to look for another seat.
         return
 
 

@@ -50,13 +50,13 @@ class ObserveTests(unittest.TestCase):
             "HOME": str(self.temp), "XDG_CONFIG_HOME": str(self.temp / "xdg"),
             "MALAK_BOARD_HOME": str(self.temp / ".malak"),
         }
-        self.env.pop("MALAK_HANDOVER", None)
+        self.env.pop("MALAK_SEAT", None)
         self.env.pop("MALAK_RECIPE_CONFIG", None)
 
     def on_board(self):
-        handover = self.temp / "participant.handover"
+        handover = self.temp / "participant.seat"
         sample_handover(handover)
-        self.env["MALAK_HANDOVER"] = str(handover)
+        self.env["MALAK_SEAT"] = str(handover)
 
     def invoke(self, name, **changes):
         return run_observe({**PAYLOADS[name], **changes}, self.env)
@@ -171,9 +171,9 @@ class ObserveTests(unittest.TestCase):
                 self.assertEqual(self.markers(), [])
 
     def test_unreadable_handover_does_not_fall_back_to_the_no_board_nudge(self):
-        for path in ("", str(self.temp / "missing.handover")):
+        for path in ("", str(self.temp / "missing.seat")):
             with self.subTest(path=path):
-                self.env["MALAK_HANDOVER"] = path
+                self.env["MALAK_SEAT"] = path
                 self.assertIsNone(self.invoke("codex_start"))
 
 
@@ -206,7 +206,7 @@ class RunningBoardsTests(unittest.TestCase):
             "XDG_CONFIG_HOME": str(cls.root / "xdg"),
             "MALAK_RECIPE_EXE": str(cls.malak),
         }
-        cls.env.pop("MALAK_HANDOVER", None)
+        cls.env.pop("MALAK_SEAT", None)
         cls.env.pop("MALAK_RECIPE_CONFIG", None)
         cls.configs = []
         cls.sockets = []
@@ -224,8 +224,8 @@ class RunningBoardsTests(unittest.TestCase):
             cls.configs.append(config)
             cls.sockets.append(socket)
 
-        cls.handover = cls.root / "worker.handover"
-        cls.owner(cls.configs[2], "enrol", "reviewer", "--out", cls.handover)
+        cls.seat = cls.root / "worker.seat"
+        cls.owner(cls.configs[2], "enrol", "reviewer", "--out", cls.seat)
 
     @classmethod
     def owner(cls, config, *words, check=True):
@@ -259,7 +259,7 @@ class RunningBoardsTests(unittest.TestCase):
         self.env = {
             **type(self).env,
             "MALAK_OBSERVE": "1",
-            "MALAK_HANDOVER": str(self.handover),
+            "MALAK_SEAT": str(self.seat),
             "TMPDIR": self.enterContext(tempfile.TemporaryDirectory(dir=self.root)),
         }
 
@@ -275,7 +275,7 @@ class RunningBoardsTests(unittest.TestCase):
         self.assertEqual(entries, set(self.configs))
 
     def test_the_leads_startup_nudge_names_the_lead_monitor(self):
-        self.env["MALAK_HANDOVER"] = str(self.root / "east-state" / "lead.handover")
+        self.env["MALAK_SEAT"] = str(self.root / "east-state" / "lead.seat")
         self.env["CODEX_SESSION_ID"] = PAYLOADS["codex_start"]["session_id"]
         subprocess.run(
             [self.malak, "--config", self.configs[2], "send", "lead", "Lead check"],

@@ -68,7 +68,7 @@ pub(super) fn reconnect<T>(
     }
 }
 
-/// Select the participant's transport from its private handover address.
+/// Select the participant's transport from its private seat address.
 #[derive(Default)]
 pub(super) struct ClientTransport {
     unix: UnixTransport,

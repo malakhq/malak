@@ -8,7 +8,7 @@ const AGENT_TOOLS: [&str; 2] = ["claude", "codex"];
 struct Hook {
     board: Fixture,
     inbox: String,
-    handover: PathBuf,
+    seat: PathBuf,
     tool: &'static str,
 }
 
@@ -18,11 +18,11 @@ impl Hook {
     }
 
     fn with_board(tool: &'static str, board: Fixture) -> Self {
-        let (inbox, handover) = board.enrol("hook-worker");
+        let (inbox, seat) = board.enrol("hook-worker");
         Self {
             board,
             inbox,
-            handover,
+            seat,
             tool,
         }
     }
@@ -42,7 +42,7 @@ impl Hook {
         command
             // A nonexistent directory leaves no executables on PATH.
             .env("PATH", self.board.socket.path().join("empty-path"))
-            .env("MALAK_HANDOVER", &self.handover)
+            .env("MALAK_SEAT", &self.seat)
             .env("MALAK_HOOK_INBOX", &self.inbox)
             .env("MALAK_HOOK_STATE", self.state());
         command
@@ -136,7 +136,7 @@ impl Hook {
     }
 
     fn due(&self) -> Vec<Value> {
-        messages(&call(&self.handover, &["read", &self.inbox, "--json"]))
+        messages(&call(&self.seat, &["read", &self.inbox, "--json"]))
     }
 
     fn context(&self, output: &Output, event: &str) -> String {
@@ -492,7 +492,7 @@ fn check_delivers_and_acknowledges_its_probe() {
         assert!(output.contains("verify its configuration"));
         assert!(
             messages(&call(
-                &hook.handover,
+                &hook.seat,
                 &["read", &hook.probe_channel(), "--json"]
             ))
             .is_empty()
@@ -553,7 +553,7 @@ fn check_fails_when_the_probe_acknowledgement_is_refused() {
     assert!(result.stdout.is_empty());
     assert_eq!(
         messages(&call(
-            &hook.handover,
+            &hook.seat,
             &["read", &hook.probe_channel(), "--json"]
         ))
         .len(),
@@ -574,7 +574,7 @@ fn check_preserves_unexpected_messages_on_its_probe_channel() {
     let result = hook.check(None);
 
     assert!(!result.status.success());
-    let remaining = messages(&call(&hook.handover, &["read", &channel, "--json"]));
+    let remaining = messages(&call(&hook.seat, &["read", &channel, "--json"]));
     assert_eq!(remaining[0]["text"], "an unexpected note");
 }
 
@@ -587,7 +587,7 @@ fn a_lead_hook_check_uses_a_channel_separate_from_lead_up() {
     let mut command = Command::new(MALAK);
     command
         .args(["hook", "--check"])
-        .env("MALAK_HANDOVER", board.lead())
+        .env("MALAK_SEAT", board.lead())
         .env("MALAK_HOOK_INBOX", "lead")
         .env("MALAK_HOOK_STATE", board.socket.path().join("hook"));
 
@@ -633,7 +633,7 @@ mod failure {
         assert!(retry.status.success(), "{:?}", retry.stderr);
         assert!(
             messages(&call(
-                &hook.handover,
+                &hook.seat,
                 &["read", &hook.probe_channel(), "--json"]
             ))
             .is_empty()
@@ -679,7 +679,7 @@ mod failure {
             );
             assert!(
                 messages(&call(
-                    &hook.handover,
+                    &hook.seat,
                     &["read", &hook.probe_channel(), "--json"]
                 ))
                 .is_empty()
@@ -843,4 +843,18 @@ fn agent_hooks_refuse_hostile_inbox_aliases_for_each_disk_store() {
             );
         }
     }
+}
+
+#[test]
+fn hook_uses_an_explicit_seat_before_its_environment() {
+    let hook = Hook::new("generic");
+    hook.grant_probe("send,read,ack");
+    let output = hook
+        .check_command(Command::new(MALAK), None)
+        .arg("--seat")
+        .arg(&hook.seat)
+        .env("MALAK_SEAT", hook.board.socket.path().join("missing.seat"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }

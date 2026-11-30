@@ -22,7 +22,7 @@ from agent_launch import MALAK_EXE, hook_definitions
 import board_data
 import caller
 import demo_board
-from recipe_board import handover_identity
+from recipe_board import seat_identity
 import recipe_output as out
 from worker_queue import LaunchRecord
 
@@ -78,7 +78,7 @@ class DemoWorker:
 def running_board(board, marker, stopping, proof, *, keep):
     log = board.state / "board.log"
     env = {**os.environ}
-    env.pop("MALAK_HANDOVER", None)
+    env.pop("MALAK_SEAT", None)
     env["MALAK_CALLER_PERMIT"] = proof["permits"]["cleanup"]
     ready = False
     with log.open("xb") as output:
@@ -243,7 +243,7 @@ def run_confirmed_demo(board, names, proof, tool, goal, sandbox, definitions, in
                 if ready:
                     caller.bind_created(board.config, proof["permits"]["cleanup"])
                     mailbox = shlex.join([
-                        "env", "-u", "MALAK_HANDOVER", "malak",
+                        "env", "-u", "MALAK_SEAT", "malak",
                         "--config", str(board.config), "mailbox",
                     ])
                     print(f"Open {out.display(mailbox)} in another terminal to watch the demo.",
@@ -270,11 +270,11 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("MALAK_DEMO_", "MALAK_HOOK_", "MALAK_REPORT_", "MALAK_TASK_"))}
     for key in ("MALAK_PARTICIPANT_ID", "MALAK_RECIPE_CONFIG", "MALAK_RECIPE_HOOK_STATE",
-                "MALAK_RECIPE_NATIVE_HOOK", "MALAK_RECIPE_NATIVE_ONLY", "MALAK_WORKER_HANDOVER",
-                "MALAK_HANDOVER", "MALAK_CALLER_PERMIT", "MALAK_CALLER_PERMITS", "MALAK_CALLER_ACTION",
+                "MALAK_RECIPE_NATIVE_HOOK", "MALAK_RECIPE_NATIVE_ONLY", "MALAK_WORKER_SEAT",
+                "MALAK_SEAT", "MALAK_CALLER_PERMIT", "MALAK_CALLER_PERMITS", "MALAK_CALLER_ACTION",
                 "MALAK_CALLER_RUN", "MALAK_RECIPE_CALLER", "MALAK_OWNER_LAUNCH_TOKEN"):
         env.pop(key, None)
-    lead_env = {**env, "MALAK_HANDOVER": str(state / "lead.handover")}
+    lead_env = {**env, "MALAK_SEAT": str(state / "lead.seat")}
     reader_env = dict(env)
     lead = None
     lead_log = None
@@ -299,7 +299,7 @@ def supervise(board, tool, goal, sandbox, definitions, workspace, interruption, 
             lead_env["TMPDIR"] = env["TMPDIR"]
             reader = enrol_demo_worker(config, state, "owner-reader", readers,
                                        role="owner", reader=True)
-            reader_env["MALAK_HANDOVER"] = str(reader)
+            reader_env["MALAK_SEAT"] = str(reader)
             progress(f"Starting {tool} lead.")
             trust = (adapters.get(tool).session_trust(workspace, definitions, env=env, stopping=stopping)
                      if definitions else [])
@@ -450,8 +450,8 @@ def start_workers(config, workspace, private, names, command, env, permits, work
             with log.open("x") as output:
                 try:
                     progress(f"Starting worker {name}.")
-                    handover = enrol_demo_worker(config, workspace.parent, name, enrolled, role=name)
-                    entry["id"] = handover_identity(handover)[1]
+                    seat = enrol_demo_worker(config, workspace.parent, name, enrolled, role=name)
+                    entry["id"] = seat_identity(seat)[1]
                     if stopping():
                         break
                     argv = [MALAK_EXE, "--config", str(config), "recipe", "worker-start", name,
@@ -460,7 +460,7 @@ def start_workers(config, workspace, private, names, command, env, permits, work
                     process = subprocess.Popen(
                         argv,
                         cwd=workspace, env={**worker_env, "MALAK_DEMO_REPORT_RECORD": str(expected),
-                                            "MALAK_DEMO_HANDOVER": str(handover), **launch["env"]},
+                                            "MALAK_DEMO_SEAT": str(seat), **launch["env"]},
                         stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True,
                     )
                     worker = DemoWorker(process, workspace.parent, entry["id"])
@@ -481,7 +481,7 @@ def enrol_demo_worker(config, state, name, enrolled, *, role, reader=False):
     # The supervisor can finish enrolling even if cancellation arrives before
     # the worker launcher starts. Keep its exact ID before handing off the key.
     private = Path(tempfile.mkdtemp(prefix="worker.", dir=state))
-    handover = private / "handover"
+    seat = private / "seat"
     try:
         caller.use_reader(config, role)
         if reader:
@@ -489,43 +489,43 @@ def enrol_demo_worker(config, state, name, enrolled, *, role, reader=False):
             for channel in ("calls", "questions", "briefs", "rail"):
                 grants.extend(("--grant", f"{channel}:read"))
             result = board_data.malak(
-                "--config", config, "enrol", "--json", "--out", handover,
+                "--config", config, "enrol", "--json", "--out", seat,
                 "--reader-seat", "--session", str(os.getpid()), *grants, name,
                 timeout=BOARD_WAIT)
             participant = json.loads(result.stdout)["id"]
         else:
             participant = board_data.enrol_lead_sender(
-                config, name, handover, "--unbound", timeout=BOARD_WAIT)
+                config, name, seat, "--unbound", timeout=BOARD_WAIT)
     except (board_data.RecipeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        # The board can save the identity before a handover write or an
+        # The board can save the identity before a seat write or an
         # enrolment reply fails. Use evidence specific to this owner call.
-        saved = re.search(r"^  Reason +participant ([a-z0-9]{8,32}) was enrolled but its handover failed:",
+        saved = re.search(r"^  Reason +participant ([a-z0-9]{8,32}) was enrolled but its seat failed:",
                           str(error), re.MULTILINE)
         if saved:
-            enrolled[saved[1]] = handover
-        elif handover.is_file():
-            _, participant, _ = handover_identity(handover)
-            enrolled[participant] = handover
+            enrolled[saved[1]] = seat
+        elif seat.is_file():
+            _, participant, _ = seat_identity(seat)
+            enrolled[participant] = seat
         else:
             private.rmdir()
         raise
-    enrolled[participant] = handover
-    return handover
+    enrolled[participant] = seat
+    return seat
 
 
 def retire_workers(config, enrolled, cleanup_permit, *, reader=False):
     revoked = 0
     problems = []
-    for participant, handover in enrolled.items():
+    for participant, seat in enrolled.items():
         try:
             caller.cleanup(config, cleanup_permit, participant_ids=[participant])
             revoked += 1
         except (board_data.RecipeError, OSError, subprocess.SubprocessError) as error:
             problems.append(("Cleanup", f"Could not revoke worker {participant}. {error}"))
         try:
-            handover.unlink(missing_ok=True)
+            seat.unlink(missing_ok=True)
         except OSError as error:
-            problems.append(("Cleanup", f"Could not remove worker {participant}'s handover. {error}"))
+            problems.append(("Cleanup", f"Could not remove worker {participant}'s seat. {error}"))
     return [("Revoked", f"{revoked} of {len(enrolled)} {'readers' if reader else 'workers'}"), *problems]
 
 
@@ -616,7 +616,7 @@ def record_receipts(config, state, workspace, env, manifest, expected_caller):
             launch = json.loads((state / "launches" / f"{participant}.json").read_text())
             if (launch["id"] != participant or launch["name"] != worker["name"]
                     or launch.get("caller") != expected_caller
-                    or launch["board"] != handover_identity(env["MALAK_HANDOVER"])[2]):
+                    or launch["board"] != seat_identity(env["MALAK_SEAT"])[2]):
                 raise ValueError("the worker has no matching caller launch receipt")
             receipts.append({"number": number, "name": worker["name"], "id": participant,
                              "task": {key: record[key] for key in

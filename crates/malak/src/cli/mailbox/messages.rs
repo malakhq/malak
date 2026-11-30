@@ -101,9 +101,7 @@ impl LivePreviews {
                 .open()
                 .ok_or_else(|| Error::unavailable(LINK_DROPPED))?;
             if id != self.id {
-                return Err(Error::refused(
-                    "mailbox preview handover changed participant",
-                ));
+                return Err(Error::refused("mailbox preview seat changed participant"));
             }
             self.session = Some(session);
         }

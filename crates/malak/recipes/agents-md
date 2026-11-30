@@ -21,9 +21,9 @@ CREATED = b"<!-- malak:created-file -->"
 FILENAMES = tuple(sorted({a.instruction_file for a in adapters.agents() if a.instruction_file}))
 
 
-def project_board(config, handover):
-    socket_folder, participant = board_identity(handover) if handover else (None, None)
-    if config is None and handover:
+def project_board(config, seat):
+    socket_folder, participant = board_identity(seat) if seat else (None, None)
+    if config is None and seat:
         return local_board_label(socket_folder), participant
 
     config = (config or board_config()).absolute()
@@ -31,13 +31,13 @@ def project_board(config, handover):
         with config.open("rb") as source:
             board = tomllib.load(source)["board"]
     except (FileNotFoundError, PermissionError):
-        if handover:
+        if seat:
             raise
         board = {}
     if not isinstance(board, dict):
         raise ValueError(f"expected a [board] table in {config}")
-    if handover and board.get("socket_folder") != str(socket_folder):
-        raise ValueError("MALAK_HANDOVER does not match the selected board's socket folder")
+    if seat and board.get("socket_folder") != str(socket_folder):
+        raise ValueError("MALAK_SEAT does not match the selected board's socket folder")
     return board_name(config), participant
 
 
@@ -45,10 +45,10 @@ def instructions(label, participant, config):
     selector = board_selector(config, label) if config is not None else None
     # Keep the label on one line and inside a Markdown code span.
     label = json.dumps(label).replace("`", "\\u0060")
-    inbox = "Your inbox comes from `MALAK_HANDOVER`."
+    inbox = "Your inbox comes from `MALAK_SEAT`."
     if participant:
         channel = "lead" if participant == "lead" else f"to/{participant}"
-        inbox = f"Your inbox from `MALAK_HANDOVER` is `{channel}`."
+        inbox = f"Your inbox from `MALAK_SEAT` is `{channel}`."
     selection = f"\n- Pass `{selector}` on each board command." if selector else ""
     monitor = "malak" + (f" {selector}" if selector else "") + " mailbox --plain --for lead --next"
     return f"""## Malak
@@ -175,7 +175,7 @@ def main():
         if args.remove:
             install(args.dir, None)
         else:
-            label, participant = project_board(config, os.environ.get("MALAK_HANDOVER"))
+            label, participant = project_board(config, os.environ.get("MALAK_SEAT"))
             install(args.dir, instructions(label, participant, config))
     except (OSError, KeyError, ValueError) as error:
         if out.interactive(sys.stderr):

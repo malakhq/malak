@@ -59,14 +59,14 @@ mod unix {
             Self { root, process }
         }
 
-        fn handover(&self) -> PathBuf {
-            self.root.path().join("st/lead.handover")
+        fn seat(&self) -> PathBuf {
+            self.root.path().join("st/lead.seat")
         }
 
         fn run(&self, args: &[&str]) {
             let status = Command::new(CLI)
                 .args(args)
-                .env("MALAK_HANDOVER", self.handover())
+                .env("MALAK_SEAT", self.seat())
                 .stdout(Stdio::null())
                 .status()
                 .unwrap();
@@ -76,7 +76,7 @@ mod unix {
         fn send(&self, channel: &str, size: usize) {
             let mut child = Command::new(CLI)
                 .args(["send", channel, "-"])
-                .env("MALAK_HANDOVER", self.handover())
+                .env("MALAK_SEAT", self.seat())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .spawn()
@@ -160,7 +160,7 @@ mod unix {
             }
         }
 
-        fn handover(&self) -> HandoverFile {
+        fn seat(&self) -> HandoverFile {
             HandoverFile::new(
                 Binding {
                     version: 1,
@@ -219,7 +219,7 @@ mod unix {
         let listener = Listener::start();
         let client_transport = Arc::new(UnixTransport::default());
         measure("unix/attach", UsageWho::RUSAGE_SELF, || {
-            let handover = listener.handover();
+            let handover = listener.seat();
             let client =
                 LocalClient::participant(client_transport.clone(), handover, None).unwrap();
             black_box(client);
@@ -233,8 +233,7 @@ mod unix {
                 .send(SendRequest::note(&channel, "seed", &vec![b'a'; size]))
                 .unwrap();
             let mut client =
-                LocalClient::participant(client_transport.clone(), listener.handover(), None)
-                    .unwrap();
+                LocalClient::participant(client_transport.clone(), listener.seat(), None).unwrap();
             let mut rid = 0;
             criterion.bench_function(&format!("unix/get/{size}"), |bench| {
                 bench.iter(|| {

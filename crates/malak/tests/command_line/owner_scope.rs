@@ -27,7 +27,7 @@ impl CopiedBoard {
             .arg(&self.config)
             .env("HOME", self.socket.path())
             .args(words)
-            .env_remove("MALAK_HANDOVER");
+            .env_remove("MALAK_SEAT");
         if words.first() == Some(&"recover") {
             owner_actor::command(command, Some(&crate_board_name(&self.config)))
         } else {
@@ -93,8 +93,8 @@ fn owner_commands_refuse_a_copied_owner_credential() {
     let (inbox, _) = source.enrol("alice");
     let id = inbox.strip_prefix("to/").unwrap();
     let copy = CopiedBoard::from(&mut source);
-    let handover = copy.socket.path().join("new.handover");
-    let out = handover.to_str().unwrap();
+    let seat = copy.socket.path().join("new.seat");
+    let out = seat.to_str().unwrap();
     let before = source.status();
 
     for words in [
@@ -120,7 +120,7 @@ fn owner_commands_refuse_a_copied_owner_credential() {
     let after = source.status();
     assert_eq!(after["participants"], before["participants"]);
     assert_eq!(after["channels"], before["channels"]);
-    assert!(!handover.exists());
+    assert!(!seat.exists());
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn a_copied_owner_credential_cannot_supply_an_id_selector() {
         command
             .env("HOME", copy.socket.path())
             .env("MALAK_BOARD_HOME", &inventory)
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .env_remove("XDG_CONFIG_HOME")
             .args(words);
         command
@@ -220,7 +220,9 @@ fn assert_reopens_with_relocated_state(relocate: impl FnOnce(&Path, &Path)) {
 
     assert_ne!(board.status()["run"], previous_run);
     call(&alice, &["send", "lead", "after the move"]);
-    let read = run(&mut board.without_handover(&["read", "lead", "--json"]));
+    let read = run(board
+        .without_seat(&["read", "lead", "--json"])
+        .env("MALAK_SEAT", relocated.path().join("st/lead.seat")));
     let bodies: Vec<_> = messages(&read)
         .into_iter()
         .map(|message| message["body"].clone())

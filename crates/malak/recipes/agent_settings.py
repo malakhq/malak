@@ -1,8 +1,10 @@
 """Merge and remove Malak's entries in native agent settings."""
 
 import base64
+import copy
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -177,6 +179,59 @@ def plan_settings_removal(change):
 MCP_NAME = "malak"
 
 
+def seat_entry(entry):
+    """Rename selectors and their credential paths in a manifest-proven entry."""
+    updated = copy.deepcopy(entry)
+    replacements = {}
+
+    def changed(old, new):
+        if old != new:
+            replacements[old] = new
+        return new
+
+    def path_name(value):
+        path = Path(value)
+        if path.suffix == ".handover":
+            return changed(value, str(path.with_suffix(".seat")))
+        if path.name == "handover":
+            return changed(value, str(path.with_name("seat")))
+        return value
+
+    env = updated.get("env", {})
+    if "MALAK_HANDOVER" in env:
+        if "MALAK_SEAT" in env:
+            raise ValueError("generated configuration has both MALAK_HANDOVER and MALAK_SEAT")
+        env[changed("MALAK_HANDOVER", "MALAK_SEAT")] = env.pop("MALAK_HANDOVER")
+    if isinstance(env.get("MALAK_SEAT"), str):
+        env["MALAK_SEAT"] = path_name(env["MALAK_SEAT"])
+    args = updated.get("args", [])
+    flags = {"--handover": "--seat", "--lead-handover": "--lead-seat",
+             "--seat": "--seat", "--lead-seat": "--lead-seat"}
+    for index, arg in enumerate(args):
+        if arg in flags:
+            args[index] = changed(arg, flags[arg])
+            if index + 1 < len(args):
+                args[index + 1] = path_name(args[index + 1])
+        elif isinstance(arg, str) and "=" in arg:
+            flag, value = arg.split("=", 1)
+            if flag in flags:
+                args[index] = changed(arg, flags[flag] + "=" + path_name(value))
+    return updated, replacements
+
+
+def seat_block(text, table):
+    entry = tomllib.loads(text)[table][MCP_NAME]
+    _, replacements = seat_entry(entry)
+    # Malak renders generated string values with JSON quoting, valid in TOML.
+    def literal(match):
+        value = json.loads(match[0])
+        return json.dumps(replacements[value]) if value in replacements else match[0]
+    updated = re.sub(r'"(?:[^"\\]|\\.)*"', literal, text)
+    if "MALAK_HANDOVER" in replacements:
+        updated = re.sub(r'(?m)(^|[ \t{,.])MALAK_HANDOVER(?=\s*=)', r'\1MALAK_SEAT', updated)
+    return updated
+
+
 class JsonServers:
     """MCP servers kept as an object of entries under one key of a JSON file."""
 
@@ -218,6 +273,22 @@ class JsonServers:
             del doc[self.key]
         return path, original, render_settings(doc, original)
 
+    def seat_upgrade(self, change):
+        entry, _ = seat_entry(change["entry"])
+        if entry == change["entry"]:
+            return None
+        removed = self.removal(change)
+        recovered = removed is None
+        if recovered:
+            removed = self.removal({**change, "entry": entry})
+        if removed is None:
+            return None
+        path, original, baseline = removed
+        doc = parse_object(path, baseline)
+        doc.setdefault(self.key, {})[MCP_NAME] = entry
+        updated = original if recovered else render_settings(doc, original)
+        return path, original, updated, {**change, "entry": entry, "after": encode(updated)}
+
 
 class TomlServers:
     """MCP servers kept as `[table.NAME]` sections of a TOML file, in a marked block."""
@@ -257,6 +328,20 @@ class TomlServers:
         if text.count(change["added"]) != 1:
             return None
         return path, original, text.replace(change["added"], "", 1).encode()
+
+    def seat_upgrade(self, change):
+        added = seat_block(change["added"], self.table)
+        if added == change["added"]:
+            return None
+        removed = self.removal(change)
+        recovered = removed is None
+        if recovered:
+            removed = self.removal({**change, "added": added})
+        if removed is None:
+            return None
+        path, original, _ = removed
+        updated = original if recovered else original.decode().replace(change["added"], added, 1).encode()
+        return path, original, updated, {**change, "added": added, "after": encode(updated)}
 
 
 def parse_object(path, original):

@@ -14,7 +14,7 @@ concurrency:
 jobs:
   check:
     name: check (Linux)
-    runs-on: durative
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,10 @@ jobs:
           toolchain: 1.99.0
           components: rustfmt, clippy
       - name: Check
-        run: scripts/check
+        # Same private file-creation default as the maintainers' machines.
+        run: |
+          umask 077
+          scripts/check
       - name: Board-only size budget
         run: scripts/board-size
       - name: Board and examples without Python

@@ -120,11 +120,11 @@ def arguments():
     return args
 
 
-def issue(config, name, pid, handover, grants, current=None):
+def issue(config, name, pid, seat, grants, current=None):
     options = [word for grant in grants for word in ("--grant", grant)]
     operation, target = ("reissue", current) if current else ("enrol", name)
     result = board.malak("--config", config, operation, target, "--session", str(pid),
-                         "--out", handover, "--json", *options)
+                         "--out", seat, "--json", *options)
     return json.loads(result.stdout)["id"]
 
 
@@ -146,10 +146,10 @@ def adopt_worker(connection, name, pid, grants, caller_info=None):
                 raise board.RecipeError(f"{name!r} still has an active session; end or release it before adoption reissue")
 
         private = Path(tempfile.mkdtemp(prefix="adopt.", dir=state))
-        handover = private / "handover"
+        seat = private / "seat"
         participant = None
         try:
-            participant = issue(config, name, pid, handover, ["lead:send", *grants], current)
+            participant = issue(config, name, pid, seat, ["lead:send", *grants], current)
             if current is not None and participant != current:
                 raise board.RecipeError(f"re-issue returned a different participant ID for {name!r}")
             prepare_worker_access(config, name, participant, grants)
@@ -166,19 +166,19 @@ def adopt_worker(connection, name, pid, grants, caller_info=None):
             # Only retire a newly enrolled participant when setup fails.
             if participant is not None and participant != current:
                 board.malak("--config", config, "revoke", participant, check=False)
-            handover.unlink(missing_ok=True)
+            seat.unlink(missing_ok=True)
             private.rmdir()
             raise
-    return handover, inbox
+    return seat, inbox
 
 
-def bootstrap(selector, name, handover, inbox):
+def bootstrap(selector, name, seat, inbox):
     cli = f"malak {selector}"
     restart = f"{cli} recipe adopt {shlex.quote(name)}"
     return f"""Paste this block into the chosen agent chat.
 
-Use this handover path in each shell command for this session:
-export MALAK_HANDOVER={shlex.quote(str(handover))}
+Use this seat path in each shell command for this session:
+export MALAK_SEAT={shlex.quote(str(seat))}
 
 Read and acknowledge your inbox:
 {cli} read --ack {shlex.quote(inbox)}
@@ -202,11 +202,11 @@ def main():
     selector = board_selector(config, board_name(config))
     with config.open("rb") as source:
         connection = QueueBoard(config, board.board_state(source).absolute())
-    if proof["authority"] == "bound lead" and (handover := os.environ.get("MALAK_HANDOVER")):
-        board.check_board(config, handover)
+    if proof["authority"] == "bound lead" and (seat := os.environ.get("MALAK_SEAT")):
+        board.check_board(config, seat)
     pid = args.session if args.session is not None else select_session()
-    handover, inbox = adopt_worker(connection, args.name, pid, args.grant,proof["caller"])
-    print(bootstrap(selector, args.name, handover, inbox), end="")
+    seat, inbox = adopt_worker(connection, args.name, pid, args.grant,proof["caller"])
+    print(bootstrap(selector, args.name, seat, inbox), end="")
 
 
 if __name__ == "__main__":

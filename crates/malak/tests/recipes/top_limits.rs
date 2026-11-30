@@ -29,7 +29,7 @@ fn the_roster_records_each_boards_pinned_public_key_as_its_id() {
     let roster: Value =
         serde_json::from_slice(&fs::read(top.state.join("org/roster.json")).unwrap()).unwrap();
     let pin = |board: &Fixture| {
-        malak_core::HandoverFile::read(board.state.join("lead.handover"))
+        malak_core::HandoverFile::read(board.state.join("lead.seat"))
             .unwrap()
             .board_key()
             .iter()
@@ -111,7 +111,7 @@ fn a_finished_lead_cannot_reactivate_past_the_roster_lead_limit() {
         &ended.0.id().to_string(),
         "--out",
     ]);
-    bind.arg(b.state.join("lead.handover"));
+    bind.arg(b.state.join("lead.seat"));
     run(bind);
     ended.0.kill().unwrap();
     ended.0.wait().unwrap();
@@ -122,7 +122,7 @@ fn a_finished_lead_cannot_reactivate_past_the_roster_lead_limit() {
         &std::process::id().to_string(),
         "--out",
     ]);
-    rekey.arg(b.state.join("lead.handover"));
+    rekey.arg(b.state.join("lead.seat"));
     let refused = output(rekey);
     assert!(
         !refused.status.success(),

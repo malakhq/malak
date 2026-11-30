@@ -21,7 +21,7 @@ class AgentsMcpTests(unittest.TestCase):
             (self.home / folder).mkdir(parents=True)
         self.env = {**os.environ, "HOME": str(self.home), "TMPDIR": str(self.temp),
                     "MALAK_RECIPE_EXE": EXE, "PYTHONDONTWRITEBYTECODE": "1"}
-        for variable in ("MALAK_HANDOVER", "MALAK_RECIPE_CONFIG", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        for variable in ("MALAK_SEAT", "MALAK_RECIPE_CONFIG", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
             self.env.pop(variable, None)
         self.claude = self.home / ".claude.json"
         self.codex = self.home / ".codex/config.toml"
@@ -139,6 +139,89 @@ class AgentsMcpTests(unittest.TestCase):
         self.agents()
 
         self.assertIn("malak", json.loads((elsewhere / ".claude.json").read_text())["mcpServers"])
+
+
+class SeatUpgradeTests(unittest.TestCase):
+    setUp = AgentsMcpTests.setUp
+    agents = AgentsMcpTests.agents
+    write = AgentsMcpTests.write
+    entry = AgentsMcpTests.entry
+
+    def old_managed(self, seat_path="/private/lead.handover"):
+        self.write(self.claude, '{}')
+        self.write(self.codex, 'model = "kept"\n')
+        self.agents()
+        manifest = self.home / '.malak/agents.json'
+        state = json.loads(manifest.read_text())
+        for change in state['mcp']:
+            path = Path(change['path'])
+            if 'entry' in change:
+                entry = {**change['entry'], 'env': {'MALAK_HANDOVER': seat_path}}
+                doc = json.loads(path.read_text())
+                doc['mcpServers']['malak'] = entry
+                self.write(path, json.dumps(doc))
+                change['entry'] = entry
+            else:
+                old = change['added'].replace('args = ["mcp"]', 'args = ["mcp", "--handover", ' + json.dumps(seat_path) + ']')
+                self.write(path, path.read_text().replace(change['added'], old))
+                change['added'] = old
+        manifest.write_text(json.dumps(state))
+
+    def test_refresh_renames_tracked_claude_seat_configuration(self):
+        self.old_managed()
+        self.agents('--upgrade-refresh')
+        self.assertEqual(self.entry()['env'], {'MALAK_SEAT': '/private/lead.seat'})
+
+    def test_refresh_renames_tracked_codex_seat_configuration(self):
+        self.old_managed()
+        self.agents('--upgrade-refresh')
+        doc = tomllib.loads(self.codex.read_text())
+        self.assertEqual(doc['mcp_servers']['malak']['args'], ['mcp', '--seat', '/private/lead.seat'])
+        self.assertEqual(doc['model'], 'kept')
+
+    def test_refresh_keeps_an_edited_claude_entry(self):
+        self.old_managed()
+        doc = json.loads(self.claude.read_text())
+        doc['mcpServers']['malak']['command'] = '/mine/malak'
+        self.write(self.claude, json.dumps(doc))
+        before = self.claude.read_bytes()
+        self.agents('--upgrade-refresh')
+        self.assertEqual(self.claude.read_bytes(), before)
+
+    def test_a_second_refresh_does_not_rewrite_seat_configuration(self):
+        self.old_managed()
+        self.agents('--upgrade-refresh')
+        paths = [self.claude, self.codex, self.home / '.malak/agents.json']
+        before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+        self.agents('--upgrade-refresh')
+        self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in paths], before)
+
+    def test_refresh_keeps_an_edited_codex_block(self):
+        self.old_managed()
+        self.write(self.codex, self.codex.read_text().replace('"--handover"', '"--mine"'))
+        before = self.codex.read_bytes()
+        self.agents('--upgrade-refresh')
+        self.assertEqual(self.codex.read_bytes(), before)
+
+    def test_refresh_recovers_after_configuration_write_before_manifest_save(self):
+        self.old_managed()
+        manifest = self.home / '.malak/agents.json'
+        old_manifest = manifest.read_bytes()
+        self.agents('--upgrade-refresh')
+        paths = [self.claude, self.codex]
+        before = [(p.read_bytes(), p.stat().st_mtime_ns) for p in paths]
+        manifest.write_bytes(old_manifest)
+        self.agents('--upgrade-refresh')
+        self.assertEqual([(p.read_bytes(), p.stat().st_mtime_ns) for p in paths], before)
+        tracked = json.loads(manifest.read_text())['mcp']
+        self.assertTrue(all('MALAK_HANDOVER' not in json.dumps(change.get('entry', {})) for change in tracked))
+
+    def test_refresh_preserves_directory_and_stem_words_in_credential_paths(self):
+        self.old_managed('/private/.handover-cache/MALAK_HANDOVER.handover')
+        self.agents('--upgrade-refresh')
+        expected = '/private/.handover-cache/MALAK_HANDOVER.seat'
+        self.assertEqual(self.entry()['env']['MALAK_SEAT'], expected)
+        self.assertEqual(tomllib.loads(self.codex.read_text())['mcp_servers']['malak']['args'][-1], expected)
 
 
 if __name__ == "__main__":

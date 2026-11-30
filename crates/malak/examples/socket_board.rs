@@ -4,7 +4,7 @@
 //! `cargo run -p malak --example socket_board --no-default-features --features unix,markdown,key -- FOLDER`.
 //!
 //! The board keeps its state in `FOLDER`, listens on three sockets there, and
-//! writes the lead's credentials to `FOLDER/state/lead.handover`. It runs until interrupted. `FOLDER` must sit in a
+//! writes the lead's credentials to `FOLDER/state/lead.seat`. It runs until interrupted. `FOLDER` must sit in a
 //! directory that only you can write, with no symbolic link in its path.
 
 use malak::Error;
@@ -31,7 +31,7 @@ fn main() -> Result<(), Error> {
             owner_address: address("owner"),
             lead_address: address("lead.sock"),
             general_address: address("general"),
-            lead_handover: folder.join("state/lead.handover"),
+            lead_handover: folder.join("state/lead.seat"),
             mechanism_name: "key".into(),
         },
         Arc::new(Key),
@@ -48,7 +48,7 @@ fn main() -> Result<(), Error> {
     server.ready();
     println!(
         "serving; lead credentials are in {}",
-        folder.join("state/lead.handover").display()
+        folder.join("state/lead.seat").display()
     );
     server.run()
 }

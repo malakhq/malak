@@ -124,7 +124,7 @@ fn foreign_reads_use_only_the_callers_recorded_reader_seat() {
     assert!(wrong.stdout.is_empty());
     let sub = a.enrol("sub", &["lead:get"]);
     let mut command = foreign(&["get", "lead", &position]);
-    command.env("MALAK_HANDOVER", sub);
+    command.env("MALAK_SEAT", sub);
     assert!(!command.output().unwrap().status.success());
 }
 
@@ -201,7 +201,7 @@ fn org_read_seat_refuses_cross_board_send() {
         .find(|s| s["board"] == "second")
         .unwrap();
     let output = participant_command(
-        Path::new(seat["handover"].as_str().unwrap()),
+        Path::new(seat["seat"].as_str().unwrap()),
         &["send", "lead", "cannot order you"],
     )
     .output()
@@ -486,7 +486,7 @@ fn a_sub_cannot_open_private_retention_or_change_rail_history() {
 fn lead_retention_command(target: &Fixture, home: &Fixture, key: &Path) -> Command {
     let mut command = target.owner(&["recipe", "__org-trim", "--all"]);
     home.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", key);
+    command.env("MALAK_SEAT", key);
     command
 }
 
@@ -666,7 +666,7 @@ pub(super) fn bind_top_fixture(board: &Fixture) {
         &process["pid"].to_string(),
         "--out",
     ]);
-    rekey.arg(board.state.join("lead.handover"));
+    rekey.arg(board.state.join("lead.seat"));
     run(rekey);
     run(board.owner(&["channel", "create", "selftest/lead"]));
     board.lead(&["send", "selftest/lead", "Explicit top fixture session"]);
@@ -702,8 +702,8 @@ fn lifecycle_sync_call_cost_does_not_grow_with_retained_history() {
         let mut value: Value = serde_json::from_slice(&fs::read(&roster).unwrap()).unwrap();
         value["top_lead"] = json!({"name":"test top", "fingerprint":participant(&board.status(), "lead")["fingerprint"]});
         fs::write(roster, serde_json::to_vec(&value).unwrap()).unwrap();
-        retained::seed(&board.state.join("lead.handover"), "lead", history / 2);
-        retained::seed(&board.state.join("lead.handover"), "rail", history / 2);
+        retained::seed(&board.state.join("lead.seat"), "lead", history / 2);
+        retained::seed(&board.state.join("lead.seat"), "rail", history / 2);
         let tick = || {
             let mut command = board.owner(&["send", "selftest/lead", "sync tick"]);
             board.recipe_environment(&mut command);
@@ -728,7 +728,7 @@ fn lifecycle_sync_call_cost_does_not_grow_with_retained_history() {
                 break;
             }
         }
-        let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+        let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
         tick();
         // Exclude the requested SEND, leaving only automatic lifecycle sync.
         let calls = counter.calls() - 1;

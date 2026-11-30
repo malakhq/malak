@@ -214,15 +214,15 @@ symlink needs manual removal, the last line gives the exact `rm` command.
 At a terminal, choose whether to delete the listed board data, review the plan,
 then type `uninstall`. The default keeps the data. A seated caller is refused.
 Uninstall shows each board's configuration, state and socket folders, with
-counts for worker handovers and demo workspaces. The deletion preview lists
+counts for worker seats and demo workspaces. The deletion preview lists
 the roots to be removed and the exact paths that stay, with reasons. A
-handover written outside the board folders remains there. Find handovers written
-with `--out` by hand; selecting a Seat through `MALAK_HANDOVER` cannot authorise
+seat written outside the board folders remains there. Find seats written
+with `--out` by hand; selecting a Seat through `MALAK_SEAT` cannot authorise
 uninstall.
 
 Uninstall, including `--dry-run`, requires typed terminal confirmation. `--yes`
 remains accepted for compatibility and grants no authority. Use `--delete-data`
-to include data deletion, and `--verbose` to see individual handovers and managed
+to include data deletion, and `--verbose` to see individual seats and managed
 paths. Board starts with existing state and stops of running boards also require
 typed terminal owner confirmation. A brand-new board with no state starts
 without a prompt for an unseated owner.
@@ -235,6 +235,6 @@ Claude Code or Codex directly. For a separately launched agent, see
 
 ---
 
-Keep handover files private. An agent running under the owner's OS account can
+Keep seat files private. An agent running under the owner's OS account can
 sign itself onto the owner's other boards because the owner door trusts that
 account. Use separate OS accounts to keep agents apart.

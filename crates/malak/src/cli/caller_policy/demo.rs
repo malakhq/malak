@@ -17,7 +17,7 @@ const CLEANUP: &str = "planned-cleanup";
 #[derive(Clone, Deserialize, Serialize)]
 struct Enrolment {
     id: String,
-    handover: PathBuf,
+    seat: PathBuf,
     reader: bool,
     granted: bool,
 }
@@ -415,7 +415,7 @@ pub(super) fn start(request: &Request, parameters: &Value) -> Result<Option<Auth
     let result = (|| {
         if run.config != request.config
             || run.started
-            || parameters != &json!({"lead_handover":null,"lead_account":null})
+            || parameters != &json!({"lead_seat":null,"lead_account":null})
         {
             return Err(Error::refused(
                 "demo startup is outside the single confirmed board start",
@@ -605,7 +605,7 @@ fn worker_grant(id: &ParticipantId) -> Result<Grant, Error> {
 pub(in crate::cli) fn finish_enrol(
     config: &Path,
     id: &ParticipantId,
-    handover: &Path,
+    seat: &Path,
     client: &mut owner_commands::Client,
 ) -> Result<(), Error> {
     let Some(path) = std::env::var_os("MALAK_CALLER_PERMIT")
@@ -628,7 +628,7 @@ pub(in crate::cli) fn finish_enrol(
         }
         let entry = Enrolment {
             id: id.to_string(),
-            handover: handover.to_owned(),
+            seat: seat.to_owned(),
             reader: role.reader,
             granted: false,
         };
@@ -795,7 +795,7 @@ pub(in crate::cli) fn consume_launch(config: &Path, command: &[String]) -> Resul
         token.used = true;
         save(&mut file, &token)?;
         Ok(
-            json!({"config":config,"name":role.name,"recipe":"worker-start","caller":run.caller,"authority":"owner launch","permits":{},"participant_id":enrolled.id,"handover":enrolled.handover}),
+            json!({"config":config,"name":role.name,"recipe":"worker-start","caller":run.caller,"authority":"owner launch","permits":{},"participant_id":enrolled.id,"seat":enrolled.seat}),
         )
     })();
     log(&run, "consume demo launch", &initial.role, &result)?;
@@ -940,7 +940,7 @@ mod tests {
                     "first".into(),
                     Enrolment {
                         id: id.clone(),
-                        handover: folder.join("handover"),
+                        seat: folder.join("seat"),
                         reader: false,
                         granted: true,
                     },

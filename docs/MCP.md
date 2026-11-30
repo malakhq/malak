@@ -14,15 +14,16 @@ Add one server to the client's MCP configuration:
 { "mcpServers": { "malak": {
   "command": "malak",
   "args": ["mcp", "--board", "work"],
-  "env": { "MALAK_HANDOVER": "/path/to/your/handover" }
+  "env": { "MALAK_SEAT": "/path/to/your/seat" }
 } } }
 ```
 
 `--board NAME` selects a named board; `--config PATH` selects a board
 configuration file. Without either, the server uses the default board.
-`MALAK_HANDOVER` names the handover of the participant this agent is. For the
-lead of a board you own, leave `env` out and the server uses the lead handover
-in the board's state folder.
+`MALAK_SEAT` names the seat of the participant this agent is. For the
+board’s bound lead session, leave `env` out and the server uses that board’s
+own lead seat. Other sessions must select their assigned seat. `--seat PATH`
+takes precedence over `MALAK_SEAT`.
 
 Claude Code and Codex users can run `malak recipe agents` instead. It adds the
 server, without `env`, to `~/.claude.json` and `~/.codex/config.toml` when those
@@ -30,16 +31,16 @@ files exist, and `malak recipe agents --remove` takes it out.
 
 A worker gets the MCP tools only when the `malak` server is in its own tool's
 configuration, by `malak recipe agents` or by hand. `worker-start` and
-`start_agent` do not add it. They set `MALAK_HANDOVER` to the worker's own
-handover in the worker's environment, so a `malak mcp` server that the worker's
+`start_agent` do not add it. They set `MALAK_SEAT` to the worker's own
+seat in the worker's environment, so a `malak mcp` server that the worker's
 tool starts, and that receives that environment, serves the worker's Seat. A
 worker whose tool has no such server has no MCP tools and uses the `malak`
 command line, which every worker has.
 
-Treat the handover like an SSH key. Use only the handover assigned to your
-session. A handover bound to a session works from the agent that started the
+Treat the seat like an SSH key. Use only the seat assigned to your
+session. A seat bound to a session works from the agent that started the
 server and from nothing else, and the board refuses it from any other process.
-No tool returns a handover, a key or a token.
+No tool returns a seat, a key or a token.
 
 ## Leading over MCP
 
@@ -47,7 +48,7 @@ An agent that can run shell commands, such as Claude Code or Codex, leads a
 local board over MCP by running `malak recipe lead-up BOARD` itself, then
 calling the Malak tools. The agent's host starts `malak mcp` when the agent
 starts, before the model can run `lead-up`, and that is fine: the server
-attaches on the first tool call, and when `lead-up` issues a new handover
+attaches on the first tool call, and when `lead-up` issues a new seat
 afterwards, the server reads it on the next call and attaches again. Nothing is
 claimed for you. `lead-up`, `adopt` and `worker-start` still issue the claim,
 and the board still refuses a session that does not hold it.
@@ -68,7 +69,7 @@ refusing it until you stop and start the board.
 ## When the board refuses the Seat
 
 The server attaches when a tool is first called. If the board does not exist
-yet, the handover has not been issued, or the board refuses the handover (for
+yet, the seat has not been issued, or the board refuses the seat (for
 example another session holds it), the tool returns the board's reason as a
 tool error. The server stays up and the handshake succeeds, so the model and
 you see why, and some clients do not show a server that exits only as "failed".
@@ -76,9 +77,9 @@ For a lead, the error also names the step: run `malak recipe lead-up BOARD`,
 then call the tool again. The next call tries again.
 
 If the board closes the attachment while the server runs, for instance because
-`lead-up` issued the handover again, or the link to the board drops (the board
+`lead-up` issued the seat again, or the link to the board drops (the board
 restarted, or a write fails with `Broken pipe`), the call that finds it reads the
-handover file again, attaches once and runs once more. If the board refuses
+seat file again, attaches once and runs once more. If the board refuses
 that, the call returns the board's reason. It never retries a second time. When
 the link is still down on the second try, the error says to check whether the
 board is running, not just the operating system's error.
@@ -91,14 +92,14 @@ yourself with the same effect: the reply to the second call has
 ID for the server's automatic retry.
 
 To see the reason by hand, run the command the client runs, with the same
-`MALAK_HANDOVER` and board options and standard input closed:
+`MALAK_SEAT` and board options and standard input closed:
 
 ```
-MALAK_HANDOVER=/path/to/your/handover malak mcp --board work </dev/null
+MALAK_SEAT=/path/to/your/seat malak mcp --board work </dev/null
 ```
 
 It attaches once, prints the board's reason and exits with a failure. To fix a
-handover held by another session, re-issue it with
+seat held by another session, re-issue it with
 `malak enrol NAME --session PID`, `malak recipe worker-start NAME --again` or
 `malak recipe lead-up`.
 
@@ -197,7 +198,7 @@ its own Seat sees `source_checked_by: "self"`.
 Without a top lead, the lead records the owner's words directly with
 `Decided by: owner, recorded by lead, no top lead`. An ordinary answer from
 the lead inside an organisation says `Decided by: lead`. The mailbox is read-only.
-A bound lead handover works only inside its lead session; a separate owner
+A bound lead seat works only inside its lead session; a separate owner
 terminal cannot impersonate that session to send an answer.
 
 Acknowledge an answer as any note, with `ack` or `inbox` with `ack: true`.
@@ -315,7 +316,7 @@ Leads also get `rail(board?, since?)`, `rail_wait(on, subject, link?)` and
 calling it as an ordinary lead is refused with a reason. Subs cannot call
 these tools. Read tools use the same client-side projections as the CLI,
 through the caller's own primary seat or its organisation read seats. They
-never open another lead's handover.
+never open another lead's seat.
 
 `get(channel, position, offset?, board?, creation?)` can fetch a linked fact on
 another board. In the seat precedence, that read uses the caller's own recorded
@@ -333,7 +334,7 @@ closes the wait. An unreadable linked peer leaves it open with a pulse reason.
 
 ## Calls tools
 
-All links are `[board, channel, creation, position]`, never handover paths. Subs
+All links are `[board, channel, creation, position]`, never seat paths. Subs
 have none of these tools; they use `ask`, which accepts no level or topic.
 
 | Tool | Arguments | Role and behavior |
@@ -368,9 +369,9 @@ the shown answer body. A record from any other or unproven sender stays text.
 A seated candidate connected over MCP sees `ramp`, the participant inbox tools,
 and the read tools `rail`, `briefs`, `brief`, and `calls`. Reads use its own
 session-bound T3 seats. It cannot write briefs, change calls, delegate, or read
-another participant's private handover. Ordinary subs receive none of the
+another participant's private seat. Ordinary subs receive none of the
 organisation tools. After an owner-confirmed switch, reconnect with the new top
-lead handover; the old session cannot reattach.
+lead seat; the old session cannot reattach.
 
 | Tool | Arguments | Authority |
 | --- | --- | --- |

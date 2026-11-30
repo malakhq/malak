@@ -9,6 +9,9 @@ pub(in crate::cli) fn error(operation: &str, reason: &str, next: &str) {
 }
 
 pub(in crate::cli) fn operation_error(operation: &str, reason: &str, next: &str, legacy: bool) {
+    // Core credential types retain their API spelling; the CLI calls the file a seat.
+    let renamed = seat_reason(reason);
+    let reason = renamed.as_str();
     let mut detail = [("Reason", reason), ("Next", next)];
     if let Some((reason, hint)) = existing_next_step(reason) {
         detail = [("Reason", reason), ("Next", hint)];
@@ -22,6 +25,29 @@ pub(in crate::cli) fn operation_error(operation: &str, reason: &str, next: &str,
     }
 }
 
+/// Translate core credential diagnostics without changing filenames or message text.
+pub(in crate::cli) fn seat_reason(reason: &str) -> String {
+    for phrase in [
+        "invalid local handover",
+        "invalid handover file",
+        "invalid handover account",
+        "handover name must be UTF-8",
+        "handover file already exists",
+        "handover used from another session",
+    ] {
+        if reason == phrase {
+            return reason.replace("handover", "seat");
+        }
+    }
+    if let Some(detail) = reason.strip_prefix("handover file: ") {
+        return format!("seat file: {detail}");
+    }
+    if reason.starts_with("the board closed the attachment.") {
+        return reason.replace("this handover is", "this seat is");
+    }
+    reason.to_owned()
+}
+
 fn existing_next_step(reason: &str) -> Option<(&str, &'static str)> {
     let hints = [
         (START_HINT, "Run malak board start to start the board."),
@@ -30,8 +56,8 @@ fn existing_next_step(reason: &str) -> Option<(&str, &'static str)> {
             "Check that --config names an existing configuration file.",
         ),
         (
-            "check that MALAK_HANDOVER names your handover file",
-            "Check that MALAK_HANDOVER names your handover file.",
+            "check that MALAK_SEAT names your seat file",
+            "Check that MALAK_SEAT names your seat file.",
         ),
         (
             "check with malak board status",

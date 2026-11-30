@@ -126,7 +126,7 @@ impl Fixture {
             .env_remove("CODEX_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")
             .env("XDG_CONFIG_HOME", self.home.path().join(".malak"))
-            .env("MALAK_HANDOVER", self.state.join("lead.handover"));
+            .env("MALAK_SEAT", self.state.join("lead.seat"));
     }
 
     fn owner(&self, words: &[&str]) -> Command {
@@ -136,7 +136,7 @@ impl Fixture {
             .arg(&self.config)
             .env("HOME", self.home.path())
             .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .args(words);
         if matches!(words.first(), Some(&"enrol" | &"rekey" | &"board")) {
             owner_actor::command(command, Some(&recipe_board_name(self)))
@@ -150,21 +150,18 @@ impl Fixture {
     }
 
     fn lead(&self, words: &[&str]) -> String {
-        run(participant_command(
-            &self.state.join("lead.handover"),
-            words,
-        ))
+        run(participant_command(&self.state.join("lead.seat"), words))
     }
 
     fn enrol(&self, name: &str, grants: &[&str]) -> PathBuf {
-        let handover = self.home.path().join(name);
+        let seat = self.home.path().join(name);
         let mut command = self.owner(&["enrol", name, "--out"]);
-        command.arg(&handover);
+        command.arg(&seat);
         for grant in grants {
             command.args(["--grant", grant]);
         }
         run(command);
-        handover
+        seat
     }
 
     fn configure(&self, settings: &str) {
@@ -207,7 +204,7 @@ impl Fixture {
             &process["pid"].to_string(),
             "--out",
         ]);
-        rekey.arg(self.state.join("lead.handover"));
+        rekey.arg(self.state.join("lead.seat"));
         run(rekey);
         run(self.owner(&["channel", "create", "selftest/lead"]));
         self.lead(&[
@@ -375,17 +372,17 @@ fn run(command: Command) -> String {
 fn own_terminal_output(mut command: Command, confirmation: &str) -> Output {
     let (mut input, terminal) = terminal::terminal_pair(32, 180);
     writeln!(input, "{confirmation}").unwrap();
-    command.env_remove("MALAK_HANDOVER").stdin(terminal);
+    command.env_remove("MALAK_SEAT").stdin(terminal);
     let result = output(command);
     drop(input);
     result
 }
 
-fn participant_command(handover: &Path, words: &[&str]) -> Command {
+fn participant_command(seat: &Path, words: &[&str]) -> Command {
     let mut command = Command::new(MALAK);
     command
         .args(words)
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CODEX_SESSION_ID")
         .env_remove("CODEX_THREAD_ID");
@@ -521,7 +518,7 @@ fn every_shipped_recipe_has_help_before_board_lookup() {
 fn agents_md_creates_matching_instruction_files_in_the_current_project() {
     let board = Fixture::new();
     let mut recipe = board.recipe("agents-md");
-    recipe.env_remove("MALAK_HANDOVER");
+    recipe.env_remove("MALAK_SEAT");
     run(recipe);
 
     let agents = fs::read_to_string(board.home.path().join("AGENTS.md")).unwrap();
@@ -546,7 +543,7 @@ fn agents_md_creates_matching_instruction_files_in_the_current_project() {
 fn agents_md_names_the_lead_monitor() {
     let board = Fixture::new();
     let mut recipe = board.recipe("agents-md");
-    recipe.env_remove("MALAK_HANDOVER");
+    recipe.env_remove("MALAK_SEAT");
     run(recipe);
 
     let agents = fs::read_to_string(board.home.path().join("AGENTS.md")).unwrap();
@@ -560,7 +557,7 @@ fn agents_md_does_not_rewrite_an_identical_block() {
     let board = Fixture::new();
     let recipe = || {
         let mut command = board.recipe("agents-md");
-        command.env_remove("MALAK_HANDOVER");
+        command.env_remove("MALAK_SEAT");
         command
     };
     run(recipe());
@@ -596,7 +593,7 @@ fn agents_md_updates_a_managed_block_and_preserves_existing_bytes() {
     fs::write(&claude, existing_claude).unwrap();
     let mut recipe = board.recipe("agents-md");
     recipe
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .arg("--dir")
         .arg(&project)
         .arg("--config")
@@ -625,7 +622,7 @@ fn agents_md_restores_original_bytes_after_prepend_and_remove() {
     fs::write(&agents, front_matter).unwrap();
     fs::write(&claude, existing_claude).unwrap();
     let mut recipe = board.recipe("agents-md");
-    recipe.env_remove("MALAK_HANDOVER");
+    recipe.env_remove("MALAK_SEAT");
 
     run(recipe);
 
@@ -653,7 +650,7 @@ fn agents_md_remove_deletes_a_created_file_and_preserves_an_original_empty_file(
     let claude = board.home.path().join("CLAUDE.md");
     fs::write(&claude, b"").unwrap();
     let mut install = board.recipe("agents-md");
-    install.env_remove("MALAK_HANDOVER");
+    install.env_remove("MALAK_SEAT");
     run(install);
 
     let mut remove = board.recipe("agents-md");
@@ -668,19 +665,17 @@ fn agents_md_remove_deletes_a_created_file_and_preserves_an_original_empty_file(
 fn agents_md_names_the_inbox_from_the_selected_boards_handover() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("alice", &["lead:send"]);
+    let seat = board.enrol("alice", &["lead:send"]);
     let id = board.worker_id();
     let mut recipe = board.recipe("agents-md");
-    recipe
-        .args(["--board", BOARD])
-        .env("MALAK_HANDOVER", &handover);
+    recipe.args(["--board", BOARD]).env("MALAK_SEAT", &seat);
 
     run(recipe);
 
     for file in ["AGENTS.md", "CLAUDE.md"] {
         let contents = fs::read_to_string(board.home.path().join(file)).unwrap();
-        assert!(contents.contains(&format!("Your inbox from `MALAK_HANDOVER` is `to/{id}`.")));
-        assert!(!contents.contains(handover.to_str().unwrap()));
+        assert!(contents.contains(&format!("Your inbox from `MALAK_SEAT` is `to/{id}`.")));
+        assert!(!contents.contains(seat.to_str().unwrap()));
     }
 }
 
@@ -697,7 +692,7 @@ fn agents_md_uses_a_handover_without_a_board_config() {
     stdout(result);
     let contents = fs::read_to_string(board.home.path().join("AGENTS.md")).unwrap();
     assert!(contents.contains("Board `\"~/d\"`."));
-    assert!(contents.contains("Your inbox from `MALAK_HANDOVER` is `lead`."));
+    assert!(contents.contains("Your inbox from `MALAK_SEAT` is `lead`."));
 }
 
 #[test]
@@ -722,7 +717,7 @@ fn agents_md_refuses_incomplete_markers_before_replacing_either_file() {
     let claude = board.home.path().join("CLAUDE.md");
     fs::write(&claude, MALAK_BLOCK_START).unwrap();
     let mut recipe = board.recipe("agents-md");
-    recipe.env_remove("MALAK_HANDOVER");
+    recipe.env_remove("MALAK_SEAT");
 
     let result = output(recipe);
 
@@ -762,7 +757,7 @@ fn a_renamed_cli_runs_its_recipe_with_the_same_executable() {
         .args(["recipe", "lead-up", "--config"])
         .arg(&board.config);
 
-    assert!(run(owner_actor::command(command, Some(BOARD))).starts_with("export MALAK_HANDOVER="));
+    assert!(run(owner_actor::command(command, Some(BOARD))).starts_with("export MALAK_SEAT="));
 }
 
 #[test]
@@ -805,19 +800,19 @@ fn demo_refuses_a_held_lead_seat_before_creating_a_board() {
 fn demo_refuses_a_held_sub_seat_before_creating_a_board() {
     let board = Fixture::new();
     board.start();
-    let handover = demo_sub(&board);
+    let seat = demo_sub(&board);
     let mut demo = demo_policy_command(&board);
-    demo.env("MALAK_HANDOVER", handover);
+    demo.env("MALAK_SEAT", seat);
 
     assert_demo_policy_refusal(&board, output(demo), "sub Seat");
 }
 
 fn demo_sub(board: &Fixture) -> PathBuf {
-    let handover = board.home.path().join("demo-caller");
+    let seat = board.home.path().join("demo-caller");
     let mut enrol = board.owner(&["enrol", "demo-caller", "--out"]);
-    enrol.arg(&handover);
+    enrol.arg(&seat);
     run(owner_actor::command(enrol, Some(BOARD)));
-    handover
+    seat
 }
 
 fn demo_policy_command(board: &Fixture) -> Command {
@@ -923,7 +918,7 @@ fn demo_shows_terminal_progress_while_the_lead_is_writing_briefs() {
     let name = board_folder.file_name().unwrap().to_string_lossy();
     let mut expected = format!(
         "The demo runs on its own board, {name}.\n\
-         Open env -u MALAK_HANDOVER malak --config {} mailbox in another terminal to watch the demo.\n\
+         Open env -u MALAK_SEAT malak --config {} mailbox in another terminal to watch the demo.\n\
          Starting claude lead.\n\
          Waiting for 5 briefs.\n",
         board_folder.join("board.toml").display()
@@ -1100,8 +1095,8 @@ fn demo_does_not_touch_the_existing_bound_board() {
             .as_str()
             .is_some_and(|id| id.starts_with("malak:claim-lead-") && id.ends_with("-accepted"))
     }));
-    let handover = board.state.join("lead.handover");
-    let before = fs::read(&handover).unwrap();
+    let seat = board.state.join("lead.seat");
+    let before = fs::read(&seat).unwrap();
     let status = board.status();
     let claim = &participant(&status, "lead")["claim"];
     assert_eq!(claim["state"], "bound");
@@ -1113,7 +1108,7 @@ fn demo_does_not_touch_the_existing_bound_board() {
     assert_eq!(&participant(&current, "lead")["claim"], claim);
     assert_eq!(current["participants"], status["participants"]);
     assert_eq!(current["channels"], status["channels"]);
-    assert_eq!(fs::read(handover).unwrap(), before);
+    assert_eq!(fs::read(seat).unwrap(), before);
     assert_eq!(board_registry(&board), registry);
 }
 
@@ -1132,7 +1127,7 @@ fn demo_keep_preserves_the_board_and_outcome() {
     let stdout = run(kept_demo_fixture(&board, "claude", "success"));
     let name = demo_name(&stdout);
     let folder = demo_folder(&board);
-    assert!(folder.join("state/lead.handover").is_file());
+    assert!(folder.join("state/lead.seat").is_file());
     assert!(board_registry(&board).contains(&name));
     assert!(demo_outcome(&board).contains("5 of 5 workers reported"));
     assert!(stdout.contains("board stop"), "{stdout}");
@@ -1185,7 +1180,7 @@ fn demo_remove_refuses_a_running_board() {
 
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stderr).contains("first with"));
-    assert!(demo_folder(&board).join("state/lead.handover").is_file());
+    assert!(demo_folder(&board).join("state/lead.seat").is_file());
 }
 
 #[test]
@@ -1247,15 +1242,13 @@ fn demo_remove_refuses_a_held_lead_seat() {
 fn demo_remove_refuses_a_held_sub_seat() {
     let board = Fixture::new();
     board.start();
-    let handover = demo_sub(&board);
+    let seat = demo_sub(&board);
     let stdout = run(kept_demo_fixture(&board, "claude", "success"));
     let name = demo_name(&stdout);
     let folder = demo_folder(&board);
     run(demo_owner(&board, &folder, &["board", "stop"]));
     let mut remove = board.recipe("demo");
-    remove
-        .args(["--remove", &name])
-        .env("MALAK_HANDOVER", handover);
+    remove.args(["--remove", &name]).env("MALAK_SEAT", seat);
 
     let result = output(remove);
 
@@ -1324,14 +1317,14 @@ fn demo_never_reaps_an_unmarked_board_with_a_demo_name() {
     let other = board.sibling("demo-c0ffee123456", "e");
     other.start();
     run(other.owner(&["board", "stop"]));
-    let handover = other.state.join("lead.handover");
-    let before = fs::read(&handover).unwrap();
+    let seat = other.state.join("lead.seat");
+    let before = fs::read(&seat).unwrap();
     let registry = board_registry(&board);
 
     run(demo_fixture(&board, "claude", "success"));
 
     assert!(other.config.is_file());
-    assert_eq!(fs::read(handover).unwrap(), before);
+    assert_eq!(fs::read(seat).unwrap(), before);
     assert_eq!(board_registry(&board), registry);
 }
 
@@ -1828,8 +1821,8 @@ fn demo_status(board: &Fixture) -> Value {
 }
 
 fn demo_lead(board: &Fixture, args: &[&str]) -> String {
-    let handover = demo_folder(board).join("state/lead.handover");
-    run(participant_command(&handover, args))
+    let seat = demo_folder(board).join("state/lead.seat");
+    run(participant_command(&seat, args))
 }
 
 fn demo_reports(board: &Fixture) -> Vec<Value> {
@@ -1995,7 +1988,7 @@ fn assert_demo_handovers_removed(board: &Fixture) {
             .all(|entry| {
                 let entry = entry.unwrap();
                 !entry.file_name().to_str().unwrap().starts_with("worker.")
-                    || !entry.path().join("handover").exists()
+                    || !entry.path().join("seat").exists()
             })
     );
     let status = demo_status(board);
@@ -2140,12 +2133,12 @@ fn lead_up_starts_a_board_from_an_explicit_config() {
     let mut shell = Command::new("sh");
     board.recipe_environment(&mut shell);
     shell
-        .args(["-ec", "unset MALAK_HANDOVER; eval \"$(malak recipe lead-up --config \"$1\")\"; printf '%s' \"$MALAK_HANDOVER\"", "lead-up-test"])
+        .args(["-ec", "unset MALAK_SEAT; eval \"$(malak recipe lead-up --config \"$1\")\"; printf '%s' \"$MALAK_SEAT\"", "lead-up-test"])
         .arg(&board.config);
 
     assert_eq!(
         stdout(own_terminal_output(shell, BOARD)),
-        board.state.join("lead.handover").to_str().unwrap()
+        board.state.join("lead.seat").to_str().unwrap()
     );
     assert!(board.status()["run"].is_string());
 }
@@ -2195,19 +2188,19 @@ fn checking_a_handover_leaves_its_call_budget_intact_on_a_loaded_board() {
     board.configure(r#"persistence = "sqlite""#);
     board.start();
     run(board.owner(&["channel", "create", "shared"]));
-    let lead = board.state.join("lead.handover");
+    let lead = board.state.join("lead.seat");
     retained::seed(&lead, "lead", 2_000);
     retained::seed(&lead, "shared", 100);
     board.lead(&["send", "questions", "Still open?"]);
-    let handover = board.enrol("reader", &["shared:get", "questions:get"]);
+    let seat = board.enrol("reader", &["shared:get", "questions:get"]);
 
     let mut command = board.recipe("__check-board");
-    command.env("MALAK_HANDOVER", &handover);
+    command.env("MALAK_SEAT", &seat);
     run(command);
 
     // The board admits 600 calls per minute for this participant. The
     // check needs an attachment, but should spend none of those calls.
-    let mut reader = retained::connect(&handover);
+    let mut reader = retained::connect(&seat);
     for rid in 2..602 {
         assert_eq!(retained::get(&mut reader, rid, "shared"), "OK");
     }
@@ -2219,19 +2212,19 @@ fn refusing_reader_lead_up_preserves_its_call_budget_on_a_loaded_board() {
     board.configure(r#"persistence = "sqlite""#);
     board.start();
     run(board.owner(&["channel", "create", "shared"]));
-    let lead = board.state.join("lead.handover");
+    let lead = board.state.join("lead.seat");
     retained::seed(&lead, "lead", 2_000);
     retained::seed(&lead, "shared", 100);
     board.lead(&["send", "questions", "Still open?"]);
-    let handover = board.enrol("reader", &["shared:get", "questions:get"]);
+    let seat = board.enrol("reader", &["shared:get", "questions:get"]);
 
     let mut command = board.recipe("lead-up");
-    command.env("MALAK_HANDOVER", &handover);
+    command.env("MALAK_SEAT", &seat);
     let refused = output(command);
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("sub Seat"));
 
-    let mut reader = retained::connect(&handover);
+    let mut reader = retained::connect(&seat);
     for rid in 2..602 {
         assert_eq!(retained::get(&mut reader, rid, "shared"), "OK");
     }
@@ -2241,13 +2234,13 @@ fn refusing_reader_lead_up_preserves_its_call_budget_on_a_loaded_board() {
 fn checking_a_handover_refuses_a_revoked_credential() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("reader", &[]);
+    let seat = board.enrol("reader", &[]);
     let status = board.status();
     let id = participant(&status, "reader")["id"].as_str().unwrap();
     run(board.owner(&["revoke", id]));
 
     let mut command = board.recipe("__check-board");
-    command.env("MALAK_HANDOVER", handover);
+    command.env("MALAK_SEAT", seat);
     let result = output(command);
 
     assert_eq!(result.status.code(), Some(3), "{result:?}");
@@ -2465,13 +2458,13 @@ fn lead_up_with_parent(child: &Fixture) -> Command {
 fn a_parent_sub_cannot_prepare_child_state_or_change_its_config() {
     let parent = Fixture::new();
     parent.start();
-    let handover = parent.enrol("alice", &["lead:send"]);
+    let seat = parent.enrol("alice", &["lead:send"]);
     let child = parent.sibling("review", "e");
     child.configure("[board.inbox_limits]\nenabled = true");
     let before = fs::read(&child.config).unwrap();
     let id = parent.worker_id();
     let mut command = lead_up_with_parent(&child);
-    command.args(["--id", &id, "--handover"]).arg(handover);
+    command.args(["--id", &id, "--seat"]).arg(seat);
 
     let refused = output(command);
 
@@ -2507,7 +2500,7 @@ fn a_parent_worker_cannot_change_a_running_child_or_send_its_roster() {
     child.enrol("researcher", &[]);
     let before = child.status();
     let config = fs::read(&child.config).unwrap();
-    let key = fs::read(child.state.join("lead.handover")).unwrap();
+    let key = fs::read(child.state.join("lead.seat")).unwrap();
 
     run(parent.worker_start(&[], &["sh", "-ec",
         "if malak recipe lead-up review --parent malak; then exit 90; fi; printf 'CHILD LEAD-UP REFUSED\n'",
@@ -2518,7 +2511,7 @@ fn a_parent_worker_cannot_change_a_running_child_or_send_its_roster() {
         assert_eq!(after[field], before[field], "{field}");
     }
     assert_eq!(fs::read(&child.config).unwrap(), config);
-    assert!(fs::read(child.state.join("lead.handover")).unwrap() == key);
+    assert!(fs::read(child.state.join("lead.seat")).unwrap() == key);
     let reports = messages(&parent.lead(&["read", "lead", "--json"]));
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0]["sender"], parent.worker_id());
@@ -2532,13 +2525,13 @@ fn a_parent_worker_cannot_change_a_running_child_or_send_its_roster() {
 fn a_revoked_parent_manager_cannot_prepare_child_state() {
     let parent = Fixture::new();
     parent.start();
-    let handover = parent.enrol("alice", &["lead:send"]);
+    let seat = parent.enrol("alice", &["lead:send"]);
     let id = parent.worker_id();
     run(parent.owner(&["revoke", &id]));
     let child = parent.sibling("review", "e");
     let before = fs::read(&child.config).unwrap();
     let mut command = lead_up_with_parent(&child);
-    command.args(["--id", &id, "--handover"]).arg(handover);
+    command.args(["--id", &id, "--seat"]).arg(seat);
 
     let refused = output(command);
 
@@ -2563,7 +2556,7 @@ fn lead_up_refuses_mismatched_parent_handover_before_writing() {
     let child = parent.sibling("review", "f");
     let mut command = lead_up_with_parent(&child);
     command
-        .args(["--id", &parent.worker_id(), "--handover"])
+        .args(["--id", &parent.worker_id(), "--seat"])
         .arg(wrong_handover);
 
     let result = output(command);
@@ -2608,10 +2601,14 @@ fn worker_start_grants_access_to_the_worker_channels() {
     assert!(channels.iter().all(|channel| channel["name"] != "to/alice"));
 }
 
-fn announced_handover(output: &str) -> &Path {
+fn announced_seat(output: &str) -> &Path {
     let path = output
         .lines()
-        .find_map(|line| line.strip_prefix("  Handover  "))
+        .find_map(|line| {
+            line.trim_start()
+                .strip_prefix("Seat  ")
+                .map(str::trim_start)
+        })
         .unwrap();
     Path::new(path)
 }
@@ -2659,15 +2656,15 @@ fn worker_start_launches_with_the_workers_handover() {
         &[
             "sh",
             "-c",
-            r#"printf '%s' "$MALAK_HANDOVER" > "$1""#,
+            r#"printf '%s' "$MALAK_SEAT" > "$1""#,
             "worker",
             seen.to_str().unwrap(),
         ],
     ));
 
     let seen = fs::read_to_string(seen).unwrap();
-    assert_eq!(Path::new(&seen), announced_handover(&launched));
-    assert_ne!(Path::new(&seen), board.state.join("lead.handover"));
+    assert_eq!(Path::new(&seen), announced_seat(&launched));
+    assert_ne!(Path::new(&seen), board.state.join("lead.seat"));
 }
 
 #[test]
@@ -2687,7 +2684,7 @@ fn worker_start_retries_a_dropped_lead_attachment() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let connection = wait_for_event("the recipe handover check to connect", || {
+    let connection = wait_for_event("the recipe seat check to connect", || {
         match listener.accept() {
             Ok((connection, _)) => Some(connection),
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
@@ -2705,13 +2702,13 @@ fn worker_start_folds_the_nested_handover_error() {
     let board = Fixture::new();
     board.start();
     let mut command = board.worker_start(&[], &["true"]);
-    command.env("MALAK_HANDOVER", board.home.path().join("missing.handover"));
+    command.env("MALAK_SEAT", board.home.path().join("missing.seat"));
 
     let result = output(command);
 
     assert_eq!(result.status.code(), Some(2));
     let error = String::from_utf8_lossy(&result.stderr);
-    assert!(error.contains("no handover file at"), "{error}");
+    assert!(error.contains("no seat file at"), "{error}");
     assert!(!error.contains(r"\n"), "{error}");
 }
 
@@ -2759,7 +2756,7 @@ fn worker_start_reports_an_exit_under_the_workers_identity() {
     let report = &reports[0];
     assert_eq!(report["sender"], board.worker_id());
     assert_eq!(participant(&board.status(), "alice")["revoked"], false);
-    assert!(announced_handover(&String::from_utf8_lossy(&result.stdout)).is_file());
+    assert!(announced_seat(&String::from_utf8_lossy(&result.stdout)).is_file());
     assert_eq!(report["kind"], "report");
     assert_eq!(
         body(report),
@@ -2927,7 +2924,7 @@ fn worker_start_returns_a_report_refusal_and_retains_the_completed_worker() {
     assert!(!String::from_utf8_lossy(&result.stderr).contains("Retrying the worker report"));
     assert!(messages(&board.lead(&["read", "lead", "--json"])).is_empty());
     assert_eq!(participant(&board.status(), "alice")["revoked"], false);
-    assert!(announced_handover(&String::from_utf8_lossy(&result.stdout)).is_file());
+    assert!(announced_seat(&String::from_utf8_lossy(&result.stdout)).is_file());
 }
 
 #[test]
@@ -2975,7 +2972,7 @@ fn worker_start_again_enrols_a_new_worker_and_reposts_the_brief() {
     assert_eq!(failed.status.code(), Some(3));
     let old_id = board.worker_id();
     let ready = String::from_utf8(failed.stdout).unwrap();
-    let old_handover = announced_handover(&ready);
+    let old_handover = announced_seat(&ready);
     assert!(!old_handover.exists());
     fs::remove_file(brief).unwrap();
 
@@ -2990,7 +2987,7 @@ fn worker_start_again_enrols_a_new_worker_and_reposts_the_brief() {
         .unwrap();
     let new_id = worker["id"].as_str().unwrap();
     assert_ne!(new_id, old_id);
-    assert_ne!(announced_handover(&relaunched), old_handover);
+    assert_ne!(announced_seat(&relaunched), old_handover);
     let inbox = format!("to/{new_id}");
     let tasks = messages(&board.lead(&["read", &inbox, "--json"]));
     assert_eq!(tasks.len(), 1);
@@ -3151,7 +3148,7 @@ fn worker_start_stops_before_launch_when_the_hook_probe_fails() {
     assert!(!board.home.path().join("tool-started").exists());
     let revoked = board.status();
     assert_eq!(participant(&revoked, "alice")["revoked"], true);
-    assert!(!announced_handover(&String::from_utf8_lossy(&result.stdout)).exists());
+    assert!(!announced_seat(&String::from_utf8_lossy(&result.stdout)).exists());
     let reports = messages(&board.lead(&["read", "lead", "--json"]));
     assert_eq!(reports[0]["sender"], participant(&revoked, "alice")["id"]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("malak hook --check --tool claude"));
@@ -3169,7 +3166,7 @@ fn worker_start_revokes_the_unstarted_command_and_allows_fresh_enrolment() {
     let status = board.status();
     let failed = participant(&status, "alice");
     assert_eq!(failed["revoked"], true);
-    assert!(!announced_handover(&String::from_utf8_lossy(&result.stdout)).exists());
+    assert!(!announced_seat(&String::from_utf8_lossy(&result.stdout)).exists());
     let reports = messages(&board.lead(&["read", "lead", "--json"]));
     assert_eq!(reports[0]["sender"], failed["id"]);
 
@@ -3201,7 +3198,7 @@ fn worker_start_puts_the_workers_inbox_on_the_first_line_of_its_first_task() {
     let inbox = format!("to/{}", board.worker_id());
     let mut read = Command::new(MALAK);
     read.args(["read", "--json", &inbox])
-        .env("MALAK_HANDOVER", announced_handover(&launched));
+        .env("MALAK_SEAT", announced_seat(&launched));
     let messages = messages(&run(read));
     assert_eq!(messages.len(), 1);
     let task = &messages[0];
@@ -3345,7 +3342,7 @@ impl Drop for RunningWorker {
 fn worker_start_resumes_when_a_lead_task_arrives_after_exit() {
     let board = Fixture::new();
     board.start();
-    let handover_output = r#"printf '%s\n%s' "$MALAK_PARTICIPANT_ID" "$MALAK_HANDOVER""#;
+    let handover_output = r#"printf '%s\n%s' "$MALAK_PARTICIPANT_ID" "$MALAK_SEAT""#;
     let mut command = board.worker_start(
         &["--resume", handover_output],
         &["sh", "-c", handover_output],
@@ -3608,7 +3605,7 @@ fn forward_uses_the_selected_board_for_an_explicit_target() {
         .arg("--config")
         .arg(&board.config)
         .args(["lead", "1", "alice"])
-        .env_remove("MALAK_HANDOVER");
+        .env_remove("MALAK_SEAT");
     run(forward);
 
     let inbox = format!("to/{}", board.worker_id());
@@ -3681,13 +3678,13 @@ fn forwarding_refuses_a_manager_handover_for_another_board() {
     child.lead(&["send", "questions", "Private fixture question?"]);
     let other = parent.sibling("other", "f");
     other.start();
-    let handover = other.enrol("manager", &["questions:send"]);
+    let seat = other.enrol("manager", &["questions:send"]);
     let mut forward = child.recipe("forward");
     forward
         .args(["--config"])
         .arg(&child.config)
         .args(["questions", "1"])
-        .env("MALAK_HANDOVER", handover);
+        .env("MALAK_SEAT", seat);
 
     let result = output(forward);
 
@@ -3716,7 +3713,7 @@ fn the_four_address_answer_refuses_a_mismatched_handover() {
             receipt["creation"].as_str().unwrap(),
             "1",
         ])
-        .env("MALAK_HANDOVER", other.state.join("lead.handover"))
+        .env("MALAK_SEAT", other.state.join("lead.seat"))
         .stdin(fs::File::open(file).unwrap());
 
     let result = output(answer);
@@ -3735,7 +3732,7 @@ fn lead_up_refuses_to_bootstrap_a_root_with_another_boards_handover() {
     setup
         .arg("--config")
         .arg(&other.config)
-        .env("MALAK_HANDOVER", board.state.join("lead.handover"));
+        .env("MALAK_SEAT", board.state.join("lead.seat"));
 
     let result = output(setup);
 
@@ -3777,12 +3774,12 @@ fn lead_up_creates_the_questions_channel() {
     );
 }
 
-fn ask(board: &Fixture, handover: &Path, arguments: &[&str], question: &str) -> Output {
+fn ask(board: &Fixture, seat: &Path, arguments: &[&str], question: &str) -> Output {
     let file = board.home.path().join("question");
     fs::write(&file, question).unwrap();
     let mut ask = board.recipe("ask");
     ask.args(arguments)
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .stdin(fs::File::open(file).unwrap());
     output(ask)
 }
@@ -3827,7 +3824,7 @@ fn a_worker_can_ask_with_no_python_on_path() {
     fs::write(&input, "Which?\n").unwrap();
     let mut ask = board.recipe("ask");
     ask.args(["--blocks", "work", "--option", "a", "--recommend", "a"])
-        .env("MALAK_HANDOVER", worker)
+        .env("MALAK_SEAT", worker)
         .env("PATH", "")
         .stdin(fs::File::open(input).unwrap());
 
@@ -3897,7 +3894,7 @@ fn global_config_selects_the_board_for_a_recipe() {
         .arg("--config")
         .arg(&selected.config)
         .args(["recipe", "order", "--for", "5m"])
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .stdin(fs::File::open(input).unwrap());
 
     run(order);
@@ -4068,7 +4065,7 @@ fn answer_prefers_the_open_question_when_both_channels_have_the_position() {
 }
 
 #[test]
-fn answer_uses_the_named_board_of_an_inherited_lead_handover() {
+fn answer_uses_the_named_board_of_an_inherited_lead_seat() {
     let board = Fixture::new();
     board.start();
     let other = board.sibling("named", "e");
@@ -4128,7 +4125,7 @@ fn forward_sends_a_question_to_the_parent_boards_questions_channel() {
         .arg("--config")
         .arg(&child.config)
         .args(["questions", "1"])
-        .env("MALAK_HANDOVER", &manager);
+        .env("MALAK_SEAT", &manager);
     run(forward);
 
     let received = messages(&parent.lead(&["read", "questions", "--json"]));
@@ -4303,7 +4300,7 @@ fn an_order_refuses_a_handover_for_the_wrong_board() {
         .arg("--config")
         .arg(&board.config)
         .stdin(fs::File::open(file).unwrap())
-        .env("MALAK_HANDOVER", other.state.join("lead.handover"));
+        .env("MALAK_SEAT", other.state.join("lead.seat"));
     let result = output(order);
 
     assert!(!result.status.success());
@@ -4341,7 +4338,7 @@ fn answer_under_an_order_on_the_selected_board() {
         .arg(&board.config)
         .args(["--under-order", "1", "lead", "1"])
         .stdin(fs::File::open(file).unwrap())
-        .env_remove("MALAK_HANDOVER");
+        .env_remove("MALAK_SEAT");
     stdout(output(answer));
 
     let received = messages(&board.lead(&["read", "lead", "--json"]));
@@ -4636,10 +4633,10 @@ mod unread_at_exit {
     /// Enrol alice bound to this test, revoke her, and enrol her again.
     /// Returns the old and the new inbox.
     fn relaunched_alice(board: &Fixture) -> (String, String) {
-        let enrol = |handover: &str| {
+        let enrol = |seat: &str| {
             let session = std::process::id().to_string();
             let mut command = board.owner(&["enrol", "alice", "--json", "--session", &session]);
-            command.arg("--out").arg(board.home.path().join(handover));
+            command.arg("--out").arg(board.home.path().join(seat));
             let receipt: Value = serde_json::from_str(&run(command)).unwrap();
             format!("to/{}", receipt["id"].as_str().unwrap())
         };

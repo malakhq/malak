@@ -44,7 +44,7 @@ impl Home {
             .env("HOME", self.0.path())
             .env_remove("MALAK_BOARD_HOME")
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .env("TERM", "xterm")
             .env("NO_COLOR", "1")
             .arg("mailbox")
@@ -445,7 +445,7 @@ fn an_inherited_handover_never_borrows_other_board_seats() {
     other.send("lead", "report", "Second board retained report");
 
     let mut command = home.mailbox(&[]);
-    command.env("MALAK_HANDOVER", inherited);
+    command.env("MALAK_SEAT", inherited);
     let (_mailbox, mut screen) = terminal(command, 80);
 
     screen.wait_for("other ●");
@@ -486,12 +486,7 @@ fn owner_calls_continue_after_the_lead_is_rekeyed() {
         "rekey",
         "lead",
         "--out",
-        second
-            .root
-            .path()
-            .join("st/lead.handover")
-            .to_str()
-            .unwrap(),
+        second.root.path().join("st/lead.seat").to_str().unwrap(),
     ]);
     second.send(
         "questions",

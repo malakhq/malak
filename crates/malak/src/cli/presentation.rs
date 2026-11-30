@@ -102,7 +102,7 @@ fn audience_of(body: &[u8]) -> &'static str {
         .unwrap_or("owner")
 }
 
-/// The command that re-issues the handover of the session an ended-session notice
+/// The command that re-issues the seat of the session an ended-session notice
 /// names. The board's notice names no tool, so this layer supplies the command.
 fn reissue_command(text: &str) -> Option<String> {
     let name = malak_core::claim_notice::ended_session_name(text)?;
@@ -271,7 +271,7 @@ impl Message {
         }
     }
 
-    /// The text of a notice that a session ended and its handover can be re-issued.
+    /// The text of a notice that a session ended and its seat can be re-issued.
     pub(super) fn ended_session_notice(&self) -> Option<&str> {
         if self.foreign_read || !matches!(self.label.grade, Grade::Proven) {
             return None;

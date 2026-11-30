@@ -19,7 +19,7 @@ pub(super) struct Pending {
 impl Pending {
     pub(super) fn lock(
         directory: &Path,
-        handover: &Path,
+        seat: &Path,
         inbox: &str,
         session: &str,
     ) -> io::Result<Self> {
@@ -34,7 +34,7 @@ impl Pending {
         let directory = Directory::open(directory)?;
         check_user_permissions(directory.file(), geteuid().as_raw(), true)
             .map_err(|_| invalid("MALAK_HOOK_STATE must name a private directory"))?;
-        let key = session_key(handover, inbox, session)?;
+        let key = session_key(seat, inbox, session)?;
         let lock = directory.open_file(&format!("{key}.lock"), OFlag::O_RDWR | OFlag::O_CREAT)?;
         lock.lock()?;
         Ok(Self {
@@ -84,14 +84,14 @@ impl Pending {
     }
 }
 
-fn session_key(handover: &Path, inbox: &str, session: &str) -> io::Result<String> {
-    let handover = if handover.as_os_str().is_empty() {
+fn session_key(seat: &Path, inbox: &str, session: &str) -> io::Result<String> {
+    let seat = if seat.as_os_str().is_empty() {
         Path::new(".")
     } else {
-        handover
+        seat
     };
-    let handover = path::absolute(handover)?;
-    let path = handover.as_os_str().as_bytes();
+    let seat = path::absolute(seat)?;
+    let path = seat.as_os_str().as_bytes();
     let end = path
         .iter()
         .rposition(|byte| *byte != b'/')
@@ -142,9 +142,9 @@ mod tests {
     fn session_keys_match_the_python_recipe() {
         let cases = [
             (
-                Path::new("/safe//./handover/"),
+                Path::new("/safe//./seat/"),
                 "session",
-                "ce14fa8bf6f40aebe58feda2919530213a1cc45f9dbff299e1d500a2fa9232ca",
+                "6ee8022d56be4d622c3586dafe10d21299e8e1b95863ac16befbc954236998a5",
             ),
             (
                 Path::new(OsStr::from_bytes(b"//safe/a\xc3\xb1\x80/")),

@@ -72,15 +72,15 @@ impl Board {
     }
 
     fn enrol(&self, name: &str) -> (String, PathBuf) {
-        let handover = self.root.path().join(name);
+        let seat = self.root.path().join(name);
         let mut command = command(self.root.path(), &["enrol", "--json", name, "--out"]);
-        let output = run(command.arg(&handover));
+        let output = run(command.arg(&seat));
         let receipt: serde_json::Value = serde_json::from_str(&output).unwrap();
-        (receipt["id"].as_str().unwrap().into(), handover)
+        (receipt["id"].as_str().unwrap().into(), seat)
     }
 
     fn asker(&self, name: &str) -> (String, PathBuf) {
-        let handover = self.root.path().join(name);
+        let seat = self.root.path().join(name);
         let mut command = command(
             self.root.path(),
             &[
@@ -92,17 +92,17 @@ impl Board {
                 "--out",
             ],
         );
-        let output = run(command.arg(&handover));
+        let output = run(command.arg(&seat));
         let receipt: serde_json::Value = serde_json::from_str(&output).unwrap();
-        (receipt["id"].as_str().unwrap().into(), handover)
+        (receipt["id"].as_str().unwrap().into(), seat)
     }
 
-    fn ask(&self, handover: &Path, body: &str) -> Receipt {
+    fn ask(&self, seat: &Path, body: &str) -> Receipt {
         let mut command = command(self.root.path(), &["send", "--json", "questions", body]);
-        Receipt::parse(&run(command.env("MALAK_HANDOVER", handover)))
+        Receipt::parse(&run(command.env("MALAK_SEAT", seat)))
     }
 
-    fn recipe_ask(&self, handover: &Path, question: &str) {
+    fn recipe_ask(&self, seat: &Path, question: &str) {
         let mut ask = command(
             self.root.path(),
             &[
@@ -116,7 +116,7 @@ impl Board {
                 "review now",
             ],
         )
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .env("TMPDIR", self.root.path())
         .env_remove("MALAK_TASK_TRACE")
         .env_remove("MALAK_TASK_CREATION")
@@ -137,9 +137,9 @@ impl Board {
             .collect()
     }
 
-    fn ack_as(&self, handover: &Path, channel: &str, receipt: &Receipt) {
+    fn ack_as(&self, seat: &Path, channel: &str, receipt: &Receipt) {
         let mut read = command(self.root.path(), &["read", channel]);
-        run(read.env("MALAK_HANDOVER", handover));
+        run(read.env("MALAK_SEAT", seat));
         let mut ack = command(
             self.root.path(),
             &[
@@ -150,7 +150,7 @@ impl Board {
                 &receipt.creation,
             ],
         );
-        run(ack.env("MALAK_HANDOVER", handover));
+        run(ack.env("MALAK_SEAT", seat));
     }
 
     fn send(&self, channel: &str, kind: &str, body: &str) -> Receipt {
@@ -228,10 +228,10 @@ impl Board {
         self.startup_summary_as(None)
     }
 
-    fn startup_summary_as(&self, handover: Option<&Path>) -> Vec<String> {
+    fn startup_summary_as(&self, seat: Option<&Path>) -> Vec<String> {
         let mut command = command(self.root.path(), &["mailbox", "--plain"]);
-        if let Some(handover) = handover {
-            command.env("MALAK_HANDOVER", handover);
+        if let Some(seat) = seat {
+            command.env("MALAK_SEAT", seat);
         }
         let (_mailbox, lines) = launch_plain(command);
         assert!(
@@ -245,15 +245,15 @@ impl Board {
             .collect()
     }
 
-    fn plain_as(&self, handover: Option<&Path>) -> (Running, Receiver<String>) {
-        self.plain_with(handover, &[])
+    fn plain_as(&self, seat: Option<&Path>) -> (Running, Receiver<String>) {
+        self.plain_with(seat, &[])
     }
 
-    fn plain_with(&self, handover: Option<&Path>, args: &[&str]) -> (Running, Receiver<String>) {
+    fn plain_with(&self, seat: Option<&Path>, args: &[&str]) -> (Running, Receiver<String>) {
         let mut command = command(self.root.path(), &["mailbox", "--plain"]);
         command.args(args);
-        if let Some(handover) = handover {
-            command.env("MALAK_HANDOVER", handover);
+        if let Some(seat) = seat {
+            command.env("MALAK_SEAT", seat);
         }
         let (mailbox, lines) = launch_plain(command);
         // The heading is written after the tail subscription and snapshot.
@@ -387,7 +387,7 @@ fn command(root: &Path, words: &[&str]) -> Command {
         .arg(root.join("board.toml"))
         .env("HOME", root)
         .env_remove("MALAK_BOARD_HOME")
-        .env("MALAK_HANDOVER", root.join("st/lead.handover"))
+        .env("MALAK_SEAT", root.join("st/lead.seat"))
         .args(words);
     if matches!(
         words.first().copied(),
@@ -399,7 +399,7 @@ fn command(root: &Path, words: &[&str]) -> Command {
             .args(["recipe", "__board-name"])
             .env("HOME", root)
             .env_remove("MALAK_BOARD_HOME")
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .output()
             .unwrap();
         assert!(name.status.success(), "{name:?}");
@@ -568,12 +568,12 @@ fn plain_mailbox_flags_a_shared_handover_used_from_another_folder() {
     std::fs::create_dir(&earlier).unwrap();
     std::fs::create_dir(&other).unwrap();
     run(command(board.root.path(), &["send", "lead", "original session"]).current_dir(earlier));
-    send_from_xargs(&board, &other, "shared handover from another folder");
+    send_from_xargs(&board, &other, "shared seat from another folder");
 
     let mut mailbox = command(board.root.path(), &["mailbox", "--plain"]);
     mailbox.env("HOME", &home);
     let (_mailbox, lines) = launch_plain(mailbox);
-    let block = block_with(&lines, "shared handover from another folder");
+    let block = block_with(&lines, "shared seat from another folder");
 
     assert!(block.contains("lead sent from xargs "), "{block}");
     assert!(block.contains(" in ~/other (earlier: "), "{block}");
@@ -646,9 +646,9 @@ fn a_plain_lead_watcher_recovers_a_preview_link_lost_while_idle() {
     block_with(&lines, "preview before idle");
 
     // Close the idle preview connection while leaving the owner tail connected.
-    let replacement = board.root.path().join("replacement.handover");
+    let replacement = board.root.path().join("replacement.seat");
     board.run(&["rekey", "lead", "--out", replacement.to_str().unwrap()]);
-    std::fs::rename(&replacement, board.root.path().join("st/lead.handover")).unwrap();
+    std::fs::rename(&replacement, board.root.path().join("st/lead.seat")).unwrap();
     let arrived = board.ask(&worker, "preview after idle");
 
     let block = block_with(&lines, &format!("to questions #{}", arrived.position));
@@ -731,11 +731,11 @@ fn a_reply_to_a_note_sent_before_opening_is_marked_answered() {
 #[test]
 fn an_observed_lead_report_can_be_marked_answered_without_get_access_to_it() {
     let board = Board::start();
-    let (id, handover) = board.enrol("cli");
+    let (id, seat) = board.enrol("cli");
     let inbox = format!("to/{id}");
     board.run(&["channel", "create", &inbox]);
     board.run(&["grant", &id, &format!("{inbox}:get")]);
-    let (_mailbox, lines) = board.plain_as(Some(&handover));
+    let (_mailbox, lines) = board.plain_as(Some(&seat));
     let report = board.send("lead", "report", "report without get permission");
     let reply = board.reply(&inbox, "lead", &report, "linked answer");
 
@@ -917,7 +917,7 @@ fn the_waiting_tab_excludes_aliases_like_the_one_shot_list() {
 #[test]
 fn the_waiting_tab_updates_after_a_worker_acknowledges() {
     let board = Board::start();
-    let (id, handover) = board.enrol("ada");
+    let (id, seat) = board.enrol("ada");
     let inbox = format!("to/{id}");
     board.run(&["grant", &id, &format!("{inbox}:read,ack")]);
     let message = board.send(&inbox, "task", "task awaiting acknowledgement");
@@ -927,7 +927,7 @@ fn the_waiting_tab_updates_after_a_worker_acknowledges() {
     output.wait_for("[Waiting]");
     output.wait_for("task awaiting acknowledgement");
 
-    board.ack_as(&handover, &inbox, &message);
+    board.ack_as(&seat, &inbox, &message);
 
     output.wait_for("No waiting messages");
 }
@@ -959,7 +959,7 @@ fn a_pipe_without_a_handover_streams_owner_calls_without_borrowing_lead() {
         "Owner red call\nFor: owner\nLevel: red",
     );
     let mut command = command(board.root.path(), &["mailbox"]);
-    command.env_remove("MALAK_HANDOVER");
+    command.env_remove("MALAK_SEAT");
     let (_mailbox, lines) = launch_plain(command);
 
     loop {
@@ -1004,7 +1004,7 @@ fn owner_plain_call_subjects_escape_terminal_controls() {
         "Owner \u{1b}[31m marker\nFor: owner\nLevel: red",
     );
     let mut command = command(board.root.path(), &["mailbox"]);
-    command.env_remove("MALAK_HANDOVER");
+    command.env_remove("MALAK_SEAT");
     let (_mailbox, lines) = launch_plain(command);
     let line = line_with(&lines, "Owner \\u{1b}[31m marker");
     assert!(!line.contains('\u{1b}'), "{line}");
@@ -1077,13 +1077,13 @@ fn history_and_live_messages_share_one_ordered_plain_feed() {
 #[test]
 fn history_only_loads_channels_the_viewer_can_get() {
     let board = Board::start();
-    let (id, handover) = board.enrol("cli");
+    let (id, seat) = board.enrol("cli");
     let inbox = format!("to/{id}");
     board.run(&["grant", &id, &format!("{inbox}:get")]);
     board.send("lead", "report", "private earlier report");
     board.send(&inbox, "note", "visible earlier note");
     let mut command = command(board.root.path(), &["mailbox", "--plain"]);
-    command.env("MALAK_HANDOVER", handover);
+    command.env("MALAK_SEAT", seat);
     let (_mailbox, lines) = launch_plain(command);
 
     loop {
@@ -1280,7 +1280,7 @@ fn the_terminal_feed_scrolls_back_to_earlier_retained_bodies() {
 #[test]
 fn opening_loads_past_the_old_feed_limit() {
     let board = Board::start();
-    retained::seed(&board.root.path().join("st/lead.handover"), "lead", 251);
+    retained::seed(&board.root.path().join("st/lead.seat"), "lead", 251);
     let (_mailbox, lines) = launch_plain(command(board.root.path(), &["mailbox", "--plain"]));
     assert!(
         lines
@@ -1309,13 +1309,13 @@ fn opening_loads_past_the_old_feed_limit() {
 #[test]
 fn activity_folds_separate_rate_limit_events_on_a_loaded_board() {
     let board = Board::start_with(r#"persistence = "sqlite""#);
-    retained::seed(&board.root.path().join("st/lead.handover"), "lead", 2_100);
-    let (id, handover) = board.enrol("reader");
+    retained::seed(&board.root.path().join("st/lead.seat"), "lead", 2_100);
+    let (id, seat) = board.enrol("reader");
     board.run(&["grant", &id, "lead:get"]);
     let (mailbox, mut terminal) = board.terminal_with(40, 140, &[]);
     terminal.wait_for("retained-2100");
 
-    let mut reader = retained::connect(&handover);
+    let mut reader = retained::connect(&seat);
     for rid in 2..602 {
         assert_eq!(retained::get(&mut reader, rid, "lead"), "OK");
     }
@@ -1354,10 +1354,10 @@ fn activity_folds_separate_rate_limit_events_on_a_loaded_board() {
 #[test]
 fn a_refusal_is_printed_on_one_line_without_a_body() {
     let board = Board::start();
-    let (_, handover) = board.enrol("worker");
+    let (_, seat) = board.enrol("worker");
     let (_mailbox, lines) = board.plain();
     let refused = command(board.root.path(), &["send", "lead", "refused body"])
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .output()
         .unwrap();
     assert!(!refused.status.success());
@@ -1375,9 +1375,9 @@ fn a_refusal_is_printed_on_one_line_without_a_body() {
 fn questions_lists_unanswered_questions_oldest_first_with_asker_and_first_line() {
     let board = Board::start();
     board.run(&["channel", "create", "questions"]);
-    let (_, handover) = board.asker("alpha");
-    board.ask(&handover, "first?\nmore detail");
-    board.ask(&handover, "second?");
+    let (_, seat) = board.asker("alpha");
+    board.ask(&seat, "first?\nmore detail");
+    board.ask(&seat, "second?");
 
     let lines = board.plain_questions();
 
@@ -1462,8 +1462,8 @@ fn a_lead_reply_to_an_unavailable_message_is_not_an_owner_question() {
 
 fn board_with_owner_and_agent_questions() -> Board {
     let board = Board::start();
-    let (_, handover) = board.asker("alpha");
-    board.ask(&handover, "Which file?");
+    let (_, seat) = board.asker("alpha");
+    board.ask(&seat, "Which file?");
     board.send("questions", "note", "Ready to release?");
     board
 }
@@ -1535,13 +1535,13 @@ fn a_workers_plain_mailbox_hides_another_workers_live_question() {
 fn inbox_summary_uses_each_recipients_ack_and_folds_extra_names() {
     let board = Board::start();
     for name in ["delta", "charlie", "bravo", "alpha"] {
-        let (id, handover) = board.enrol(name);
+        let (id, seat) = board.enrol(name);
         let inbox = format!("to/{id}");
         board.run(&["grant", &id, &format!("{inbox}:read,ack")]);
         let first = board.send(&inbox, "task", "First");
         let second = board.send(&inbox, "task", "Second");
-        board.ack_as(&handover, &inbox, &first);
-        board.ack_as(&board.root.path().join("st/lead.handover"), &inbox, &second);
+        board.ack_as(&seat, &inbox, &first);
+        board.ack_as(&board.root.path().join("st/lead.seat"), &inbox, &second);
     }
 
     assert_eq!(
@@ -1582,7 +1582,7 @@ fn the_leads_plain_monitor_streams_worker_questions() {
 fn the_leads_plain_monitor_names_a_worker_enrolled_after_startup() {
     let board = Board::start();
     let (_mailbox, lines) = board.plain_with(None, &["--for", "lead"]);
-    let (id, handover) = board.enrol("reviewer");
+    let (id, seat) = board.enrol("reviewer");
     board.run(&["grant", &id, "lead:send"]);
     let inbox = format!("to/{id}");
     let original = board.send(&inbox, "task", "Name the recipient.");
@@ -1600,7 +1600,7 @@ fn the_leads_plain_monitor_names_a_worker_enrolled_after_startup() {
             "Name the sender.",
         ],
     )
-    .env("MALAK_HANDOVER", handover));
+    .env("MALAK_SEAT", seat));
 
     let task = block_with(&lines, "Name the recipient.");
     assert!(task.contains("lead sent a task to reviewer #1"), "{task}");
@@ -1614,9 +1614,9 @@ fn the_leads_plain_monitor_names_a_worker_enrolled_after_startup() {
 #[test]
 fn the_leads_plain_monitor_names_a_relaunched_worker_not_its_inbox() {
     let board = Board::start();
-    let (old, handover) = board.enrol("reviewer");
+    let (old, seat) = board.enrol("reviewer");
     board.run(&["revoke", &old]);
-    std::fs::remove_file(handover).unwrap();
+    std::fs::remove_file(seat).unwrap();
     let (id, _) = board.enrol("reviewer");
     let inbox = format!("to/{id}");
     let (_mailbox, lines) = board.plain_with(None, &["--for", "lead"]);
@@ -1632,7 +1632,7 @@ fn the_leads_plain_monitor_omits_the_leads_own_echoes() {
     board.send("lead", "note", "Retained setup note.");
     let (_mailbox, lines) = board.plain_with(None, &["--for", "lead"]);
     let note = board.send("lead", "note", "Live setup note.");
-    board.ack_as(&board.root.path().join("st/lead.handover"), "lead", &note);
+    board.ack_as(&board.root.path().join("st/lead.seat"), "lead", &note);
     board.send("orders", "note", "The lead can still post to orders.");
 
     loop {
@@ -1649,15 +1649,14 @@ fn the_leads_plain_monitor_omits_the_leads_own_echoes() {
 #[test]
 fn the_leads_plain_monitor_streams_orders_from_any_sender() {
     let board = Board::start();
-    let (id, handover) = board.enrol("operator");
+    let (id, seat) = board.enrol("operator");
     board.run(&["grant", &id, "orders:send"]);
     let (_mailbox, lines) = board.plain_with(None, &["--for", "lead"]);
 
     let lead_order = "Choose which check to run.";
     board.post_order(None, lead_order);
     let other_order = "Run the fixture check first.";
-    run(command(board.root.path(), &["send", "orders", other_order])
-        .env("MALAK_HANDOVER", handover));
+    run(command(board.root.path(), &["send", "orders", other_order]).env("MALAK_SEAT", seat));
 
     assert!(block_with(&lines, "lead sent a note to orders #1").contains(lead_order));
     assert!(block_with(&lines, "operator sent a note to orders #2").contains(other_order));
@@ -1679,7 +1678,7 @@ fn waiting_json_is_empty_without_waiting_inboxes() {
 #[test]
 fn waiting_json_groups_unacknowledged_lead_messages_by_inbox() {
     let board = Board::start();
-    let (alpha, handover) = board.enrol("alpha");
+    let (alpha, seat) = board.enrol("alpha");
     let (bravo, _) = board.enrol("bravo");
     let alpha = format!("to/{alpha}");
     let bravo = format!("to/{bravo}");
@@ -1689,13 +1688,10 @@ fn waiting_json_groups_unacknowledged_lead_messages_by_inbox() {
         &format!("{alpha}:send,read,ack"),
     ]);
     let acked = board.send(&alpha, "task", "Already acknowledged.");
-    board.ack_as(&handover, &alpha, &acked);
+    board.ack_as(&seat, &alpha, &acked);
     board.send(&alpha, "note", "Waiting.");
     board.send(&alpha, "task", "Also waiting.");
-    run(
-        command(board.root.path(), &["send", &alpha, "From the worker."])
-            .env("MALAK_HANDOVER", handover),
-    );
+    run(command(board.root.path(), &["send", &alpha, "From the worker."]).env("MALAK_SEAT", seat));
     board.send(&bravo, "task", "First for bravo.");
 
     assert_eq!(
@@ -1951,11 +1947,11 @@ fn questions_json_identifies_owner_and_agent_questions() {
 #[test]
 fn human_questions_list_newest_first_within_each_group() {
     let board = Board::start();
-    let (_, handover) = board.asker("alpha");
+    let (_, seat) = board.asker("alpha");
     board.send("questions", "note", "Older owner question");
     board.send("questions", "note", "Newer owner question");
-    board.ask(&handover, "Older agent question");
-    board.ask(&handover, "Newer agent question");
+    board.ask(&seat, "Older agent question");
+    board.ask(&seat, "Newer agent question");
 
     let output = board.run(&["mailbox", "--questions"]);
     assert_in_order(
@@ -1984,9 +1980,9 @@ fn mailbox_highlights_only_the_owner_question_below_the_box() {
 fn a_lead_reply_in_the_askers_inbox_answers_a_question() {
     let board = Board::start();
     board.run(&["channel", "create", "questions"]);
-    let (id, handover) = board.asker("alpha");
-    let answered = board.ask(&handover, "answered?");
-    board.ask(&handover, "still open?");
+    let (id, seat) = board.asker("alpha");
+    let answered = board.ask(&seat, "answered?");
+    board.ask(&seat, "still open?");
 
     board.reply(&format!("to/{id}"), "questions", &answered, "yes");
 
@@ -1999,8 +1995,8 @@ fn a_lead_reply_in_the_askers_inbox_answers_a_question() {
 fn a_reply_from_another_participant_does_not_answer_a_question() {
     let board = Board::start();
     board.run(&["channel", "create", "questions"]);
-    let (_, handover) = board.asker("alpha");
-    let question = board.ask(&handover, "open?");
+    let (_, seat) = board.asker("alpha");
+    let question = board.ask(&seat, "open?");
     let mut command = command(
         board.root.path(),
         &[
@@ -2013,7 +2009,7 @@ fn a_reply_from_another_participant_does_not_answer_a_question() {
             "me too",
         ],
     );
-    run(command.env("MALAK_HANDOVER", &handover));
+    run(command.env("MALAK_SEAT", &seat));
 
     let lines = board.plain_questions();
     assert!(lines[0].ends_with("open?"), "{lines:?}");
@@ -2023,10 +2019,10 @@ fn a_reply_from_another_participant_does_not_answer_a_question() {
 fn an_answered_question_stays_answered_after_the_board_restarts() {
     let mut board = Board::start();
     board.run(&["channel", "create", "questions"]);
-    let (_, handover) = board.asker("alpha");
-    let answered = board.ask(&handover, "answered?");
+    let (_, seat) = board.asker("alpha");
+    let answered = board.ask(&seat, "answered?");
     board.reply("questions", "questions", &answered, "yes");
-    board.ask(&handover, "still open?");
+    board.ask(&seat, "still open?");
 
     board.restart();
 
@@ -2039,8 +2035,8 @@ fn an_answered_question_stays_answered_after_the_board_restarts() {
 fn questions_works_with_plain() {
     let board = Board::start();
     board.run(&["channel", "create", "questions"]);
-    let (_, handover) = board.asker("alpha");
-    board.ask(&handover, "plain?");
+    let (_, seat) = board.asker("alpha");
+    board.ask(&seat, "plain?");
 
     assert_eq!(board.plain_questions().len(), 1);
 }
@@ -2053,16 +2049,13 @@ fn a_child_mailbox_refuses_its_parents_handover() {
     child.ask(&worker, "child question?");
 
     let result = command(child.root.path(), &["mailbox", "--questions"])
-        .env(
-            "MALAK_HANDOVER",
-            parent.root.path().join("st/lead.handover"),
-        )
+        .env("MALAK_SEAT", parent.root.path().join("st/lead.seat"))
         .output()
         .unwrap();
     let diagnostic = String::from_utf8_lossy(&result.stderr);
 
     assert_eq!(result.status.code(), Some(2), "{result:?}");
-    assert!(diagnostic.contains("handover") && diagnostic.contains("does not match"));
+    assert!(diagnostic.contains("seat") && diagnostic.contains("does not match"));
     assert!(result.stdout.is_empty());
     assert!(
         child
@@ -2098,8 +2091,8 @@ fn questions_show_each_item_in_its_own_box() {
 #[test]
 fn a_question_box_shows_its_full_reply_address() {
     let board = Board::start();
-    let (_, handover) = board.asker("reviewer");
-    let question = board.ask(&handover, "Which fixture?");
+    let (_, seat) = board.asker("reviewer");
+    let question = board.ask(&seat, "Which fixture?");
 
     let view = board.run(&["mailbox", "--questions"]);
 
@@ -2515,7 +2508,7 @@ fn escaping_a_trace_restores_the_selected_message_after_live_inserts() {
 }
 
 fn trace_conversation(board: &Board) -> Receipt {
-    let (id, handover) = board.enrol("reporter");
+    let (id, seat) = board.enrol("reporter");
     let inbox = format!("to/{id}");
     board.run(&["grant", &id, "lead:send", &format!("{inbox}:get")]);
     let task = Receipt::parse(&board.run(&[
@@ -2544,7 +2537,7 @@ fn trace_conversation(board: &Board) -> Receipt {
             "trace worker report",
         ],
     )
-    .env("MALAK_HANDOVER", handover));
+    .env("MALAK_SEAT", seat));
     board.run(&["send", "lead", "--trace", "b0", "unrelated body"]);
     forwarded
 }
@@ -2700,7 +2693,7 @@ fn trace_json_uses_the_message_schema_for_non_utf8_bodies() {
 #[test]
 fn trace_history_includes_acknowledged_messages_the_viewer_can_get() {
     let board = Board::start();
-    let (id, handover) = board.enrol("reader");
+    let (id, seat) = board.enrol("reader");
     let inbox = format!("to/{id}");
     let message = Receipt::parse(&board.run(&[
         "send",
@@ -2712,12 +2705,12 @@ fn trace_history_includes_acknowledged_messages_the_viewer_can_get() {
     ]));
     board.run(&["send", "lead", "--trace", TRACE, "unreadable trace message"]);
     board.run(&["grant", &id, &format!("{inbox}:read,ack,get")]);
-    board.ack_as(&handover, &inbox, &message);
+    board.ack_as(&seat, &inbox, &message);
     board.run(&["grant", &id, &format!("{inbox}:get")]);
 
     let output = run(
         command(board.root.path(), &["mailbox", "--trace", TRACE, "--json"])
-            .env("MALAK_HANDOVER", handover),
+            .env("MALAK_SEAT", seat),
     );
     let message: serde_json::Value = serde_json::from_str(&output).unwrap();
     assert_eq!(message["text"], "acknowledged trace message");
@@ -2802,7 +2795,7 @@ fn a_workers_questions_tab_points_to_its_inbox() {
     let (_, worker) = board.asker("alpha");
     board.recipe_ask(&worker, "Which fixture?");
     let mut command = command(board.root.path(), &["mailbox"]);
-    command.env("MALAK_HANDOVER", &worker);
+    command.env("MALAK_SEAT", &worker);
     let (mailbox, mut terminal) = launch_terminal(command, 30, 120);
     terminal.wait_for("in your inbox");
 
@@ -2833,7 +2826,7 @@ fn the_default_interactive_mailbox_points_a_worker_to_its_inbox() {
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root)
         .env_remove("MALAK_BOARD_HOME")
-        .env("MALAK_HANDOVER", &worker);
+        .env("MALAK_SEAT", &worker);
     let (mailbox, mut terminal) = launch_terminal(command, 30, 120);
 
     terminal.wait_for("in your inbox");
@@ -2845,16 +2838,16 @@ fn the_default_interactive_mailbox_points_a_worker_to_its_inbox() {
 #[test]
 fn the_questions_tab_adds_new_questions_at_the_top_of_their_group() {
     let board = Board::start();
-    let (_, handover) = board.asker("alpha");
+    let (_, seat) = board.asker("alpha");
     board.send("questions", "note", "Existing owner question");
-    board.ask(&handover, "Older agent question");
+    board.ask(&seat, "Older agent question");
     let (mailbox, mut terminal) = board.terminal_with(30, 120, &[]);
     terminal.wait_for("[Activity]");
     terminal.press(b"2");
     terminal.wait_for("[Questions]");
     terminal.wait_for("Older agent question");
 
-    board.ask(&handover, "Newer agent question");
+    board.ask(&seat, "Newer agent question");
     terminal.wait_for("Newer agent question");
     terminal.bytes.clear();
     terminal.resize(&mailbox, 31, 120);
@@ -2929,10 +2922,10 @@ mod next;
 fn questions_say_who_they_are_for_and_an_older_one_reads_as_the_owners_in_json() {
     let board = Board::start();
     board.run(&["channel", "create", "questions"]);
-    let (_, handover) = board.asker("alpha");
-    board.ask(&handover, "Which name?\nFor: lead");
-    board.ask(&handover, "Ship it?\nFor: both");
-    board.ask(&handover, "Older question?");
+    let (_, seat) = board.asker("alpha");
+    board.ask(&seat, "Which name?\nFor: lead");
+    board.ask(&seat, "Ship it?\nFor: both");
+    board.ask(&seat, "Older question?");
 
     let listed = board.run(&["mailbox", "--questions", "--json"]);
     let audiences: Vec<_> = serde_json::from_str::<Vec<serde_json::Value>>(&listed)

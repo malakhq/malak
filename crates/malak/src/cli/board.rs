@@ -57,7 +57,7 @@ pub(super) struct Wait {
 pub(super) fn detach(
     config_path: &Path,
     config: Board,
-    lead_handover: Option<PathBuf>,
+    lead_seat: Option<PathBuf>,
     lead_account: Option<String>,
     wait: Wait,
     caller: &serde_json::Value,
@@ -83,8 +83,8 @@ pub(super) fn detach(
         .arg("--config")
         .arg(config_path)
         .args(["board", "start"]);
-    if let Some(path) = &lead_handover {
-        command.arg("--lead-handover").arg(path);
+    if let Some(path) = &lead_seat {
+        command.arg("--lead-seat").arg(path);
     }
     if let Some(account) = &lead_account {
         command.arg("--lead-account").arg(account);
@@ -92,7 +92,7 @@ pub(super) fn detach(
     let permits = super::caller_policy::start_child(
         config_path,
         caller,
-        serde_json::json!({"lead_handover":lead_handover,"lead_account":lead_account}),
+        serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account}),
     )?;
     command.env(
         "MALAK_CALLER_PERMITS",
@@ -302,7 +302,7 @@ fn step(text: &str) {
 
 pub(super) fn start(
     config: Board,
-    lead_handover: Option<PathBuf>,
+    lead_seat: Option<PathBuf>,
     lead_account: Option<String>,
 ) -> Result<(), Error> {
     super::org::calls::settings::validate_start(&config)?;
@@ -354,7 +354,7 @@ pub(super) fn start(
         Access::Public,
     )?;
     step("entrance sockets prepared");
-    let lead_handover = lead_handover.unwrap_or_else(|| config.lead_handover());
+    let lead_seat = lead_seat.unwrap_or_else(|| config.lead_seat());
     let (board_owner, server) = Server::create(
         config.store(),
         limits,
@@ -363,7 +363,7 @@ pub(super) fn start(
             owner_address: owner.address.clone(),
             lead_address: lead.address.clone(),
             general_address: general.address.clone(),
-            lead_handover: lead_handover.clone(),
+            lead_handover: lead_seat.clone(),
             mechanism_name: "key".into(),
         },
         Arc::new(Key),
@@ -389,7 +389,7 @@ pub(super) fn start(
     server.ready();
     step(READY_STEP);
     if io::stdout().is_terminal() {
-        ready_screen("Board ready.", "Lead handover", &lead_handover)?;
+        ready_screen("Board ready.", "Lead seat", &lead_seat)?;
     } else if let Err(error) = writeln!(io::stdout().lock(), "{READY_STEP}")
         && error.kind() != io::ErrorKind::BrokenPipe
     {

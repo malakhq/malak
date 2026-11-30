@@ -52,7 +52,7 @@ def start_worker(command, *, env, stdout, stderr):
 
 
 def prepare_gate(*, stdout, stderr):
-    """Start a process that waits for its handover before starting any worker code."""
+    """Start a process that waits for its seat before starting any worker code."""
     read_gate, write_gate = os.pipe()
     read_ready, write_ready = os.pipe()
     try:

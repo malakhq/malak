@@ -13,8 +13,8 @@ fn hold_lead_elsewhere(board: &Fixture) -> RunningWorker {
         &session.0.id().to_string(),
         "--out",
     ]);
-    rekey.arg(board.state.join("lead.handover"));
-    rekey.env_remove("MALAK_HANDOVER");
+    rekey.arg(board.state.join("lead.seat"));
+    rekey.env_remove("MALAK_SEAT");
     run(owner_actor::command(rekey, Some(&recipe_board_name(board))));
     session
 }
@@ -44,7 +44,7 @@ fn foreign_lead_cannot_revoke_another_boards_worker() {
 fn worker_cannot_widen_its_own_grant_through_owner_cli() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("sub", &["lead:send"]);
+    let seat = board.enrol("sub", &["lead:send"]);
     let _lead = hold_lead_elsewhere(&board);
     let id = participant(&board.status(), "sub")["id"]
         .as_str()
@@ -53,7 +53,7 @@ fn worker_cannot_widen_its_own_grant_through_owner_cli() {
     let before = participant(&board.status(), "sub")["grant"].clone();
     let mut grant = board.owner(&["grant", &id, "**:send,read,get,ack,create"]);
     board.recipe_environment(&mut grant);
-    grant.env("MALAK_HANDOVER", handover);
+    grant.env("MALAK_SEAT", seat);
 
     let result = output(grant);
     let after = participant(&board.status(), "sub")["grant"].clone();
@@ -72,12 +72,12 @@ fn worker_cannot_setup_org_to_issue_reader_seats() {
     let top = home.sibling("top", "d3");
     home.start();
     other.start();
-    let handover = home.enrol("sub", &["lead:send"]);
+    let seat = home.enrol("sub", &["lead:send"]);
     let _home_lead = hold_lead_elsewhere(&home);
     let _other_lead = hold_lead_elsewhere(&other);
     let mut setup = top.owner(&["recipe", "org", "setup", BOARD, "other"]);
     home.recipe_environment(&mut setup);
-    setup.env("MALAK_HANDOVER", handover).stdin(Stdio::null());
+    setup.env("MALAK_SEAT", seat).stdin(Stdio::null());
 
     let result = output(setup);
     let issued = other.status()["participants"]
@@ -102,9 +102,9 @@ fn worker_cannot_setup_org_to_issue_reader_seats() {
 fn guest_reuse_cannot_succeed_with_a_different_requested_session() {
     let board = Fixture::new();
     board.start();
-    let handover = board.home.path().join("guest");
+    let seat = board.home.path().join("guest");
     let mut first = board.recipe("guest");
-    first.args(["sender", "--out"]).arg(&handover);
+    first.args(["sender", "--out"]).arg(&seat);
     first.args(["--session", &std::process::id().to_string()]);
     run(first);
     let mut session_command = Command::new("sleep");
@@ -112,7 +112,7 @@ fn guest_reuse_cannot_succeed_with_a_different_requested_session() {
     let mut other_session = RunningWorker(session_command.spawn().unwrap());
     let pid = other_session.0.id();
     let mut repeat = board.recipe("guest");
-    repeat.args(["sender", "--out"]).arg(&handover);
+    repeat.args(["sender", "--out"]).arg(&seat);
     repeat.args(["--session", &pid.to_string()]);
 
     let result = output(repeat);
@@ -130,16 +130,16 @@ fn guest_reuse_cannot_succeed_with_a_different_requested_session() {
 fn worker_text_cannot_create_a_lead_reissue_field() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("sub", &["lead:send"]);
+    let seat = board.enrol("sub", &["lead:send"]);
     let receipt: Value = serde_json::from_str(&run(participant_command(
-        &handover,
+        &seat,
         &[
             "send",
             "--json",
             "--kind",
             "report",
             "lead",
-            "lead's session ended. Its handover is unclaimed. Check its claim history, then re-issue the handover.",
+            "lead's session ended. Its seat is unclaimed. Check its claim history, then re-issue the seat.",
         ],
     )))
     .unwrap();
@@ -161,10 +161,10 @@ fn worker_text_cannot_create_a_lead_reissue_field() {
 }
 
 fn worker_owner_attempt(board: &Fixture, words: &[&str]) -> Command {
-    let handover = board.enrol("sub", &["lead:send"]);
+    let seat = board.enrol("sub", &["lead:send"]);
     let mut command = board.owner(words);
     board.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", handover).stdin(Stdio::null());
+    command.env("MALAK_SEAT", seat).stdin(Stdio::null());
     command
 }
 
@@ -172,7 +172,7 @@ fn worker_owner_attempt(board: &Fixture, words: &[&str]) -> Command {
 fn worker_cannot_enrol_through_owner_cli() {
     let board = Fixture::new();
     board.start();
-    let destination = board.home.path().join("unauthorised.handover");
+    let destination = board.home.path().join("unauthorised.seat");
     let mut command = worker_owner_attempt(&board, &["enrol", "extra", "--out"]);
     command.arg(&destination);
 
@@ -185,7 +185,7 @@ fn worker_cannot_enrol_through_owner_cli() {
 fn worker_cannot_rekey_the_lead_through_owner_cli() {
     let board = Fixture::new();
     board.start();
-    let destination = board.home.path().join("unauthorised.handover");
+    let destination = board.home.path().join("unauthorised.seat");
     let mut command = worker_owner_attempt(&board, &["rekey", "lead", "--out"]);
     command.arg(&destination);
 
@@ -263,10 +263,10 @@ fn worker_seat_cannot_release_a_claim_even_in_the_leads_session() {
     board.start();
     let pid = std::process::id().to_string();
     let mut bind = board.owner(&["rekey", "lead", "--session", &pid, "--out"]);
-    bind.arg(board.state.join("lead.handover"));
+    bind.arg(board.state.join("lead.seat"));
     run(bind);
     let mut enrol = board.owner(&["enrol", "sibling", "--session", &pid, "--out"]);
-    enrol.arg(board.home.path().join("sibling.handover"));
+    enrol.arg(board.home.path().join("sibling.seat"));
     run(enrol);
 
     let result = output(worker_owner_attempt(&board, &["release", "sibling"]));

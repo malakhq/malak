@@ -105,7 +105,7 @@ class ThirdToolTests(unittest.TestCase):
         (self.home / ".acme").mkdir(parents=True)
         self.env = {**os.environ, "HOME": str(self.home), "TMPDIR": str(self.temp),
                     "MALAK_RECIPE_EXE": "malak", "PYTHONDONTWRITEBYTECODE": "1"}
-        for variable in ("MALAK_HANDOVER", "MALAK_RECIPE_CONFIG", "ACME_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        for variable in ("MALAK_SEAT", "MALAK_RECIPE_CONFIG", "ACME_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
             self.env.pop(variable, None)
 
     def python(self, code):

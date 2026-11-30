@@ -26,8 +26,8 @@ if Path(sys.argv[0]).name == "demo.py":
         global refused_revoke
         owner_command = command[3] if command[1:2] == ["--config"] else None
         if owner_command in {"get", "read", "send"}:
-            handover = (kwargs.get("env") or os.environ).get("MALAK_HANDOVER", "")
-            assert not handover.endswith("/lead.handover"), "demo supervisor borrowed the lead seat"
+            seat = (kwargs.get("env") or os.environ).get("MALAK_SEAT", "")
+            assert not seat.endswith("/lead.seat"), "demo supervisor borrowed the lead seat"
         # Allow the test board queries to finish under concurrent checks.
         if owner_command and kwargs.get("timeout") is not None:
             kwargs["timeout"] = watchdog

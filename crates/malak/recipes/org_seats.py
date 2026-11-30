@@ -88,8 +88,8 @@ def issue_board(top, roster, name, target):
 def issue_target(top, roster, name, reader, session, old, target_name, config, is_top,prior=None):
     receiving_id = board_id(Path(config))
     key = hashlib.sha256(f"{name}:{receiving_id}".encode()).hexdigest()
-    path = org_state.folder(top) / f"{key}.handover"
-    # guest is the one registration path. A fresh handover also makes a
+    path = org_state.folder(top) / f"{key}.seat"
+    # guest is the one registration path. A fresh seat also makes a
     # competing enrolment fail rather than reuse somebody else's seat.
     path.unlink(missing_ok=True)
     if prior:
@@ -102,7 +102,7 @@ def issue_target(top, roster, name, reader, session, old, target_name, config, i
                          "--out", path, "--session", str(session["pid"]), "--json", "--org-reader", "--defer-reader-grant")
     guest = json.loads(result.stdout)
     seat = {"board": target_name, "board_id": receiving_id, "config": str(config), "id": guest["id"],
-            "handover": str(path), "top": is_top}
+            "seat": str(path), "top": is_top}
     # Persist each issued identity before granting, so interrupted runs can revoke it.
     old.append(seat)
     if prior in old:

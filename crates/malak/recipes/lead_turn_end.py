@@ -18,39 +18,39 @@ CONTINUE = (
 REMINDER = "Malak: lead mail you were handed is still pending: {summary}."
 
 
-def pending_lead(config, handover, status):
+def pending_lead(config, seat, status):
     lead = channel_status(status, "lead")
     if lead is None or not can_get_lead(status, int(time.time() * 1000)):
         return []
     messages = []
     for position in range(first_due(lead, "lead"), lead["head"]):
-        message = get_message("lead", str(position), config=config, handover=handover,
+        message = get_message("lead", str(position), config=config, seat=seat,
                               allow_missing=True)
         if message is not None and message["creation"] == lead["creation"]:
             messages.append(message)
     return messages
 
 
-def open_questions(config, handover, status):
+def open_questions(config, seat, status):
     channel = channel_status(status, "questions")
     if channel is None or channel["floor"] >= channel["head"]:
         return [], 0
-    result = malak("--config", config, "mailbox", "--questions", "--json", handover=handover)
+    result = malak("--config", config, "mailbox", "--questions", "--json", seat=seat)
     asked = json.loads(result.stdout)
     agents = []
     for question in asked:
         if question["kind"] != "agent":
             continue
         message = get_message("questions", str(question["position"]), config=config,
-                              handover=handover, allow_missing=True)
+                              seat=seat, allow_missing=True)
         if message is not None and message["creation"] == channel["creation"]:
             message["audience"] = question.get("audience", "owner")
             agents.append(message)
     return agents, sum(question["kind"] == "owner" for question in asked)
 
 
-def pending_calls(config, handover):
-    result = malak("--config", config, "recipe", "__calls-watch", handover=handover)
+def pending_calls(config, seat):
+    result = malak("--config", config, "recipe", "__calls-watch", seat=seat)
     calls = json.loads(result.stdout)
     for call in calls:
         link = call["link"]
@@ -124,12 +124,12 @@ def handover_text(name, command, lead, agents, guests, owner_open, reserved, cal
     return header + "".join(parts) + footer
 
 
-def turn_end(name, config, handover, status, last, active, reserved):
+def turn_end(name, config, seat, status, last, active, reserved):
     """Return (reply, signature to remember) for one lead board."""
-    lead = pending_lead(config, handover, status)
-    agents, owner_open = open_questions(config, handover, status)
-    guests = available(pending_guests, config, handover) or []
-    calls = available(pending_calls, config, handover) or []
+    lead = pending_lead(config, seat, status)
+    agents, owner_open = open_questions(config, seat, status)
+    guests = available(pending_guests, config, seat) or []
+    calls = available(pending_calls, config, seat) or []
     if not lead and not agents and not guests and not calls:
         return None, None
     current = signature(name, lead, agents, guests, calls)

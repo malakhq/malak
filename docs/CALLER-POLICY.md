@@ -1,6 +1,25 @@
 # CLI caller policy
 
 Participant selection and owner operations share one native rule in `cli/caller_policy.rs`.
+Participant selection is first match: `--seat PATH`, `MALAK_SEAT`, then the
+selected board’s lead seat only for its bound lead session. Otherwise the CLI
+refuses with `which seat are you? use --seat`. Explicit or inherited invalid
+files never fall back. A seat belongs to one board; another `--board` or
+`--config` is refused, naming both boards. The environment stays per process.
+For foreign `get` and `read`, a lead home seat resolves only its own recorded
+T3/T4 reader seat; that path never sends or acknowledges. Subs and directly
+selected owner reader seats remain board-local. The owner mailbox keeps each
+board’s own reader leased to its mailbox process.
+`MALAK_HANDOVER` and `--handover` are refused with the new spelling.
+`malak upgrade` renames existing seat files and client path records, and updates
+only generated agent configuration proven by Malak’s installation manifest.
+Discovery covers Malak-managed directories and paths referenced by its client
+registries or managed agent configuration. An unrecorded external `.handover`
+file remains usable by its explicit `--seat PATH`; rename it to `.seat` or pass
+it with `--seat`. Upgrade does not scan the home directory or launch-audit argv.
+The core `HandoverFile`/`HandoverTarget` types and owner-wire field names retain
+their spelling; these are separate from the client selection policy.
+
 Raw enrol, grant, revoke, release, rekey, reissue, channel creation/removal,
 trim, board start/stop/status, tail, offline recovery and the enrolment recipes
 use it. A bound lead acts on its own board and its own subs. Changing the
@@ -11,9 +30,9 @@ with no running boards, without a prompt. Existing-board starts, stopping runnin
 boards, upgrades while any board is running, and uninstall require typed terminal
 confirmation. `--yes` is accepted but grants no authority. Every target of `board stop --all`
 is checked before any board is stopped. A held Seat cannot become the owner
-by opening a terminal or clearing its handover environment while its board
+by opening a terminal or clearing its seat environment while its board
 serves STATUS. Offline binding detection has a limitation: when all relevant
-boards are offline and a seated caller clears `MALAK_HANDOVER`, the CLI cannot
+boards are offline and a seated caller clears `MALAK_SEAT`, the CLI cannot
 discover that native binding. An explicit offline Seat refuses owner fallback;
 an apparently unseated terminal owner can still confirm recovery. A read-only
 offline claim API is a separate core item.
@@ -73,8 +92,8 @@ reader_permit_minutes = 10`, accepted range 1–60 minutes.
 
 The automatic owner mailbox reader has a separate, narrow native scope. The
 mailbox captures its owner caller before creating any readers: an inherited
-handover or seat file, or a bound lead/sub session on any discovered board,
-refuses this authorisation even if `MALAK_HANDOVER` was cleared. Existing
+seat or seat file, or a bound lead/sub session on any discovered board,
+refuses this authorisation even if `MALAK_SEAT` was cleared. Existing
 participant mailbox views and explicit agent watchers keep their own seats.
 An unseated owner's mailbox needs no terminal confirmation for its exact
 read-only reader: GET on all channels and READ on calls, questions, briefs and
@@ -94,7 +113,7 @@ and the new bound lead session before issuing a one-target permit. It audits
 the authorising roster row. It cannot add another reader or restore a removed
 lead. Planned reader IDs retain an exact T3/T4/candidate final-grant constraint
 across REKEY. Initial reader ENROL has no grant; failed GRANT revokes the new ID
-and removes its handover, retaining the roster cleanup identity.
+and removes its seat, retaining the roster cleanup identity.
 
 Every CLI enrol takes the organisation activation lock first, then the receiving
 board's reader-seats registry lock, through enrol/classification. Standalone
@@ -104,7 +123,7 @@ calling child enrol commands. A focused integration case holds activation and
 verifies both ordinary and reader enrol leave the registry unlocked while waiting.
 
 Test owner actors run beneath a separate native helper, with PTY stdin for typed
-confirmation. Clearing a handover from an already-bound test process does not
+confirmation. Clearing a seat from an already-bound test process does not
 create an owner. Refusal cases retain their actual inherited Seat and input.
 
 ## Launch completion records
@@ -141,7 +160,7 @@ cannot confirm as owner.
 
 The startup child selects the cleanup permit through `MALAK_CALLER_PERMIT` for
 one exact start of that new, confined board; it cannot start an existing board
-or change lead-account/handover arguments. After starting the board, call
+or change lead-account/seat arguments. After starting the board, call
 `caller.bind_created(config, proof["permits"]["cleanup"])`. It returns
 `{"bound": true, "config": ...}` and records the board public key. State and
 sockets must be inside the new board directory; a pre-existing credential or a
@@ -149,7 +168,7 @@ changed board key is refused. Each registration permit is usable once, only
 for its planned name and board. `caller.use_reader(config, role)` selects its
 permit through `MALAK_CALLER_PERMIT`; despite its historic name it also selects
 worker registration permits. Ordinary ENROL starts empty or with `lead:send`;
-the native completion records the issued ID/handover and installs the existing
+the native completion records the issued ID/seat and installs the existing
 worker-access grant and relay/probe channels. The owner reader uses one atomic
 ENROL with `--reader-seat` and exactly `**:get`, plus `read` on `questions`,
 `calls`, `briefs` and `rail`; rule order does not matter. It never needs SEND,
@@ -164,7 +183,7 @@ launch token can be minted for an ID enrolled by that registration permit.
 Detached worker-start consumes it once before detaching; another ID, changed
 command, `--brief`, queue, prepared work and replay are refused. It expires with
 the original native run/session, with the same ten-minute default maximum.
-The child gets authority `owner launch`, its enrolled ID and its own handover.
+The child gets authority `owner launch`, its enrolled ID and its own seat.
 It skips lead-side preparation, records the original caller, and records its
 authenticated report receipt without opening the lead credential. The native
 demo lead posts each task with its own Seat.

@@ -45,7 +45,7 @@ SIGNATURES = {
         re.I,
     ),
     "absolute home path": re.compile(rb"(?:/(?:Users|home|root)/|[A-Z]:[\\/]Users[\\/])", re.I),
-    "handover file": re.compile(
+    "seat file": re.compile(
         rb"(?:\A\x89\x01\x01[\x01\x02][\x60-\x7b](?:.{0,3}?)(?:unix:|vsock:)"
         rb"|\A\x84\x01[\x60-\x7b](?:.{0,3}?)unix:)"
         rb".*\x58\x20.{32}\Z",
@@ -168,7 +168,7 @@ def scan(files, author_email):
             basename = name.name.lower()
             if ".malak" in (part.lower() for part in name.parts):
                 reasons.add(".malak state")
-            if basename == "handover" or re.search(r"\.handover(?:\.|$)", basename):
+            if basename == "handover" or re.search(r"\.seat(?:\.|$)", basename):
                 reasons.add("handover file")
             if basename in {"owner.credential", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}:
                 reasons.add("private key")

@@ -27,7 +27,7 @@ fn step(record: &Value, candidate: &str) -> Option<String> {
 }
 
 pub(in crate::cli) fn is_candidate(config: Option<PathBuf>) -> bool {
-    let Ok(key) = participant::preview_handover(config.clone()) else {
+    let Ok(key) = participant::preview_seat(config.clone()) else {
         return false;
     };
     if key.id().is_lead() {
@@ -66,7 +66,7 @@ pub(in crate::cli) fn write(config: Option<PathBuf>, action: &str) -> Result<Val
         .roster
         .as_ref()
         .ok_or_else(|| Error::refused("no organisation roster"))?;
-    let identity = participant::preview_handover(Some(reader.home.clone()))?;
+    let identity = participant::preview_seat(Some(reader.home.clone()))?;
     let candidate = roster
         .candidate
         .as_ref()

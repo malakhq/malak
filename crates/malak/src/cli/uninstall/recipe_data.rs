@@ -44,7 +44,7 @@ pub(super) fn state_child(name: &str) -> Option<Kind> {
 impl Folder {
     pub(super) fn child(self, name: &str) -> Option<Kind> {
         match (self, name) {
-            (Self::Worker, "handover" | "brief" | "retry-brief")
+            (Self::Worker, "seat" | "brief" | "retry-brief")
             | (Self::Result | Self::WorkerResult, "out" | "err")
             | (Self::WorkerResult, "exec-attempt") => Some(Kind::PrivateFile),
             (Self::Worker, "hooks") => Some(Kind::RecipeFolder(Self::WorkerHooks)),
@@ -93,7 +93,7 @@ impl Folder {
                 | "rail-sync.tmp",
             ) => Some(Kind::PrivateFile),
             (Self::Organisation, name)
-                if organisation_handover(name) || HandoverTarget::manages_temporary(name) =>
+                if organisation_seat(name) || HandoverTarget::manages_temporary(name) =>
             {
                 Some(Kind::PrivateFile)
             }
@@ -122,8 +122,8 @@ impl Folder {
     }
 }
 
-fn organisation_handover(name: &str) -> bool {
-    name.strip_suffix(".handover").is_some_and(|stem| {
+fn organisation_seat(name: &str) -> bool {
+    name.strip_suffix(".seat").is_some_and(|stem| {
         hex(stem, 64)
             || stem
                 .strip_prefix("candidate-")

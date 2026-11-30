@@ -88,11 +88,11 @@ fn board_commands_run_against_each_named_board() {
         let status: Value =
             serde_json::from_str(&board.run(&["board", "status", "--json"])).unwrap();
         assert_eq!(status["run"], run_id);
-        let handover = board.fixture.home.path().join(board.name);
+        let seat = board.fixture.home.path().join(board.name);
         let enrolled = stdout(
             board
                 .command(&["enrol", "worker", "--json", "--out"])
-                .arg(handover)
+                .arg(seat)
                 .output()
                 .unwrap(),
         );
@@ -300,7 +300,7 @@ fn board_recipes_run_against_each_named_board() {
         stdout(
             board
                 .recipe("wrapper", &["--", "printf", board.name])
-                .env("MALAK_WORKER_HANDOVER", worker)
+                .env("MALAK_WORKER_SEAT", worker)
                 .env("MALAK_REPORT_ID", &report_id)
                 .env("MALAK_WRAPPER_STATE", &root)
                 .output()
@@ -412,13 +412,13 @@ fn positional_lead_up_creates_a_project_board_and_takeover_reuses_it() {
         lead_up.arg(board.name);
         let result = own_terminal_output(lead_up, board.name);
         let diagnostic = String::from_utf8_lossy(&result.stderr).into_owned();
-        assert!(stdout(result).contains("new-project/state/lead.handover"));
+        assert!(stdout(result).contains("new-project/state/lead.seat"));
         assert!(diagnostic.contains("Pass --board new-project on every board command"));
         if takeover {
             let received = stdout(
                 board
                     .command(&["read", "lead"])
-                    .env_remove("MALAK_HANDOVER")
+                    .env_remove("MALAK_SEAT")
                     .output()
                     .unwrap(),
             );
@@ -426,7 +426,7 @@ fn positional_lead_up_creates_a_project_board_and_takeover_reuses_it() {
         } else {
             let result = board
                 .command(&["send", "lead", "Waiting for the next lead"])
-                .env_remove("MALAK_HANDOVER")
+                .env_remove("MALAK_SEAT")
                 .output()
                 .unwrap();
             stdout(result);
@@ -487,7 +487,7 @@ fn a_named_hook_refuses_a_handover_from_another_board() {
     other.run(&["board", "start", "--detach"]);
     let refused = board
         .command(&["hook", "--check"])
-        .env("MALAK_HANDOVER", other.fixture.state.join("lead.handover"))
+        .env("MALAK_SEAT", other.fixture.state.join("lead.seat"))
         .env("MALAK_HOOK_INBOX", "lead")
         .env("MALAK_HOOK_STATE", board.fixture.home.path().join("hook"))
         .output()

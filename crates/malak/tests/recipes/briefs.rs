@@ -37,7 +37,7 @@ impl Organisation {
             json!({
                 "board":"other", "config":other.config,
                 "id":malak_core::HandoverFile::read(path).unwrap().id().to_string(),
-                "handover":path, "top":false,
+                "seat":path, "top":false,
             })
         };
         let roster = json!({

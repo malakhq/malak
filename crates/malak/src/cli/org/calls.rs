@@ -102,7 +102,7 @@ pub(in crate::cli) fn recorded(
 /// Subs trust their own proven lead's record. The credential
 /// check binds this view to that board; no foreign reader Seat is opened.
 fn checked_by_lead(config: Option<std::path::PathBuf>, text: &str) -> Option<Value> {
-    if crate::cli::participant::preview_handover(config)
+    if crate::cli::participant::preview_seat(config)
         .ok()?
         .id()
         .is_lead()

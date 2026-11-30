@@ -112,8 +112,8 @@ core. The server's size is tracked by `scripts/board-size`.
 ## Connect to a served board
 
 `malak::client::Client` is the other end of a served board. `Client::connect(transport,
-path, mechanism)` reads a handover file, dials the address in it, performs the
-handshake and attaches. Pass the handover's mechanism for a participant and `None` for
+path, mechanism)` reads a seat file, dials the address in it, performs the
+handshake and attaches. Pass the seat's mechanism for a participant and `None` for
 the lead. The client then offers `send`, `read`, `get` and `ack` with the types
 `Handle` uses, so code written against an in-process board moves to a served one by
 changing how it connects. A failed call closes the connection; connect again to

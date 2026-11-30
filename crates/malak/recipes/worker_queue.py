@@ -11,7 +11,7 @@ import time
 
 import board_data as board
 import recipe_output as out
-from recipe_board import handover_identity
+from recipe_board import seat_identity
 
 DEFAULT_WAIT = 30 * 60
 # Unread messages named in a report before the rest are only counted.
@@ -168,29 +168,29 @@ class LaunchRecord:
 
 
 class QueueBoard:
-    def __init__(self, config, state, own_handover=None):
+    def __init__(self, config, state, own_seat=None):
         self.config = config
         self.state = state
-        self.lead = own_handover or state / "lead.handover"
-        self.own_identity = own_handover is not None
+        self.lead = own_seat or state / "lead.seat"
+        self.own_identity = own_seat is not None
         self.identity = self._identity()
 
     def _identity(self):
-        socket, participant, pin = handover_identity(self.lead)
+        socket, participant, pin = seat_identity(self.lead)
         return socket, "lead" if self.own_identity else participant, pin
 
     def status(self):
         try:
             identity = self._identity()
         except FileNotFoundError as error:
-            raise QueueError("board handover is unavailable", 3) from error
+            raise QueueError("board seat is unavailable", 3) from error
         if identity != self.identity:
             raise BoardChanged("board identity changed while the lane was waiting")
-        return board.board_status(self.config, handover=self.lead if self.own_identity else None)
+        return board.board_status(self.config, seat=self.lead if self.own_identity else None)
 
-    def get(self, channel, position, handover=None):
+    def get(self, channel, position, seat=None):
         return board.get_message(channel, str(position), config=self.config,
-                                 handover=handover or self.lead, allow_missing=True)
+                                 seat=seat or self.lead, allow_missing=True)
 
     def unread(self, participant):
         """Describe the worker's unacknowledged inbox messages, or return None."""
@@ -199,8 +199,8 @@ class QueueBoard:
             return record and record.get("sender_name")
         return unread_words(self.status(), participant, sender)
 
-    def exact(self, reference, handover=None):
-        record = self.get(reference["channel"], reference["position"], handover)
+    def exact(self, reference, seat=None):
+        record = self.get(reference["channel"], reference["position"], seat)
         if record is None or message_ref(record) != reference:
             raise QueueError(f"required record {reference['channel']} #{reference['position']} "
                              "is missing or does not match")
@@ -235,7 +235,7 @@ class QueueBoard:
         request = ["--config", self.config, "send", "--json", "--id", identifier, *options,
                    "--", channel, "-"]
         try:
-            result = board.malak(*request, handover=self.lead, body=body)
+            result = board.malak(*request, seat=self.lead, body=body)
         except board.RecipeError as error:
             if error.code != 3:
                 raise
@@ -254,7 +254,7 @@ class QueueBoard:
         if not board.may_retry_send(status["run"], initial, current["run"], now):
             raise QueueError(f"delivery to {channel} could not be confirmed safely") from error
         try:
-            return board.malak(*request, handover=self.lead, body=body)
+            return board.malak(*request, seat=self.lead, body=body)
         except board.RecipeError as unconfirmed:
             if unconfirmed.code == 3:
                 raise QueueError(f"delivery to {channel} could not be confirmed") from unconfirmed
@@ -347,7 +347,7 @@ def await_report(connection, name):
         time.sleep(TICK)
 
 
-def verify_handoff(connection, brief, handover, forwarded=None):
+def verify_handoff(connection, brief, seat, forwarded=None):
     """Check both identities together using prefix retention in one board run."""
     participant = brief["channel"].removeprefix("to/")
     while True:
@@ -357,8 +357,8 @@ def verify_handoff(connection, brief, handover, forwarded=None):
         if forwarded is not None:
             # Retention removes a prefix. Read the newer note first; if the
             # older brief is still readable afterward, both remain at that point.
-            connection.exact(forwarded, handover)
-        connection.exact(brief, handover)
+            connection.exact(forwarded, seat)
+        connection.exact(brief, seat)
         after = connection.status()
         if before["run"] != after["run"]:
             continue

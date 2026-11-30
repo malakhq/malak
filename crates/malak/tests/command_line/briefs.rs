@@ -3,13 +3,13 @@
 use super::*;
 
 fn name(board: &Fixture) -> String {
-    run(&mut board.without_handover(&["recipe", "__board-name"]))
+    run(&mut board.without_seat(&["recipe", "__board-name"]))
         .trim()
         .to_owned()
 }
 
 fn put(board: &Fixture, kind: &str, replaces: Option<u64>, text: &str) {
-    let mut command = board.without_handover(&[
+    let mut command = board.without_seat(&[
         "recipe",
         "brief",
         "put",
@@ -18,7 +18,7 @@ fn put(board: &Fixture, kind: &str, replaces: Option<u64>, text: &str) {
         "--kind",
         kind,
     ]);
-    command.env("MALAK_HANDOVER", board.lead());
+    command.env("MALAK_SEAT", board.lead());
     if let Some(position) = replaces {
         command.args(["--replaces", &position.to_string()]);
     }
@@ -39,7 +39,8 @@ fn put(board: &Fixture, kind: &str, replaces: Option<u64>, text: &str) {
 }
 
 fn view(board: &Fixture, words: &[&str]) -> Value {
-    let mut command = board.without_handover(words);
+    let mut command = board.without_seat(words);
+    command.env("MALAK_SEAT", board.lead());
     if !words.contains(&"--json") {
         command.arg("--json");
     }
@@ -115,8 +116,8 @@ fn a_sub_cannot_read_briefs() {
     put(&board, "plan", None, "Lead text");
 
     let output = board
-        .without_handover(&["briefs", "--json"])
-        .env("MALAK_HANDOVER", &sub)
+        .without_seat(&["briefs", "--json"])
+        .env("MALAK_SEAT", &sub)
         .output()
         .unwrap();
 
@@ -131,8 +132,8 @@ fn a_sub_cannot_get_the_raw_briefs_channel() {
     put(&board, "spec", None, "Lead text");
 
     let output = board
-        .without_handover(&["get", "briefs", "1"])
-        .env("MALAK_HANDOVER", &sub)
+        .without_seat(&["get", "briefs", "1"])
+        .env("MALAK_SEAT", &sub)
         .output()
         .unwrap();
 
@@ -145,7 +146,7 @@ fn the_client_refuses_to_trim_briefs() {
     put(&board, "report", None, "Retained text");
 
     let output = board
-        .without_handover(&["trim", "briefs", "2"])
+        .without_seat(&["trim", "briefs", "2"])
         .output()
         .unwrap();
 
@@ -158,7 +159,9 @@ fn a_large_brief_result_reports_omissions_and_how_to_page() {
     let board = Fixture::new();
     put(&board, "report", None, &"🦀".repeat(12_000));
 
-    let output = run(&mut board.without_handover(&["brief", "get", &name(&board), "1", "--json"]));
+    let output = run(board
+        .without_seat(&["brief", "get", &name(&board), "1", "--json"])
+        .env("MALAK_SEAT", board.lead()));
     let result: Value = serde_json::from_str(&output).unwrap();
 
     assert!(output.len() <= 32 * 1024);

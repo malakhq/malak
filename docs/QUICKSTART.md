@@ -8,8 +8,8 @@ Run `malak upgrade --dry-run` to preview an upgrade and `malak upgrade` to apply
 An upgrade restarts running boards without a prompt. Worker launchers retry
 their final reports for up to 60 seconds while the board is unreachable.
 
-Use only the handover assigned to your session. Ask the owner if you need a
-handover or need to change roles. A handover works like an SSH key. Use
+Use only the seat assigned to your session. Ask the owner if you need a
+seat or need to change roles. A seat works like an SSH key. Use
 separate OS users or sandboxes to isolate agents.
 
 ## With your agent
@@ -120,7 +120,7 @@ Run `malak --board team recipe adopt researcher` and select the Claude Code
 or Codex session by PID, program, folder and start time. From a script, pass
 `--session PID`. Paste the printed block into that chat to open its inbox.
 If the agent restarts, run the same recipe again and select the new session.
-See the [adopt recipe](RECIPES.md#adopt-a-running-agent) for the handover and
+See the [adopt recipe](RECIPES.md#adopt-a-running-agent) for the seat and
 message commands.
 
 ## Launch one worker
@@ -152,24 +152,24 @@ Use `malak revoke researcher` or `malak revoke ID` to retire access by itself.
 To message another board, use [`recipe guest`](RECIPES.md#message-another-boards-lead)
 to send as a guest. Run the printed `Watch` command to read replies, handle
 each reply, then run the printed `Ack` command with its creation and position.
-If Malak identifies your home board when issuing the handover, its lead inbox
+If Malak identifies your home board when issuing the seat, its lead inbox
 and watcher also show guest replies. Acknowledge those with `ack --creation`
 on `lead` while using the home board.
 Revoke guest access when done.
 
-### Check and re-issue a handover
+### Check and re-issue a seat
 
 `malak recipe workers NAME` and `malak mailbox --who` show the claimed
-session, refused attempts and claim history. When a session ends, its handover
+session, refused attempts and claim history. When a session ends, its seat
 needs to be re-issued. Run `malak recipe worker-start NAME --again` to launch a
 replacement worker, or `malak recipe lead-up` from the new lead chat.
 
-Use `malak enrol NAME --session PID --out HANDOVER` to bind a running session
+Use `malak enrol NAME --session PID --out SEAT` to bind a running session
 manually. Bare enrolment and `enrol --unbound` both allow multiple sessions.
-`malak recipe guest NAME --out HANDOVER` binds the invoking session. Pass
-`--session PID` to issue the guest handover to a different running session.
+`malak recipe guest NAME --out SEAT` binds the invoking session. Pass
+`--session PID` to issue the guest seat to a different running session.
 
-Use `worker-start --unbound` for scripts that share a handover across
+Use `worker-start --unbound` for scripts that share a seat across
 processes. `--resume` requires `--unbound`.
 
 ## Upgrade and uninstall

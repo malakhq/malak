@@ -4,7 +4,7 @@ use super::{
     board_names,
     config::{self, Config, io_error},
     mailbox::REFRESH,
-    participant::{GuestRecord, Session, preview_handover},
+    participant::{GuestRecord, Session, preview_seat},
 };
 use malak::{ChannelName, CreationId, Error};
 use malak_core::HandoverFile;
@@ -40,7 +40,7 @@ impl GuestShown {
 #[derive(Deserialize, Serialize)]
 pub(super) struct GuestInbox {
     pub board: String,
-    handover: PathBuf,
+    seat: PathBuf,
     pin: [u8; 32],
     inbox: String,
 }
@@ -52,11 +52,11 @@ impl GuestInbox {
     }
 
     fn attach(&self) -> Result<Session, Error> {
-        let handover = HandoverFile::read(&self.handover)?;
-        if handover.board_key() != &self.pin || handover.id().inbox().as_str() != self.inbox {
-            return Err(Error::refused("registered guest handover changed identity"));
+        let seat = HandoverFile::read(&self.seat)?;
+        if seat.board_key() != &self.pin || seat.id().inbox().as_str() != self.inbox {
+            return Err(Error::refused("registered guest seat changed identity"));
         }
-        Session::open_guest(handover, REFRESH)
+        Session::open_guest(seat, REFRESH)
     }
 
     pub fn read(&self, limit: Option<u64>) -> Vec<GuestRecord> {
@@ -108,15 +108,15 @@ impl GuestInbox {
 pub(super) fn register(config: Option<PathBuf>, board: &str, path: &Path) -> Result<(), Error> {
     let home = Config::read(config)?.board;
     let path = std::path::absolute(path).map_err(io_error)?;
-    let handover = HandoverFile::read(&path)?;
-    if handover.id().is_lead() || home.check_handover(&path, &handover).is_ok() {
-        return Err(Error::refused("use a guest handover for another board"));
+    let seat = HandoverFile::read(&path)?;
+    if seat.id().is_lead() || home.check_seat(&path, &seat).is_ok() {
+        return Err(Error::refused("use a guest seat for another board"));
     }
     let entry = GuestInbox {
         board: board.to_owned(),
-        handover: path,
-        pin: *handover.board_key(),
-        inbox: handover.id().inbox().to_string(),
+        seat: path,
+        pin: *seat.board_key(),
+        inbox: seat.id().inbox().to_string(),
     };
     let root = Directory::open(&home.state).map_err(io_error)?;
     let (folder, _) = root.child_or_create(OsStr::new(FOLDER)).map_err(io_error)?;
@@ -126,9 +126,8 @@ pub(super) fn register(config: Option<PathBuf>, board: &str, path: &Path) -> Res
 fn save(folder: &Directory, entry: GuestInbox) -> io::Result<()> {
     folder.file().lock()?;
     let mut entries = load(folder)?;
-    entries.retain(|old| {
-        old.handover != entry.handover && (old.pin != entry.pin || old.inbox != entry.inbox)
-    });
+    entries
+        .retain(|old| old.seat != entry.seat && (old.pin != entry.pin || old.inbox != entry.inbox));
     entries.push(entry);
     let staged = folder.open_file(STAGED, OFlag::O_WRONLY | OFlag::O_CREAT)?;
     staged.set_len(0)?;
@@ -148,21 +147,21 @@ fn load(folder: &Directory) -> io::Result<Vec<GuestInbox>> {
 
 pub(super) fn for_lead(config: &Option<PathBuf>) -> Vec<GuestInbox> {
     if let Ok(board) = Config::read(config.clone())
-        && let Ok(lead) = preview_handover(config.clone())
+        && let Ok(lead) = preview_seat(config.clone())
         && lead.id().is_lead()
     {
         return for_board(&board.board);
     }
-    // A handover alone can select a named home board when the caller did not
+    // A seat alone can select a named home board when the caller did not
     // explicitly select a config. Resolve it by socket and pinned board key.
     if config.is_none()
-        && let Some(path) = std::env::var_os("MALAK_HANDOVER").map(PathBuf::from)
+        && let Some(path) = crate::cli::caller_policy::selected_seat()
         && let Ok(lead) = HandoverFile::read(&path)
         && lead.id().is_lead()
         && let Ok(boards) = board_names::list_quiet()
     {
         for board in boards.into_iter().filter_map(|entry| entry.board.ok()) {
-            if board.check_handover(&path, &lead).is_ok() {
+            if board.check_seat(&path, &lead).is_ok() {
                 return for_board(&board);
             }
         }

@@ -383,9 +383,9 @@ fn a_progress_report_cannot_release_a_queue() {
     let clock = QueueClock::new(&board, SystemTime::now());
     let mut b = clock.waiting(&board, &["touch", "b.started"]);
     let log = a.read_log();
-    let handover = announced_handover(&log);
+    let seat = announced_seat(&log);
     run(participant_command(
-        handover,
+        seat,
         &[
             "send",
             "--kind",
@@ -621,7 +621,7 @@ fn killing_a_waiter_does_not_restart_it_with_the_board() {
     let board = scratch();
     let mut a = gated(&board);
     let mut b = waiting(&board, "b", "a", &[], &["touch", "automatic"]);
-    b.signal(Signal::SIGKILL);
+    b.group_signal(Signal::SIGKILL);
     b.finish(false);
     run(board.owner(&["board", "stop"]));
     board.start();
@@ -726,7 +726,7 @@ fn invalid_queue_requests_leave_no_new_enrolment() {
     }
     let log = a.read_log();
     let mut unauthorized = queue(&board, "b", "a", &["--brief", "brief"], &["true"]);
-    unauthorized.env("MALAK_HANDOVER", announced_handover(&log));
+    unauthorized.env("MALAK_SEAT", announced_seat(&log));
     assert!(!output(unauthorized).status.success());
     assert_eq!(
         board.status()["participants"].as_array().unwrap().len(),
@@ -939,11 +939,12 @@ fn failed_queued_hook_check_uses_worker_start_cleanup() {
 fn revoked_predecessor_cannot_be_replaced_by_name() {
     let board = scratch();
     let _a = gated(&board);
-    let mut b = waiting(&board, "b", "a", &[], &["touch", "b.started"]);
-    b.group_signal(Signal::SIGSTOP);
+    let clock = QueueClock::new(&board, SystemTime::now());
+    clock.pause();
+    let mut b = clock.waiting(&board, &["touch", "b.started"]);
     run(board.owner(&["revoke", &id(&board, "a")]));
     run(worker(&board, "a", &[], &["true"]));
-    b.group_signal(Signal::SIGCONT);
+    clock.set(clock.start);
     b.finish(false);
     assert!(!marker(&board, "b.started"));
 }
@@ -952,14 +953,15 @@ fn revoked_predecessor_cannot_be_replaced_by_name() {
 fn a_trimmed_final_report_cannot_release_a_queue() {
     let board = scratch();
     let mut a = gated(&board);
-    let mut b = waiting(&board, "b", "a", &[], &["touch", "b.started"]);
-    b.group_signal(Signal::SIGSTOP);
+    let clock = QueueClock::new(&board, SystemTime::now());
+    clock.pause();
+    let mut b = clock.waiting(&board, &["touch", "b.started"]);
     release(&board);
     a.finish(true);
     let report = reports(&board).remove(0);
     let cutoff = report["position"].as_u64().unwrap() + 1;
     run(board.owner(&["trim", "lead", &cutoff.to_string()]));
-    b.group_signal(Signal::SIGCONT);
+    clock.set(clock.start);
     b.finish(false);
     assert!(!marker(&board, "b.started"));
     assert!(
@@ -1011,11 +1013,11 @@ fn a_replacement_board_cannot_release_a_waiter() {
     other.start();
     let _a = gated(&board);
     let mut b = waiting(&board, "b", "a", &[], &["touch", "b.started"]);
-    let handover = board.state.join("lead.handover");
-    let original = fs::read(&handover).unwrap();
-    fs::copy(other.state.join("lead.handover"), &handover).unwrap();
+    let seat = board.state.join("lead.seat");
+    let original = fs::read(&seat).unwrap();
+    fs::copy(other.state.join("lead.seat"), &seat).unwrap();
     b.finish(false);
-    fs::write(handover, original).unwrap();
+    fs::write(seat, original).unwrap();
     assert!(!marker(&board, "b.started"));
     assert!(b.read_log().contains("board identity changed"));
 }
@@ -1024,11 +1026,12 @@ fn a_replacement_board_cannot_release_a_waiter() {
 fn a_different_retained_record_cannot_replace_the_final_report() {
     let board = scratch();
     let mut a = gated(&board);
-    let mut b = waiting(&board, "b", "a", &[], &["touch", "b.started"]);
-    b.group_signal(Signal::SIGSTOP);
+    let clock = QueueClock::new(&board, SystemTime::now());
+    clock.pause();
+    let mut b = clock.waiting(&board, &["touch", "b.started"]);
     let log = a.read_log();
     run(participant_command(
-        announced_handover(&log),
+        announced_seat(&log),
         &["send", "lead", "--kind", "report", "Worker exit status: 0"],
     ));
     release(&board);
@@ -1040,7 +1043,7 @@ fn a_different_retained_record_cannot_replace_the_final_report() {
     let mut evidence: Value = serde_json::from_slice(&fs::read(&store).unwrap()).unwrap();
     evidence["report"]["position"] = json!(1);
     fs::write(&store, serde_json::to_vec(&evidence).unwrap()).unwrap();
-    b.group_signal(Signal::SIGCONT);
+    clock.set(clock.start);
     b.finish(false);
     assert!(!marker(&board, "b.started"));
     assert!(b.read_log().contains("is missing or does not match"));

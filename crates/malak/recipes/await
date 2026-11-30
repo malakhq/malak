@@ -11,7 +11,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import board_data as board
-from recipe_board import board_config, handover_identity, selected_config
+from recipe_board import board_config, seat_identity, selected_config
 import recipe_output as out
 from worker_queue import DEFAULT_WAIT, Expired, QueueBoard, QueueError, await_report
 
@@ -47,9 +47,9 @@ def main():
         config = (selected_config(args.board, args.config) or board_config()).absolute()
         with config.open("rb") as source:
             connection = QueueBoard(config, board.board_state(source).absolute())
-        if selected := os.environ.get("MALAK_HANDOVER"):
-            if handover_identity(selected) != connection.identity:
-                raise QueueError("a lead handover for the selected board is required")
+        if selected := os.environ.get("MALAK_SEAT"):
+            if seat_identity(selected) != connection.identity:
+                raise QueueError("a lead seat for the selected board is required")
             board.check_board(config, selected)
         report, status = await_report(connection, args.name)
     finally:
