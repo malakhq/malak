@@ -13,7 +13,7 @@ pub use folder::StateFolder;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use disk::{DiskError, InspectedJournal, Journal, Save};
+pub use disk::{DiskError, InspectedJournal, Journal, ReadOnlyJournal, Save};
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod kill;

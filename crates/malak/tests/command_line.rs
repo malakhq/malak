@@ -40,6 +40,8 @@ mod help;
 mod hook;
 #[path = "command_line/inbox_names.rs"]
 mod inbox_names;
+#[path = "command_line/offline_claims.rs"]
+mod offline_claims;
 #[path = "command_line/output.rs"]
 mod output;
 #[path = "command_line/owner_confirmation.rs"]

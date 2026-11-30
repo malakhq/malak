@@ -295,6 +295,12 @@ malak tail --channel lead
 
 ## `malak recover`
 
+Offline session bindings still apply after clearing `MALAK_SEAT`. If stored
+claims are unknown, an unseated owner can use `malak recover --claims-unknown`
+or `malak board start --claims-unknown` and type the board name at a terminal.
+The audited override relies on same-user trust and refuses selected or proven
+bound seats. It does not bypass journal or store checks.
+
 ```sh
 # Inspect the stopped Markdown board for damaged channels.
 malak board stop

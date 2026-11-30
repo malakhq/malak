@@ -1,5 +1,6 @@
 use crate::journal_entry::{SavedKeys, StartupEntry};
 use crate::{CreationId, Error};
+use malak_journal::Checkpoint;
 use malak_journal::InspectedJournal;
 use std::collections::HashSet;
 
@@ -84,7 +85,11 @@ impl Start {
     }
 
     pub(super) fn load(inspected: InspectedJournal) -> Result<Self, Error> {
-        let (keys, lead, complete, run) = prefix(&inspected)?;
+        let (keys, lead, complete, run) = prefix(
+            inspected
+                .accepted_entries()
+                .map_err(|error| Error::unavailable(format!("board journal: {error}")))?,
+        )?;
         Ok(Self {
             inspected,
             keys,
@@ -98,10 +103,13 @@ impl Start {
 type InitialRun = Option<(u64, [u8; 16])>;
 type Prefix = (Option<Box<SavedKeys>>, Option<Lead>, bool, InitialRun);
 
-fn prefix(inspected: &InspectedJournal) -> Result<Prefix, Error> {
-    let mut entries = inspected
-        .accepted_entries()
-        .map_err(|error| Error::unavailable(format!("board journal: {error}")))?;
+pub(super) fn first_run<'a>(
+    entries: impl Iterator<Item = (Checkpoint, &'a [u8])>,
+) -> Result<Option<u64>, Error> {
+    Ok(prefix(entries)?.3.map(|(sequence, _)| sequence))
+}
+
+fn prefix<'a>(mut entries: impl Iterator<Item = (Checkpoint, &'a [u8])>) -> Result<Prefix, Error> {
     let Some((_, first)) = entries.next() else {
         return Ok((None, None, false, None));
     };

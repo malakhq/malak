@@ -6,7 +6,9 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 
 mod archive;
+mod read_only;
 mod snapshot;
+pub use read_only::ReadOnlyJournal;
 use snapshot::Snapshot;
 
 const PREFIX: &str = "entries-";
@@ -76,7 +78,30 @@ impl StateFolder {
     /// The result retains the directory lock. Approve the state against the
     /// store before activating it for writes.
     pub fn inspect(self) -> io::Result<InspectedJournal> {
-        let snapshot = match read_file(&self, snapshot::FILE) {
+        let contents = Contents::read(entry_files(&self)?, |name| read_file(&self, name))?;
+        Ok(InspectedJournal {
+            folder: self,
+            snapshot: contents.snapshot,
+            loaded: contents.loaded,
+            files: contents.files,
+            entries: contents.entries,
+        })
+    }
+}
+
+struct Contents {
+    snapshot: Option<Snapshot>,
+    loaded: Loaded,
+    files: Vec<u64>,
+    entries: Vec<(Checkpoint, Vec<u8>)>,
+}
+
+impl Contents {
+    fn read(
+        files: Vec<u64>,
+        mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
+    ) -> io::Result<Self> {
+        let snapshot = match read(snapshot::FILE) {
             Ok(bytes) => Some(Snapshot::decode(bytes)?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
@@ -84,7 +109,7 @@ impl StateFolder {
         let base = snapshot
             .as_ref()
             .map_or(Checkpoint::EMPTY, |value| value.checkpoint);
-        let files: Vec<_> = entry_files(&self)?
+        let files: Vec<_> = files
             .into_iter()
             .filter(|&number| number > base.sequence)
             .collect();
@@ -92,7 +117,7 @@ impl StateFolder {
         let mut replay = Replay::new(base);
         let mut entries = Vec::new();
         for &number in &files {
-            let bytes = read_file(&self, &entry_name(number))?;
+            let bytes = read(&entry_name(number))?;
             replay
                 .file(number, &bytes, |at, payload| {
                     entries.push((at, payload.to_vec()))
@@ -100,8 +125,7 @@ impl StateFolder {
                 .map_err(invalid)?;
         }
         let loaded = replay.finish().map_err(invalid)?;
-        Ok(InspectedJournal {
-            folder: self,
+        Ok(Self {
             snapshot,
             loaded,
             files,
@@ -413,15 +437,17 @@ fn entry_files(folder: &StateFolder) -> io::Result<Vec<u64>> {
         let entry = entry?;
         let name = entry.file_name().to_bytes();
         if name.starts_with(PREFIX.as_bytes()) {
-            let number = std::str::from_utf8(name)
-                .ok()
-                .and_then(entry_number)
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "invalid numbered journal file")
-                })?;
+            let number = checked_entry_number(name)?;
             files.push(number);
         }
     }
     files.sort_unstable();
     Ok(files)
+}
+
+fn checked_entry_number(name: &[u8]) -> io::Result<u64> {
+    std::str::from_utf8(name)
+        .ok()
+        .and_then(entry_number)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid numbered journal file"))
 }

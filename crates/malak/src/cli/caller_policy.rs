@@ -96,6 +96,7 @@ enum Actor {
     Sub,
     InvalidSeat,
     MissingSeat(PathBuf),
+    UnknownBinding(PathBuf),
 }
 
 pub(in crate::cli) struct Caller {
@@ -266,29 +267,45 @@ pub(in crate::cli) fn capture(
         });
     }
     let mut found: Option<(PathBuf, String, bool)> = None;
+    let mut unknown = None;
     for path in paths {
         // Classification must not emit another board's version warnings or
         // consume the warning intended for the user's selected target.
-        let status = Config::read(Some(path.clone()))
-            .and_then(|config| super::owner_for_board_quiet(&config.board))
+        let Ok(config) = Config::read(Some(path.clone())) else {
+            continue;
+        };
+        let status = super::owner_for_board_quiet(&config.board)
             .and_then(|(mut owner, _, _)| owner_commands::status(&mut owner, &[]));
-        let Ok(status) = status else { continue };
-        for person in status["participants"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|person| bound(person, session))
-        {
-            let lead = person["id"] == "lead";
+        let ids = match status {
+            Ok(status) => status["participants"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|person| bound(person, session))
+                .filter_map(|person| person["id"].as_str().map(str::to_owned))
+                .collect(),
+            Err(_) => {
+                match malak_core::inspect_session_claim(&config.board.state, process.identity) {
+                    malak_core::SessionClaim::Bound(id) => vec![id.as_str().to_owned()],
+                    malak_core::SessionClaim::Unbound | malak_core::SessionClaim::NeverRan => {
+                        Vec::new()
+                    }
+                    malak_core::SessionClaim::Unknown => {
+                        if unknown.is_none() || path == target {
+                            unknown = Some(path.clone());
+                        }
+                        Vec::new()
+                    }
+                }
+            }
+        };
+        for id in ids {
+            let lead = id == "lead";
             if found
                 .as_ref()
                 .is_none_or(|(_, _, prior_lead)| lead && (!prior_lead || path == target))
             {
-                found = Some((
-                    path.clone(),
-                    person["id"].as_str().unwrap_or("").to_owned(),
-                    lead,
-                ));
+                found = Some((path.clone(), id, lead));
             }
         }
     }
@@ -303,6 +320,8 @@ pub(in crate::cli) fn capture(
         } else {
             Actor::Sub
         }
+    } else if let Some(board) = unknown {
+        Actor::UnknownBinding(board)
     } else {
         Actor::Owner
     };
@@ -345,7 +364,7 @@ fn decision(caller: &Caller, request: &Request) -> Result<&'static str, Error> {
         } if same_board(board, &request.config) => match request.scope {
             Scope::OwnBoardAndSubs => Ok("bound lead"),
             Scope::OwnerOnly => Err(Error::refused(format!(
-                "{} is owner-only; a lead Seat cannot become the owner at a terminal",
+                "{} is owner-only on board {name:?}; a lead Seat cannot become the owner at a terminal",
                 request.operation
             ))),
             Scope::ExistingTopLead => {
@@ -377,6 +396,14 @@ fn decision(caller: &Caller, request: &Request) -> Result<&'static str, Error> {
             "no seat file at {}; refusing owner fallback",
             path.display()
         ))),
+        Actor::UnknownBinding(board) if request.effect == Effect::Changes => {
+            let name = board_names::name(&super::board_group::Entry::read(board.clone()));
+            Err(Error::refused(format!(
+                "session claims are unknown for offline board {name:?} ({}): stored state is incomplete, unreadable or changed; refusing owner fallback; start the board, or run from a terminal not bound to a seat; recover or board start --claims-unknown requires typed owner confirmation and relies on same-user trust",
+                board.display()
+            )))
+        }
+        Actor::UnknownBinding(_) => Ok("owner terminal"),
         Actor::Owner if matches!(request.scope, Scope::ExistingTopLead) => Err(Error::refused(
             "lead-up cannot activate or take over the organisation top board; the owner must use top add and top switch with typed confirmation",
         )),
@@ -565,6 +592,39 @@ pub(in crate::cli) fn command_with(
     scope: Scope,
     parameters: Value,
 ) -> Result<Authorisation, Error> {
+    command_inner(config, operation, participant, scope, parameters, false)
+}
+
+/// The explicit owner escape for unreadable claims is limited to recovery or
+/// resuming this board, and always requires typed confirmation.
+pub(in crate::cli) fn recovery_command(
+    config: Option<PathBuf>,
+    operation: Operation,
+    parameters: Value,
+    claims_unknown: bool,
+) -> Result<Authorisation, Error> {
+    debug_assert!(matches!(
+        operation,
+        Operation::BoardStart | Operation::Recover
+    ));
+    command_inner(
+        config,
+        operation,
+        "board",
+        Scope::OwnerOnly,
+        parameters,
+        claims_unknown,
+    )
+}
+
+fn command_inner(
+    config: Option<PathBuf>,
+    operation: Operation,
+    participant: &str,
+    scope: Scope,
+    parameters: Value,
+    claims_unknown: bool,
+) -> Result<Authorisation, Error> {
     let (operation, effect) = operation.policy();
     let selected = config.clone();
     let config = std::path::absolute(config.map_or_else(super::config::default_path, Ok)?)
@@ -615,6 +675,9 @@ pub(in crate::cli) fn command_with(
             return Err(error);
         }
     }
+    if claims_unknown {
+        return confirm_unknown_claims(&caller, request);
+    }
     if let Some(auth) = actions::check(&caller, &request, &parameters)? {
         return Ok(auth);
     }
@@ -628,6 +691,32 @@ pub(in crate::cli) fn command_with(
         return Ok(auth);
     }
     check(&caller, &request)
+}
+
+fn confirm_unknown_claims(caller: &Caller, mut request: Request) -> Result<Authorisation, Error> {
+    if !matches!(&caller.actor, Actor::UnknownBinding(board) if board == &request.config) {
+        let error = Error::refused(
+            "--claims-unknown requires unknown claims on the selected board and is refused for a selected or bound seat",
+        );
+        audit(&request, &caller.snapshot, false, &error.to_string())?;
+        return Err(error);
+    }
+    let action = if request.operation == "recover" {
+        "recovery"
+    } else {
+        "resume"
+    };
+    request.operation = format!("claims-unknown {action}");
+    request.prompt = Some(format!(
+        "Session claims could not be proven; this override relies on same-user trust. Type {} to allow claims-unknown {action}: ",
+        request.confirmation
+    ));
+    let owner = Caller {
+        snapshot: caller.snapshot.clone(),
+        session: caller.session,
+        actor: Actor::Owner,
+    };
+    check_confirmation(&owner, &request, true)
 }
 
 /// Delegate the already-checked start to the short-lived native child used by
