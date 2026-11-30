@@ -1,8 +1,10 @@
 """Export a checked build tag or private main to a local public repository."""
 
 import argparse
+import ast
 from contextlib import contextmanager
 import fcntl
+import io
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tokenize
 
 from process_cleanup import cleanup_on_interrupt, command_process, private_check_run
 from release_identity import identity_environment, release_identity
@@ -25,12 +28,15 @@ SIGNATURES = {
     "private specification reference": re.compile(
         rb"""
         (?i:\bspec\.md\b)
-        |(?<![\w.])[A-Z]\.[0-9]+(?:\.[0-9]+)*\b
+        |(?<![\w.])[A-Z]{1,2}\.[0-9]+(?:\.[0-9]+)*\b
         |(?:\xc2\xa7)+[ \t]*[0-9]+(?:\.[0-9]+)*\b
         |(?i:\b(?:spec(?:ification)?(?:\s+sections?)?|section))\s+`?[0-9]+(?:\.[0-9]+)*\b
         |(?i:\bsections?)\s+`?[A-Z](?![\w/])
         |(?i:\bsections)\s+`?[0-9]+(?:\.[0-9]+)+\b
         |(?i:\bdecisions?)\s+\#?[ \t]*[0-9]+\b(?!\.[.0-9])
+        |(?i:\(answers?)\s+[0-9]+\b
+        |\bQ[0-9]+\b(?![.0-9]|[ \t,]*[-+0-9.])
+        |\bR-[0-9]{3}\b
         """,
         re.X,
     ),
@@ -56,6 +62,16 @@ COAUTHORS = (
     ("Claude Opus 5.5", "anthropic.com"),
     ("Codex Sol 6.2", "openai.com"),
 )
+# The lead-approved paired audit wording is also an internal comparison.
+# Keep this exception exact and local; arbitrary string edits remain code edits.
+CODE_REFERENCE_REPLACEMENTS = {
+    # fresh-state-authority: both the producer and comparison must change.
+    PurePosixPath("crates/malak/src/cli/caller_policy.rs"): (
+        b"unseated owner; decision " + b"164 needs no prompt",
+        b"unseated owner; fresh state needs no prompt",
+        2,
+    ),
+}
 
 
 def git(repo, *args, env, **kwargs):
@@ -120,6 +136,10 @@ def run_tag_check(build, commit, scratch, env):
 
 def exclusions(build, commit, env):
     manifest = git_output(build, "show", commit + b":.release-exclude", env=env)
+    return exclusion_paths(manifest)
+
+
+def exclusion_paths(manifest):
     paths = set()
     for line in os.fsdecode(manifest).splitlines():
         line = line.strip()
@@ -152,6 +172,200 @@ def archived_files(build, commit, scratch, env, excluded):
                         yield path, mode, contents.read()
                 else:
                     raise ReleaseError(f"unsupported archive entry: {str(path)!r}")
+
+
+def private_reference_paths(files):
+    pattern = SIGNATURES["private specification reference"]
+    return {path for path, _mode, contents in files
+            if pattern.search(os.fsencode(path)) or pattern.search(contents)}
+
+
+def check_private_references(root):
+    """Check tracked working files, with the export's path exclusions."""
+    excluded = exclusion_paths((root / ".release-exclude").read_bytes())
+    paths = git_output(root, "ls-files", "--cached", "-z", env=os.environ).split(b"\0")
+    files = []
+    for name in paths:
+        path = PurePosixPath(os.fsdecode(name))
+        if not name or is_excluded(path, excluded):
+            continue
+        source = root / path
+        if source.is_symlink():
+            files.append((path, b"120000", os.fsencode(os.readlink(source))))
+        elif source.is_file():
+            files.append((path, b"100644", source.read_bytes()))
+    findings = private_reference_paths(files)
+    if findings:
+        raise ReleaseError("private specification references in exported files:\n" +
+                           "\n".join(f"  {str(path)!r}" for path in sorted(findings)))
+
+
+def prose_projection(source, comments, literals=()):
+    """Retain every code line exactly, including lines inside string literals."""
+    removed = bytearray(len(source))
+    protected = bytearray(len(source))
+    for start, end in comments:
+        removed[start:end] = b"\1" * (end - start)
+    for start, end in literals:
+        protected[start:end] = b"\1" * (end - start)
+    result = []
+    offset = 0
+    for line in source.splitlines(keepends=True):
+        end = offset + len(line)
+        kept = "".join(char for index, char in enumerate(line, offset) if not removed[index])
+        if kept.strip() or any(protected[offset:end]):
+            result.append(kept.rstrip("\r\n"))
+        offset = end
+    return result
+
+
+def python_projection(source):
+    lines = source.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+
+    def position(row, column):
+        return offsets[row - 1] + column
+
+    comments, literals = [], []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        span = (position(*token.start), position(*token.end))
+        if token.type == tokenize.COMMENT:
+            # Encoding declarations and the interpreter line affect execution.
+            if not (token.start[0] <= 2 and (
+                    re.search(r"coding[:=]", token.string) or token.string.startswith("#!"))):
+                comments.append(span)
+        elif token.type == tokenize.STRING or tokenize.tok_name[token.type].startswith(("FSTRING_", "TSTRING_")):
+            literals.append(span)
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not node.body or not isinstance(node.body[0], ast.Expr):
+            continue
+        value = node.body[0].value
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+            continue
+        # AST columns count UTF-8 bytes; tokenize columns count characters.
+        start = len(lines[value.lineno - 1].encode()[:value.col_offset].decode())
+        end = len(lines[value.end_lineno - 1].encode()[:value.end_col_offset].decode())
+        span = (position(value.lineno, start), position(value.end_lineno, end))
+        comments.append(span)
+        literals = [(a, b) for a, b in literals if not (span[0] <= a and b <= span[1])]
+    return prose_projection(source, comments, literals)
+
+
+def rust_projection(source):
+    comments, literals = [], []
+    raw_string = re.compile(r'(?:b|c)?r(#{0,255})"')
+    character = re.compile(r"(?:b)?'(?:\\u\{[0-9a-fA-F_]+\}|\\x[0-9a-fA-F]{2}|\\.|[^'\\])'")
+    index = 0
+    while index < len(source):
+        start = index
+        if source.startswith("//", index):
+            end = source.find("\n", index)
+            index = len(source) if end < 0 else end
+            comments.append((start, index))
+        elif source.startswith("/*", index):
+            depth = 1
+            index += 2
+            while depth and index < len(source):
+                if source.startswith("/*", index):
+                    depth += 1
+                    index += 2
+                elif source.startswith("*/", index):
+                    depth -= 1
+                    index += 2
+                else:
+                    index += 1
+            if depth:
+                raise ValueError("unterminated Rust comment")
+            comments.append((start, index))
+        else:
+            raw = raw_string.match(source, index)
+            char = character.match(source, index)
+            if raw:
+                closing = '"' + raw[1]
+                end = source.find(closing, raw.end())
+                if end < 0:
+                    raise ValueError("unterminated Rust raw string")
+                index = end + len(closing)
+            elif char:
+                index = char.end()
+            elif source[index] == '"':
+                index += 1
+                while index < len(source) and source[index] != '"':
+                    index += 2 if source[index] == "\\" else 1
+                if index >= len(source):
+                    raise ValueError("unterminated Rust string")
+                index += 1
+            else:
+                index += 1
+                continue
+            literals.append((start, index))
+    return prose_projection(source, comments, literals)
+
+
+def text_only_change(path, before, after, mode):
+    if b"\0" in before or b"\0" in after:
+        return False
+    try:
+        old, new = before.decode("utf-8"), after.decode("utf-8")
+        if path.suffix in {".md", ".txt"} or path.name in {"README", "LICENSE"}:
+            return mode == b"100644" and not before.startswith(b"#!") and not after.startswith(b"#!")
+        if path.suffix == ".py" or before.startswith(b"#!/usr/bin/env python3"):
+            return python_projection(old) == python_projection(new)
+        if path.suffix == ".rs":
+            if replacement := CODE_REFERENCE_REPLACEMENTS.get(path):
+                phrase, wording, count = replacement
+                if before.count(phrase) == count and after.count(wording) == count and phrase not in after:
+                    old = before.replace(phrase, wording).decode("utf-8")
+            return rust_projection(old) == rust_projection(new)
+    except (UnicodeError, SyntaxError, tokenize.TokenError, ValueError):
+        return False
+    return False
+
+
+def validate_text_changes(before, after):
+    """Allow only reference-bearing text changes; preserve code, paths and modes."""
+    old = {path: (mode, contents) for path, mode, contents in before}
+    new = {path: (mode, contents) for path, mode, contents in after}
+    if old.keys() != new.keys():
+        raise ReleaseError("text patch cannot add, delete or rename files")
+    allowed = private_reference_paths(before)
+    changed = []
+    for path, (mode, contents) in old.items():
+        new_mode, new_contents = new[path]
+        if mode != new_mode:
+            raise ReleaseError(f"text patch cannot change file mode: {str(path)!r}")
+        if contents == new_contents:
+            continue
+        if path not in allowed or mode not in {b"100644", b"100755"}:
+            raise ReleaseError(f"text patch can only change files with private references: {str(path)!r}")
+        if not text_only_change(path, contents, new_contents, mode):
+            raise ReleaseError(f"text patch changes code or unsupported text: {str(path)!r}")
+        changed.append(str(path))
+    if private_reference_paths(after):
+        raise ReleaseError("text patch leaves private specification references")
+    return sorted(changed)
+
+
+def apply_text_patch(files, patch, checkout, scratch, env):
+    index = scratch / "text-patch-index"
+    tree = release_tree(checkout, files, index, env)
+    index_env = {**env, "GIT_INDEX_FILE": str(index)}
+    try:
+        git(checkout, "apply", "--cached", "--whitespace=nowarn", "-",
+            input=patch.read_bytes(), env=index_env, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        raise ReleaseError("text patch does not apply to the filtered export") from error
+    patched_tree = git_output(checkout, "write-tree", env=index_env).strip()
+    patched = list(archived_files(checkout, patched_tree, scratch, env, set()))
+    changed = validate_text_changes(files, patched)
+    if not changed or tree == patched_tree:
+        raise ReleaseError("text patch makes no changes")
+    return patched, changed
 
 
 def scan(files, author_email):
@@ -320,7 +534,7 @@ def publish_incremental(repo, branch, base, message, files, scratch, identity, e
 
 
 def export_release(tag, release, branch, fixes, allow_email, *, source_commit=None, lane_parent=None,
-                   settings_file=None, check_log=None, public_base=None):
+                   settings_file=None, check_log=None, public_base=None, text_patch=None):
     # Inherited Git repository and index overrides must never redirect a command
     # from the build or release repository named by this script.
     local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True)
@@ -363,11 +577,14 @@ def export_release(tag, release, branch, fixes, allow_email, *, source_commit=No
             if lane_parent is not None:
                 files = lane_files(build, os.fsencode(lane_parent), release, base, files,
                                    excluded, checkout, scratch, identity, env)
+            patched = []
+            if text_patch is not None:
+                files, patched = apply_text_patch(files, text_patch, checkout, scratch, env)
             scan(files, os.fsencode(identity[1]))
             check_export(checkout, message, files, scratch, identity, env, check_log)
             publish_incremental(release, branch, base, message, files, scratch, identity, env)
             print(f"Created {title} on {branch} in {release}.")
-            return
+            return patched
         scan(files, os.fsencode(identity[1]))
         if not existing:
             git(build, "init", "--quiet", release, env=env)
