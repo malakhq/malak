@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """Run the workspace checks and report leftover test files and boards."""
 
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import pwd
 import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "crates/malak/tests/fixtures"))
 from board_processes import board_processes
-from process_cleanup import cleanup_on_interrupt, command_process
+from process_cleanup import cleanup_on_interrupt, command_process, private_check_run
 from release_export import ReleaseError, check_private_references
 
 
@@ -55,6 +59,31 @@ def report(label, before, after, describe):
     return bool(leftovers)
 
 
+class CheckFailed(Exception):
+    def __init__(self, status):
+        self.status = status if status > 0 else 128 - status
+
+
+def run_command(command, env):
+    print("+ " + shlex.join(command), file=sys.stderr, flush=True)
+    with command_process(command, env=env) as process:
+        status = process.wait()
+    if status:
+        raise CheckFailed(status)
+
+
+def finish_internal(process, output):
+    started = time.monotonic()
+    status = process.wait()
+    waited = time.monotonic() - started
+    print("+ Internal test results", file=sys.stderr, flush=True)
+    output.seek(0)
+    shutil.copyfileobj(output, sys.stderr)
+    print(f"Internal test join waited {waited:.3f}s.", file=sys.stderr, flush=True)
+    if status:
+        raise CheckFailed(status)
+
+
 def run_checks():
     print("+ Check exported files for private references", file=sys.stderr, flush=True)
     try:
@@ -64,7 +93,13 @@ def run_checks():
         return 1
     flags = os.environ.get("RUSTDOCFLAGS", "")
     doc_env = {**os.environ, "RUSTDOCFLAGS": f"{flags} -D warnings".lstrip()}
-    for command, env in (
+    # Maintainer tools are private; public exports have no internal directory.
+    internal_command = (
+        [sys.executable, "-B", "internal/tests/fixtures/run_suite.py",
+         "discover", "-s", "internal/tests"]
+        if (ROOT / "internal/tests").is_dir() else None
+    )
+    commands = (
         (["cargo", "fmt", "--check"], None),
         (["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"], None),
         *(
@@ -75,12 +110,26 @@ def run_checks():
         ([sys.executable, "-B", "-m", "unittest", "discover", "-s", "crates/malak/recipes/tests"], None),
         ([sys.executable, "-B", "-m", "unittest", "discover", "-s", "scripts/tests"], None),
         (["cargo", "doc", "--no-deps"], doc_env),
-    ):
-        print("+ " + shlex.join(command), file=sys.stderr, flush=True)
-        with command_process(command, env=env) as process:
-            status = process.wait()
-        if status:
-            return status if status > 0 else 128 - status
+    )
+    try:
+        with ExitStack() as contexts:
+            internal = None
+            for command, env in commands:
+                if internal_command and command == ["cargo", "test", "--all"]:
+                    # Keep the internal suite's homes and temp files separate
+                    # while it runs alongside Rust and the other Python tests.
+                    internal_env = contexts.enter_context(private_check_run())
+                    output = contexts.enter_context(tempfile.TemporaryFile(mode="w+", encoding="utf-8"))
+                    print("+ " + shlex.join(internal_command) + " (alongside Rust tests)",
+                          file=sys.stderr, flush=True)
+                    internal = contexts.enter_context(command_process(
+                        internal_command, env=internal_env, stdout=output, stderr=subprocess.STDOUT,
+                    ))
+                if internal is not None and command[:2] == ["cargo", "doc"]:
+                    finish_internal(internal, output)
+                run_command(command, env)
+    except CheckFailed as error:
+        return error.status
     return 0
 
 
