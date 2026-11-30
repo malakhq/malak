@@ -272,6 +272,30 @@ class ReleaseTests(unittest.TestCase):
         self.tag()
         self.release()
 
+    def test_rejects_private_question_review_and_section_item_references(self):
+        references = {
+            "item.md": "See OR" + ".9 for the candidate template.",
+            "answer.md": "Retained (answer " + "288).",
+            "answers.md": "The reader (answers " + "277–278).",
+            "question.rs": "//! Q" + "288: retention authority.",
+            "review.rs": "//! R-" + "006: interrupted issuance.",
+        }
+        for name, contents in references.items():
+            self.write(name, contents)
+        self.tag()
+
+        result = self.release(success=False)
+
+        for name in references:
+            self.assertIn(f"{name!r}: private specification reference", result.stderr)
+
+    def test_allows_public_answer_commands_and_svg_coordinates(self):
+        self.write("examples.md", "malak recipe answer 42 < answer.txt\n")
+        self.write("logo.svg", '<path d="M0 0 Q325.0 178 284 132 Q155 178 100 128"/>\n')
+        self.tag()
+
+        self.release()
+
     def test_allows_a_truncated_participant_id_in_a_decision_row(self):
         self.write("mailbox.txt", "│ Decision  01234567... #1\n")
         self.tag()

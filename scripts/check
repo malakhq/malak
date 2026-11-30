@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "crates/malak/tests/fixtures"))
 from board_processes import board_processes
 from process_cleanup import cleanup_on_interrupt, command_process
+from release_export import ReleaseError, check_private_references
 
 
 # Each optional feature of the malak crate off, on alone, and all on together.
@@ -55,6 +56,12 @@ def report(label, before, after, describe):
 
 
 def run_checks():
+    print("+ Check exported files for private references", file=sys.stderr, flush=True)
+    try:
+        check_private_references(ROOT)
+    except ReleaseError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     flags = os.environ.get("RUSTDOCFLAGS", "")
     doc_env = {**os.environ, "RUSTDOCFLAGS": f"{flags} -D warnings".lstrip()}
     for command, env in (

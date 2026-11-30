@@ -45,8 +45,12 @@ class TempCheckTests(unittest.TestCase):
             (tests / "test_smoke.py").write_text(
                 "import unittest\nclass Smoke(unittest.TestCase):\n    def test_pass(self): pass\n"
             )
-        for name in ("check", "process_cleanup.py"):
+        for name in ("check", "process_cleanup.py", "release_export.py", "release_identity.py"):
             shutil.copy2(source / name, scripts / name)
+        shutil.copy2(ROOT / ".release-exclude", root)
+        subprocess.run(["git", "init", "--quiet", root], check=True)
+        subprocess.run(["git", "-C", root, "add", "."], check=True)
+        self.root = root
         fixtures = root / "crates/malak/tests/fixtures"
         fixtures.mkdir(parents=True)
         shutil.copy2(FIXTURES / "board_processes.py", fixtures)
@@ -74,6 +78,28 @@ class TempCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("0 before, 1 after, 1 new", result.stderr)
         self.assertIn(str(self.temp / "malak-leftover"), result.stderr)
+
+    def plant_reference(self, path):
+        source = self.root / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("See decision " + "123.\n")
+        subprocess.run(["git", "-C", self.root, "add", path], check=True)
+
+    def test_private_reference_fails_before_cargo(self):
+        self.plant_reference("README.md")
+
+        result = self.run_check('touch "$TMPDIR/cargo-ran"')
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("'README.md'", result.stderr)
+        self.assertFalse((self.temp / "cargo-ran").exists())
+
+    def test_excluded_private_reference_does_not_fail_the_check(self):
+        self.plant_reference("internal/note.md")
+
+        result = self.run_check("exit 0")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_preexisting_entries_are_preserved(self):
         existing = self.temp / "malak-already-there"
