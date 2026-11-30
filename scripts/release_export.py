@@ -406,8 +406,12 @@ def load_carried_changes(build, env):
                 raise ReleaseError(f"carried change {path.name!r} makes no changes")
             for row in stats.rstrip(b"\0").split(b"\0"):
                 name = PurePosixPath(os.fsdecode(row.split(b"\t", 2)[2]))
-                if name.is_absolute() or ".." in name.parts or len(name.parts) < 2 or name.parts[0] != ".github":
-                    raise ReleaseError(f"carried change {path.name!r} touches a path outside .github/: {str(name)!r}")
+                parts = name.parts
+                allowed = (len(parts) >= 2 and parts[0] == ".github") or (
+                    len(parts) >= 4 and parts[0] == "crates" and parts[2] == "tests")
+                if name.is_absolute() or ".." in parts or not allowed:
+                    raise ReleaseError(f"carried change {path.name!r} touches a path outside .github/ "
+                                       f"or crates/*/tests/: {str(name)!r}")
         changes.append(CarriedChange(path.name, introduced, patch))
     return tuple(changes)
 
@@ -438,6 +442,19 @@ def apply_carried_changes(files, changes, checkout, scratch, env, *, reverse=Fal
         if not changed:
             raise ReleaseError(f"carried change {change.name!r} makes no changes")
     return files
+
+
+def carried_changes_in(files, changes, checkout, scratch, env):
+    """Find the reviewed carries already present, peeling chains in reverse order."""
+    present = []
+    for change in reversed(changes):
+        try:
+            uncarried = apply_carried_changes(files, (change,), checkout, scratch, env, reverse=True)
+        except ReleaseError:
+            continue
+        files = uncarried
+        present.append(change)
+    return tuple(reversed(present))
 
 
 def scan(files, author_email):
