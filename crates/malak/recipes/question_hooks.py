@@ -124,7 +124,7 @@ def attempt(records, entry, field, status, channel):
     return None
 
 
-def post_questions(payload, saved, call, config, handover, status, channel):
+def post_questions(payload, saved, call, config, seat, status, channel):
     for index, key, question in question_inputs(payload):
         answer_key = identifier(key)
         entry = call.setdefault(index, {"key": answer_key})
@@ -136,7 +136,7 @@ def post_questions(payload, saved, call, config, handover, status, channel):
                 continue
             message_id = message_identifier(payload, index, "question")
             result = malak("--config", config, "send", "--json", "--id", message_id,
-                           QUESTIONS_CHANNEL, "-", handover=handover, body=body,
+                           QUESTIONS_CHANNEL, "-", seat=seat, body=body,
                            session=payload["session_id"])
             receipt = json.loads(result.stdout)
             if receipt["id"] == message_id and receipt["creation"] == channel["creation"]:
@@ -168,8 +168,8 @@ def message_identifier(payload, index, kind):
     return identifier(payload["session_id"], payload["tool_name"], payload["tool_use_id"], index, kind)
 
 
-def open_owner_questions(config, handover):
-    result = malak("--config", config, "mailbox", "--questions", "--json", handover=handover)
+def open_owner_questions(config, seat):
+    result = malak("--config", config, "mailbox", "--questions", "--json", seat=seat)
     return [
         question["position"] for question in json.loads(result.stdout) if question["kind"] == "owner"
     ]
@@ -199,7 +199,7 @@ def note_async_replies(replied, config, status, session):
     return marked
 
 
-def record_answers(payload, saved, call, config, handover, status, channel):
+def record_answers(payload, saved, call, config, seat, status, channel):
     reply = answers(payload)
     pending = False
     open_questions = None
@@ -210,7 +210,7 @@ def record_answers(payload, saved, call, config, handover, status, channel):
         try:
             if "answer_attempt" in entry:
                 if open_questions is None:
-                    open_questions = set(open_owner_questions(config, handover))
+                    open_questions = set(open_owner_questions(config, seat))
                 # The old send may have reached the board, or the lead used
                 # the command shown by the reminder.
                 if entry["position"] not in open_questions:
@@ -223,7 +223,7 @@ def record_answers(payload, saved, call, config, handover, status, channel):
                 pending = True
                 continue
             question = get_message(QUESTIONS_CHANNEL, str(entry["position"]), config=config,
-                                   handover=handover, allow_missing=True)
+                                   seat=seat, allow_missing=True)
             if question is None or question["id"] != entry["id"] or question["creation"] != entry["creation"]:
                 entry.pop("answer_attempt")
                 saved.save()
@@ -234,7 +234,7 @@ def record_answers(payload, saved, call, config, handover, status, channel):
                 QUESTIONS_CHANNEL, QUESTIONS_CHANNEL, entry["creation"], entry["position"],
                 identifier=message_id,
             )
-            result = malak("--config", config, *command[1:], handover=handover, body=body,
+            result = malak("--config", config, *command[1:], seat=seat, body=body,
                            session=payload["session_id"])
         except RecipeError:
             pending = True
@@ -249,7 +249,7 @@ def record_answers(payload, saved, call, config, handover, status, channel):
     return pending
 
 
-def record(payload, config, handover, status):
+def record(payload, config, seat, status):
     call_id = payload.get("tool_use_id")
     if not isinstance(call_id, str) or not call_id:
         return
@@ -262,12 +262,12 @@ def record(payload, config, handover, status):
         key = identifier(payload["tool_name"], call_id)
         if pre:
             call = saved.calls.setdefault(key, {})
-            post_questions(payload, saved, call, config, handover, status, channel)
+            post_questions(payload, saved, call, config, seat, status, channel)
         elif payload["tool_name"] not in ASYNC_TOOLS and (call := saved.calls.get(key)):
-            return record_answers(payload, saved, call, config, handover, status, channel)
+            return record_answers(payload, saved, call, config, seat, status, channel)
 
 
-def pending_answer(config, handover, status, session):
+def pending_answer(config, seat, status, session):
     channel = channel_status(status, QUESTIONS_CHANNEL)
     if channel is None:
         return None
@@ -281,11 +281,11 @@ def pending_answer(config, handover, status, session):
             and entry["creation"] == channel["creation"]
         }
     if pending:
-        for position in open_owner_questions(config, handover):
+        for position in open_owner_questions(config, seat):
             if position not in pending:
                 continue
             question = get_message(QUESTIONS_CHANNEL, str(position), config=config,
-                                   handover=handover, allow_missing=True)
+                                   seat=seat, allow_missing=True)
             if question and question["id"] == pending[position] and question["creation"] == channel["creation"]:
                 return position
     return None

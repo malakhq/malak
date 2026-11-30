@@ -46,7 +46,7 @@
 //! - [`server`] (the `unix` feature): serves a board over any transport and
 //!   mechanism. `crates/malak/examples/socket_board.rs` serves one over Unix
 //!   sockets.
-//! - [`client`]: attaches to a served board with a handover and offers `send`,
+//! - [`client`]: attaches to a served board with a seat and offers `send`,
 //!   `read`, `get` and `ack`. `crates/malak/examples/socket_client.rs` talks to
 //!   the board above.
 //!
@@ -120,7 +120,7 @@ pub mod server;
 
 /// Connect to a served board as a participant or the lead.
 ///
-/// A [`Client`](client::Client) attaches with a handover over any
+/// A [`Client`](client::Client) attaches with a seat over any
 /// [`Transport`](layers::Transport) and offers the four verbs with the types
 /// [`Handle`] uses.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

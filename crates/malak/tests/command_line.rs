@@ -50,6 +50,8 @@ mod planned_demo;
 mod read_ack;
 #[path = "command_line/reader_seats.rs"]
 mod reader_seats;
+#[path = "command_line/seat_precedence.rs"]
+mod seat_precedence;
 #[path = "command_line/session_binding.rs"]
 mod session_binding;
 #[path = "command_line/tail_shutdown.rs"]
@@ -97,7 +99,7 @@ impl Fixture {
     }
 
     fn lead(&self) -> PathBuf {
-        self.socket.path().join("st/lead.handover")
+        self.socket.path().join("st/lead.seat")
     }
 
     fn owner_command(&self, words: &[&str]) -> Command {
@@ -107,7 +109,7 @@ impl Fixture {
             .arg(&self.config)
             .env("HOME", self.socket.path())
             .env("MALAK_BOARD_HOME", self.socket.path().join(".malak"))
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .args(words);
         if matches!(
             words.first(),
@@ -131,9 +133,9 @@ impl Fixture {
         }
     }
 
-    fn without_handover(&self, words: &[&str]) -> Command {
+    fn without_seat(&self, words: &[&str]) -> Command {
         let mut command = self.owner_command(words);
-        command.env_remove("MALAK_HANDOVER");
+        command.env_remove("MALAK_SEAT");
         command
     }
 
@@ -180,7 +182,7 @@ fn crate_board_name(config: &Path) -> String {
         .arg("--config")
         .arg(config)
         .args(["recipe", "__board-name"])
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -251,7 +253,7 @@ fn run(command: &mut Command) -> String {
 }
 
 fn call(path: &Path, words: &[&str]) -> String {
-    run(Command::new(MALAK).args(words).env("MALAK_HANDOVER", path))
+    run(Command::new(MALAK).args(words).env("MALAK_SEAT", path))
 }
 
 fn messages(output: &str) -> Vec<Value> {
@@ -267,13 +269,14 @@ fn a_lead_and_two_participants_exchange_messages_using_only_the_cli() {
     let board = Fixture::new();
     let (alice_inbox, alice) = board.enrol("alice");
     let (bob_inbox, bob) = board.enrol("bob");
-
-    for (name, inbox, handover) in [
+    for (name, inbox, seat) in [
         ("alice", alice_inbox.as_str(), alice.as_path()),
         ("bob", bob_inbox.as_str(), bob.as_path()),
     ] {
-        run(&mut board.without_handover(&["send", inbox, "--kind", "task", name]));
-        let read = call(handover, &["read", inbox, "--json"]);
+        run(board
+            .owner_command(&["send", inbox, "--kind", "task", name])
+            .env("MALAK_SEAT", board.lead()));
+        let read = call(seat, &["read", inbox, "--json"]);
         let task = &messages(&read)[0];
         assert_eq!(task["sender"], "lead");
         assert_eq!(task["kind"], "task");
@@ -281,7 +284,7 @@ fn a_lead_and_two_participants_exchange_messages_using_only_the_cli() {
         assert_eq!(task["body"], serde_json::json!(name.as_bytes()));
         let position = task["position"].as_u64().unwrap().to_string();
         call(
-            handover,
+            seat,
             &[
                 "ack",
                 inbox,
@@ -290,10 +293,12 @@ fn a_lead_and_two_participants_exchange_messages_using_only_the_cli() {
                 task["creation"].as_str().unwrap(),
             ],
         );
-        call(handover, &["send", "lead", "--kind", "report", name]);
+        call(seat, &["send", "lead", "--kind", "report", name]);
     }
 
-    let read = run(&mut board.without_handover(&["read", "lead", "--json"]));
+    let read = run(board
+        .owner_command(&["read", "lead", "--json"])
+        .env("MALAK_SEAT", board.lead()));
     let reports = messages(&read);
     assert_eq!(reports.len(), 2);
     assert_eq!(reports[0]["sender_name"], "alice");
@@ -308,7 +313,7 @@ fn an_explicit_participant_handover_takes_precedence_over_the_lead_fallback() {
     let (bob_inbox, _) = board.enrol("bob");
     let output = board
         .owner_command(&["send", &bob_inbox, "misrouted"])
-        .env("MALAK_HANDOVER", alice)
+        .env("MALAK_SEAT", alice)
         .output()
         .unwrap();
 
@@ -323,7 +328,7 @@ fn a_foreign_handover_cannot_write_to_either_board_with_an_explicit_config() {
 
     let result = destination
         .owner_command(&["send", "lead", "wrong-board"])
-        .env("MALAK_HANDOVER", foreign.lead())
+        .env("MALAK_SEAT", foreign.lead())
         .output()
         .unwrap();
     let diagnostic = String::from_utf8_lossy(&result.stderr);
@@ -331,7 +336,7 @@ fn a_foreign_handover_cannot_write_to_either_board_with_an_explicit_config() {
     assert_eq!(result.status.code(), Some(2), "{result:?}");
     assert!(diagnostic.contains(destination.socket.path().join("d").to_str().unwrap()));
     assert!(diagnostic.contains(foreign.lead().to_str().unwrap()));
-    assert!(diagnostic.contains("MALAK_HANDOVER"));
+    assert!(diagnostic.contains("MALAK_SEAT"));
     for board in [&destination, &foreign] {
         let output = call(&board.lead(), &["read", "--json", "lead"]);
         assert!(messages(&output).is_empty());
@@ -413,12 +418,12 @@ fn a_missing_state_folder_keeps_the_unset_handover_error() {
         .arg("--config")
         .arg(config)
         .args(["send", &inbox, "misrouted"])
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .output()
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Reason  MALAK_HANDOVER is unset"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("which seat are you? use --seat"));
 }
 
 #[test]
@@ -432,31 +437,48 @@ fn a_sandboxed_participant_cannot_use_the_lead_fallback() {
         .args(["-p", &policy, MALAK, "--config"])
         .arg(&board.config)
         .args(["send", &inbox, "misrouted"])
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .output()
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Reason  MALAK_HANDOVER is unset"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("which seat are you? use --seat"));
 }
 
 #[test]
 fn the_lead_can_get_and_ack_using_the_state_handover() {
     let board = Fixture::new();
+    board.bind_own_lead();
+    let accepted = messages(&call(
+        &board.lead(),
+        &["read", "--json", "--wait", "5", "lead"],
+    ));
+    assert!(
+        accepted.iter().any(|message| message["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("malak:claim-lead-") && id.ends_with("-accepted"))),
+        "{accepted:?}"
+    );
+    call(&board.lead(), &["read", "--ack", "lead"]);
     call(&board.lead(), &["send", "lead", "message"]);
     let read = call(&board.lead(), &["read", "lead", "--json"]);
-    let message = &messages(&read)[0];
+    let message = messages(&read)
+        .into_iter()
+        .find(|message| message["text"] == "message")
+        .unwrap();
+    let position = message["position"].to_string();
 
-    let got = run(&mut board.without_handover(&["get", "lead", "1", "--json"]));
+    let got = run(&mut board.without_seat(&["get", "lead", &position, "--json"]));
     assert_eq!(messages(&got)[0]["id"], message["id"]);
-    run(&mut board.without_handover(&[
+    run(&mut board.without_seat(&[
         "ack",
         "lead",
-        "1",
+        &position,
         "--creation",
         message["creation"].as_str().unwrap(),
     ]));
-    assert!(messages(&call(&board.lead(), &["read", "--json", "lead"])).is_empty());
+    let unread = messages(&call(&board.lead(), &["read", "--json", "lead"]));
+    assert!(unread.is_empty(), "{unread:?}");
 }
 
 fn read_and_get_json(body: &[u8]) -> [Value; 2] {
@@ -466,7 +488,7 @@ fn read_and_get_json(body: &[u8]) -> [Value; 2] {
     let lead = board.lead();
     let mut sender = Command::new(MALAK)
         .args(["send", "lead", "-"])
-        .env("MALAK_HANDOVER", &lead)
+        .env("MALAK_SEAT", &lead)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -505,9 +527,9 @@ fn json_message_includes_empty_text_for_an_empty_body() {
     use std::sync::Arc;
 
     let board = Fixture::new();
-    let handover = HandoverFile::read(board.lead()).unwrap();
+    let seat = HandoverFile::read(board.lead()).unwrap();
     let mut lead =
-        LocalClient::participant(Arc::new(UnixTransport::default()), handover, None).unwrap();
+        LocalClient::participant(Arc::new(UnixTransport::default()), seat, None).unwrap();
     // The CLI still displays empty records written by older versions or the library.
     let frame = encode_frame(
         1,
@@ -567,7 +589,7 @@ fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
         ])
         .env("HOME", board.socket.path())
         .env("MALAK_BOARD_HOME", board.socket.path().join(".malak"))
-        .env("MALAK_HANDOVER", board.lead())
+        .env("MALAK_SEAT", board.lead())
         .output()
         .unwrap();
 
@@ -590,7 +612,8 @@ fn send_refuses_an_explicit_empty_body() {
     let board = Fixture::new();
     for argument in ["", "-"] {
         let output = board
-            .without_handover(&["send", "lead", argument])
+            .without_seat(&["send", "lead", argument])
+            .env("MALAK_SEAT", board.lead())
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -786,7 +809,7 @@ fn a_lead_sharing_the_board_account_can_use_the_owner_door() {
         .arg(&path)
         .env("HOME", fixture.socket.path())
         .env("MALAK_BOARD_HOME", fixture.socket.path().join(".malak"))
-        .env("MALAK_HANDOVER", fixture.lead()));
+        .env("MALAK_SEAT", fixture.lead()));
 
     assert!(output.contains(path.to_str().unwrap()));
     assert!(path.is_file());
@@ -795,8 +818,8 @@ fn a_lead_sharing_the_board_account_can_use_the_owner_door() {
 #[test]
 fn simultaneous_owner_enrolments_with_one_name_create_one_participant() {
     let fixture = Fixture::new();
-    let left = fixture.socket.path().join("left-handover");
-    let right = fixture.socket.path().join("right-handover");
+    let left = fixture.socket.path().join("left-seat");
+    let right = fixture.socket.path().join("right-seat");
     let mut first = fixture.owner_command(&["enrol", "same-name", "--out"]);
     first.arg(&left);
     let mut second = fixture.owner_command(&["enrol", "same-name", "--out"]);
@@ -990,7 +1013,7 @@ fn a_worker_cannot_read_another_workers_inbox() {
 
     let read = Command::new(MALAK)
         .args(["read", &bob_inbox, "--json"])
-        .env("MALAK_HANDOVER", &alice)
+        .env("MALAK_SEAT", &alice)
         .output()
         .unwrap();
 
@@ -1249,7 +1272,7 @@ mod recovery {
         board.board = launch(&board.config);
         board.wait_until_ready();
         let damage = Command::new(MALAK)
-            .env("MALAK_HANDOVER", board.lead())
+            .env("MALAK_SEAT", board.lead())
             .args(["get", "lead", "2"])
             .output()
             .unwrap();
@@ -1406,7 +1429,7 @@ mod separate_accounts {
                 command
                     .arg("--lead-account")
                     .arg(&self.user.name)
-                    .arg("--lead-handover")
+                    .arg("--lead-seat")
                     .arg(self.root.path().join("lead"));
             }
             let mut fixture = Fixture {
@@ -1486,7 +1509,7 @@ mod separate_accounts {
             "the lead and third accounts must differ"
         );
         // Let the third account get to the entrance tree. The lead leaf
-        // and its handover still have the stock access policy.
+        // and its seat still have the stock access policy.
         let root = accounts.root.path();
         fs::set_permissions(root, fs::Permissions::from_mode(0o711)).unwrap();
         trusted_parent_for_account(&root.join("probe"), geteuid().as_raw(), third.uid.as_raw())
@@ -1558,13 +1581,13 @@ mod separate_accounts {
                 ErrorKind::PermissionDenied
             );
             assert_eq!(
-                fs::read(root.join("st/lead.handover")).unwrap_err().kind(),
+                fs::read(root.join("st/lead.seat")).unwrap_err().kind(),
                 ErrorKind::PermissionDenied
             );
         }
-        let handover = root.join(&role);
+        let seat = root.join(&role);
         let mut cli = Command::new(root.join("m"));
-        cli.env("MALAK_HANDOVER", &handover).args([
+        cli.env("MALAK_SEAT", &seat).args([
             "send",
             "lead",
             "--kind",
@@ -1573,7 +1596,7 @@ mod separate_accounts {
         ]);
         run(&mut cli);
         let mut read = Command::new(root.join("m"));
-        read.env("MALAK_HANDOVER", handover)
+        read.env("MALAK_SEAT", seat)
             .args(["read", "lead", "--json"]);
         if role == "lead" {
             let result = run(&mut read);
@@ -1593,14 +1616,14 @@ mod separate_accounts {
 #[test]
 fn an_agent_read_labels_exactly_the_unread_positions_lost_before_delivery() {
     let board = Fixture::new();
-    let handover = board.lead();
+    let seat = board.lead();
     for body in ["seen", "lost one", "lost two", "next", "last"] {
-        call(&handover, &["send", "lead", body]);
+        call(&seat, &["send", "lead", body]);
     }
-    let first = call(&handover, &["read", "lead", "--json", "--limit", "1"]);
+    let first = call(&seat, &["read", "lead", "--json", "--limit", "1"]);
     let receipt = &messages(&first)[0];
     call(
-        &handover,
+        &seat,
         &[
             "ack",
             "lead",
@@ -1611,7 +1634,7 @@ fn an_agent_read_labels_exactly_the_unread_positions_lost_before_delivery() {
     );
     run(&mut board.owner_command(&["trim", "lead", "4"]));
 
-    let output = call(&handover, &["read", "lead", "--agent", "--json"]);
+    let output = call(&seat, &["read", "lead", "--agent", "--json"]);
     let shown: Value = serde_json::from_str(&output).unwrap();
 
     assert_eq!(shown["messages"][0]["lost_before"], 2);
@@ -1682,7 +1705,8 @@ fn ack_without_creation_does_not_deliver_a_recreated_channels_message() {
     let (board, _) = recreated_lead_channel();
 
     let result = board
-        .without_handover(&["ack", "lead", "1"])
+        .without_seat(&["ack", "lead", "1"])
+        .env("MALAK_SEAT", board.lead())
         .output()
         .unwrap();
 
@@ -1699,7 +1723,8 @@ fn ack_with_an_old_creation_refuses_even_if_the_new_position_was_delivered() {
     let (board, old_creation) = recreated_lead_channel();
     call(&board.lead(), &["read", "lead"]);
     let result = board
-        .without_handover(&["ack", "lead", "1", "--creation", &old_creation])
+        .without_seat(&["ack", "lead", "1", "--creation", &old_creation])
+        .env("MALAK_SEAT", board.lead())
         .output()
         .unwrap();
 
@@ -1721,7 +1746,7 @@ fn ack_without_read_permission_requires_an_explicit_creation() {
 
     let result = Command::new(MALAK)
         .args(["ack", &inbox, "1"])
-        .env("MALAK_HANDOVER", &worker)
+        .env("MALAK_SEAT", &worker)
         .output()
         .unwrap();
 
@@ -1741,10 +1766,10 @@ fn participant_status(board: &Fixture, id: &str) -> Value {
 fn enrolment_refuses_the_reserved_participant_names() {
     let board = Fixture::new();
     for name in ["lead", "stuck"] {
-        let handover = board.socket.path().join(name);
+        let seat = board.socket.path().join(name);
         let result = board
             .owner_command(&["enrol", name, "--out"])
-            .arg(&handover)
+            .arg(&seat)
             .output()
             .unwrap();
 
@@ -1754,7 +1779,7 @@ fn enrolment_refuses_the_reserved_participant_names() {
             diagnostic.contains(&format!("participant name {name} is reserved")),
             "{diagnostic}"
         );
-        assert!(!handover.exists());
+        assert!(!seat.exists());
     }
 }
 
@@ -1808,7 +1833,7 @@ fn revocation_time_is_preserved_across_restart() {
 fn roster_last_message(board: &Fixture, name: &str, viewer: &Path) -> String {
     let roster = run(board
         .owner_command(&["mailbox", "--who", "--for", name])
-        .env("MALAK_HANDOVER", viewer));
+        .env("MALAK_SEAT", viewer));
     roster
         .lines()
         .find_map(|line| line.strip_prefix("  Last message  "))
@@ -1819,8 +1844,8 @@ fn roster_last_message(board: &Fixture, name: &str, viewer: &Path) -> String {
 #[test]
 fn the_who_roster_finds_messages_sent_before_the_view_opened() {
     let board = Fixture::new();
-    let (_, handover) = board.enrol("worker");
-    call(&handover, &["send", "lead", "earlier"]);
+    let (_, seat) = board.enrol("worker");
+    call(&seat, &["send", "lead", "earlier"]);
 
     assert_ne!(
         roster_last_message(&board, "worker", &board.lead()),
@@ -1831,19 +1856,16 @@ fn the_who_roster_finds_messages_sent_before_the_view_opened() {
 #[test]
 fn the_who_roster_cannot_backfill_from_a_channel_the_viewer_cannot_get() {
     let board = Fixture::new();
-    let (_, handover) = board.enrol("worker");
-    call(&handover, &["send", "lead", "earlier"]);
+    let (_, seat) = board.enrol("worker");
+    call(&seat, &["send", "lead", "earlier"]);
 
-    assert_eq!(
-        roster_last_message(&board, "worker", &handover),
-        "Unavailable"
-    );
+    assert_eq!(roster_last_message(&board, "worker", &seat), "Unavailable");
 }
 
 #[test]
 fn tail_reports_the_route_and_reason_of_a_refused_send() {
     let board = Fixture::new();
-    let (_, handover) = board.enrol("worker");
+    let (_, seat) = board.enrol("worker");
     let mut tail = board
         .owner_command(&["tail", "--channel", "blocked", "--json"])
         .stdout(Stdio::piped())
@@ -1858,7 +1880,7 @@ fn tail_reports_the_route_and_reason_of_a_refused_send() {
 
     let found = (0..4).find_map(|_| {
         let result = Command::new(MALAK)
-            .env("MALAK_HANDOVER", &handover)
+            .env("MALAK_SEAT", &seat)
             .args(["send", "blocked", "body"])
             .output()
             .unwrap();
@@ -1899,10 +1921,10 @@ mod recipes {
         command
     }
 
-    fn wrap(board: &Fixture, handover: &Path, script: &str) -> std::process::Output {
+    fn wrap(board: &Fixture, seat: &Path, script: &str) -> std::process::Output {
         command("sh")
             .arg(path("wrapper.sh"))
-            .env("MALAK_WORKER_HANDOVER", handover)
+            .env("MALAK_WORKER_SEAT", seat)
             .env("MALAK_REPORT_ID", "worker-result")
             .env("MALAK_WRAPPER_STATE", board.socket.path())
             .args(["sh", "-c", script])
@@ -1972,14 +1994,14 @@ max_per_sender = 2
         })
     }
 
-    fn send(handover: &Path, id: &str) -> Output {
-        send_to(handover, "lead", id)
+    fn send(seat: &Path, id: &str) -> Output {
+        send_to(seat, "lead", id)
     }
 
-    fn send_to(handover: &Path, channel: &str, id: &str) -> Output {
+    fn send_to(seat: &Path, channel: &str, id: &str) -> Output {
         Command::new(MALAK)
             .args(["send", channel, "--kind", "report", "--id", id, id])
-            .env("MALAK_HANDOVER", handover)
+            .env("MALAK_SEAT", seat)
             .output()
             .unwrap()
     }

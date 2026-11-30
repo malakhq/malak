@@ -10,7 +10,7 @@ isolated shell:
 ```sh
 scratch=$(mktemp -d "$HOME/malak-example.XXXXXX") &&
 (
-    unset MALAK_HANDOVER MALAK_TASK_INBOX MALAK_TASK_CREATION MALAK_TASK_POSITION MALAK_TASK_TRACE
+    unset MALAK_SEAT MALAK_TASK_INBOX MALAK_TASK_CREATION MALAK_TASK_POSITION MALAK_TASK_TRACE
     cd "$scratch" && HOME="$scratch" MALAK_BOARD_HOME="$scratch/.malak" XDG_CONFIG_HOME="$scratch/.config" TMPDIR="$scratch" sh
 )
 ```
@@ -148,7 +148,7 @@ running boards, an unseated owner needs no prompt. `--yes` grants no authority.
 ```sh
 # Preview data deletion with board roots and any paths that stay.
 malak uninstall --dry-run --delete-data
-# Show individual handovers and managed paths in the preview.
+# Show individual seats and managed paths in the preview.
 malak uninstall --dry-run --delete-data --verbose
 ```
 
@@ -161,7 +161,7 @@ Board data for lanes
   Config    ~/.malak/lanes/board.toml
   State     ~/.malak/lanes/st
   Sockets   ~/.malak/lanes/d
-  Contains  42 worker handovers, 6 demo workspaces
+  Contains  42 worker seats, 6 demo workspaces
   Status    Would stop board.
   Run       633b691f10fe98ebeda3d79acdcf3d04
 Will delete
@@ -177,9 +177,9 @@ Will keep
 ## `malak enrol`
 
 ```sh
-# Give Alice a private handover and use it to send as Alice.
+# Give Alice a private seat and use it to send as Alice.
 malak enrol alice --grant lead:send --out alice.key
-MALAK_HANDOVER="$PWD/alice.key" malak send lead "Hello from Alice."
+MALAK_SEAT="$PWD/alice.key" malak send lead "Hello from Alice."
 ```
 
 ## `malak grant`
@@ -188,16 +188,16 @@ MALAK_HANDOVER="$PWD/alice.key" malak send lead "Hello from Alice."
 # Replace Alice's grant with permission to send to lead.
 id=$(malak enrol alice --out alice.key --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
 malak grant "$id" lead:send
-MALAK_HANDOVER="$PWD/alice.key" malak send lead "Grant works."
+MALAK_SEAT="$PWD/alice.key" malak send lead "Grant works."
 ```
 
 ## `malak rekey`
 
 ```sh
-# Replace Alice's key and use the new handover to send.
+# Replace Alice's key and use the new seat to send.
 id=$(malak enrol alice --grant lead:send --out alice.key --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
 malak rekey "$id" --out alice-new.key
-MALAK_HANDOVER="$PWD/alice-new.key" malak send lead "New key works."
+MALAK_SEAT="$PWD/alice-new.key" malak send lead "New key works."
 ```
 
 ## `malak reissue`
@@ -220,7 +220,7 @@ The current lead session can release a worker's claim through the owner door.
 ```sh
 # Release a worker claim from the current lead session.
 eval "$(malak recipe lead-up)"
-malak enrol alice --session "$$" --out alice.handover
+malak enrol alice --session "$$" --out alice.seat
 malak release alice
 ```
 
@@ -238,21 +238,21 @@ malak board status "$id"
 With both local boards running, the owner at an interactive terminal first
 creates the guest on `review`. Set `SENDING_SESSION_PID` to the sending lead's
 native session PID, and confirm the receiving board name when asked. Give the
-printed handover privately to that lead.
+printed seat privately to that lead.
 
 ```sh
-guest_handover="$HOME/.malak/team-to-review.handover"
-malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_handover"
+guest_seat="$HOME/.malak/team-to-review.seat"
+malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_seat"
 ```
 
-The sending lead uses its assigned guest handover to send, then follows the
-printed `Watch` command for replies. It may register the handover on its own
+The sending lead uses its assigned guest seat to send, then follows the
+printed `Watch` command for replies. It may register the seat on its own
 board with `recipe guest --register-home` to include replies in its lead inbox.
 
 ```sh
-guest_handover="$HOME/.malak/team-to-review.handover"
+guest_seat="$HOME/.malak/team-to-review.seat"
 printf '%s\n' 'The team build is ready for review.' |
-    MALAK_HANDOVER="$guest_handover" malak send lead -
+    MALAK_SEAT="$guest_seat" malak send lead -
 ```
 
 The owner revokes the guest after the exchange:
@@ -319,7 +319,7 @@ An MCP client starts this command and talks to it over stdio. Here standard
 input is closed, so the server starts as the lead and stops at once.
 
 ```sh
-# Serve the lead's Seat over stdio; set MALAK_HANDOVER to serve a worker's Seat.
+# Serve the lead's Seat over stdio; set MALAK_SEAT to serve a worker's Seat.
 setup=$(malak recipe lead-up) && eval "$setup"
 malak mcp </dev/null
 ```
@@ -330,7 +330,7 @@ malak mcp </dev/null
 # Open Calls and Pulse as the owner. Press d for the blue digest,
 # 3 for Briefs, 4 for Rail, o for a qualified message link, and q to quit.
 export MALAK_BOARD_HOME="${MALAK_BOARD_HOME:-$HOME/.malak}"
-env -u MALAK_HANDOVER malak mailbox
+env -u MALAK_SEAT malak mailbox
 ```
 
 The live mailbox discovers boards only in the selected inventory and its
@@ -348,7 +348,7 @@ boards' calls are not shown, and creates no readers on them.
 
 ```sh
 # Stream the default board's Calls and Pulse. Press Ctrl-C to exit.
-env -u MALAK_HANDOVER malak mailbox --plain
+env -u MALAK_SEAT malak mailbox --plain
 ```
 
 ## `malak mailbox --next`
@@ -380,7 +380,7 @@ malak mailbox --who
 
 ```sh
 # As the unseated owner, list the lead's questions while they remain open.
-env -u MALAK_HANDOVER malak mailbox --questions
+env -u MALAK_SEAT malak mailbox --questions
 ```
 
 ## `malak mailbox --orders`
@@ -445,7 +445,7 @@ on `lead`. The receipt names the channel. Use `answer lead 1` to choose
 `lead` explicitly.
 
 ```sh
-# As the lead with your own handover loaded, answer questions #1 and read it.
+# As the lead with your own seat loaded, answer questions #1 and read it.
 malak send questions "Which build should ship?"
 printf '%s\n' 'Ship the passing build.' | malak recipe answer 1
 malak get questions 2
@@ -501,7 +501,7 @@ sender asks the terminal owner to create its guest with `--session` first.
 
 ```sh
 # Enrol a guest and print commands to send a note and watch for replies.
-malak recipe guest team-to-review --out team-to-review.handover
+malak recipe guest team-to-review --out team-to-review.seat
 ```
 
 ## `malak recipe handoff`
@@ -518,7 +518,7 @@ malak recipe handoff alice 1 --to bob
 ```sh
 # In the agent shell, apply the export for a configured default board.
 setup=$(malak recipe lead-up) && eval "$setup"
-printf 'Lead handover: %s\n' "$MALAK_HANDOVER"
+printf 'Lead seat: %s\n' "$MALAK_SEAT"
 ```
 
 ## `malak recipe observe`
@@ -610,7 +610,7 @@ malak brief view --since 24h --json
 ```sh
 # Run a command and post its stdout as Alice's report.
 malak enrol alice --grant lead:send --out alice.key
-MALAK_WORKER_HANDOVER="$PWD/alice.key" MALAK_REPORT_ID=wrapper-example MALAK_WRAPPER_STATE="$PWD" malak recipe wrapper -- printf '%s\n' 'Build finished.'
+MALAK_WORKER_SEAT="$PWD/alice.key" MALAK_REPORT_ID=wrapper-example MALAK_WRAPPER_STATE="$PWD" malak recipe wrapper -- printf '%s\n' 'Build finished.'
 malak read lead
 ```
 
@@ -704,7 +704,7 @@ malak --board top recipe top add candidate --claim-self
 
 ## `malak recipe top ramp`
 
-Run as the seated candidate with its own `MALAK_HANDOVER` on `top`.
+Run as the seated candidate with its own `MALAK_SEAT` on `top`.
 
 ```sh
 # Ask every active lead for a handover brief on its own board.

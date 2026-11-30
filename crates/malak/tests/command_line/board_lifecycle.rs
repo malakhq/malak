@@ -42,7 +42,7 @@ impl Home {
             .env("CARGO_HOME", self.path().join("cargo-home"))
             .env_remove("CARGO_INSTALL_ROOT")
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("MALAK_HANDOVER");
+            .env_remove("MALAK_SEAT");
     }
 
     fn board(&self) -> Fixture {
@@ -450,14 +450,14 @@ fn the_uninstall_inventory_counts_workers_and_demo_workspaces() {
         fs::set_permissions(&folder, Permissions::from_mode(0o700)).unwrap();
         run(board
             .owner_command(&["enrol", &format!("worker-{index}"), "--out"])
-            .arg(folder.join("handover")));
+            .arg(folder.join("seat")));
     }
     fs::create_dir(state.join("demo.abcd1234")).unwrap();
 
     let output = run(&mut home.command(&["uninstall", "--dry-run"]));
 
     assert!(
-        output.contains("6 worker handovers, 1 demo workspace"),
+        output.contains("6 worker seats, 1 demo workspace"),
         "{output}"
     );
     assert!(!output.contains("worker.00000000"), "{output}");
@@ -468,16 +468,16 @@ fn the_uninstall_inventory_counts_workers_and_demo_workspaces() {
 fn verbose_uninstall_lists_nested_handovers_with_custom_names() {
     let home = Home::new();
     let board = home.board();
-    let folder = board.socket.path().join("st/handovers");
+    let folder = board.socket.path().join("st/seats");
     fs::create_dir(&folder).unwrap();
-    let handover = folder.join("worker.key");
+    let seat = folder.join("worker.key");
     run(board
         .owner_command(&["enrol", "worker", "--out"])
-        .arg(&handover));
+        .arg(&seat));
 
     let output = run(&mut home.command(&["uninstall", "--dry-run", "--verbose"]));
 
-    assert!(output.contains(handover.to_str().unwrap()), "{output}");
+    assert!(output.contains(seat.to_str().unwrap()), "{output}");
 }
 
 fn answer(home: &Home, uninstall: &[u8], data: Option<&[u8]>) -> String {
@@ -522,9 +522,9 @@ fn typed_uninstall_can_delete_the_planned_board_data() {
 fn uninstall_deletes_owner_reader_records_and_handovers() {
     let home = Home::new();
     let board = home.board();
-    run(&mut board.without_handover(&["mailbox", "--questions", "--json"]));
+    run(&mut board.without_seat(&["mailbox", "--questions", "--json"]));
     let state = board.socket.path().join("st");
-    assert!(state.join("mailbox/readers/reader-1.handover").is_file());
+    assert!(state.join("mailbox/readers/reader-1.seat").is_file());
     assert!(state.join("reader-seats.json").is_file());
 
     let output = run(&mut home.command(&["uninstall", "--delete-data", "--yes"]));
@@ -536,7 +536,7 @@ fn uninstall_deletes_owner_reader_records_and_handovers() {
 fn uninstall_keeps_unmanaged_files_beside_owner_reader_records() {
     let home = Home::new();
     let board = home.board();
-    run(&mut board.without_handover(&["mailbox", "--questions", "--json"]));
+    run(&mut board.without_seat(&["mailbox", "--questions", "--json"]));
     let readers = board.socket.path().join("st/mailbox/readers");
     let unrelated = readers.join("notes.txt");
     fs::write(&unrelated, "keep these notes").unwrap();
@@ -545,17 +545,17 @@ fn uninstall_keeps_unmanaged_files_beside_owner_reader_records() {
     run(&mut home.command(&["uninstall", "--delete-data", "--yes"]));
 
     assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep these notes");
-    assert!(!readers.join("reader-1.handover").exists());
+    assert!(!readers.join("reader-1.seat").exists());
 }
 
 #[test]
 fn uninstall_removes_policy_records_and_preserves_neighbouring_owner_notes() {
     let home = Home::new();
     let board = home.board();
-    run(&mut board.without_handover(&["mailbox", "--questions", "--json"]));
+    run(&mut board.without_seat(&["mailbox", "--questions", "--json"]));
     let state = board.socket.path().join("st");
     let permit = format!("caller-permits/{}.json", "a".repeat(32));
-    let candidate = format!("org/candidate-{}.handover", "b".repeat(32));
+    let candidate = format!("org/candidate-{}.seat", "b".repeat(32));
     for folder in ["caller-permits", "org"] {
         let path = state.join(folder);
         fs::create_dir(&path).unwrap();
@@ -570,7 +570,7 @@ fn uninstall_removes_policy_records_and_preserves_neighbouring_owner_notes() {
     ];
     let notes = [
         "caller-permits/notes.json",
-        "org/notes.handover",
+        "org/notes.seat",
         "launches/notes.txt",
     ];
     for relative in managed.into_iter().chain(notes) {
@@ -639,16 +639,16 @@ fn unattended_uninstall_requires_typed_owner_input_before_stopping_the_board() {
 fn a_held_external_handover_cannot_authorise_uninstall() {
     let home = Home::new();
     let board = home.board();
-    let (_, handover) = board.enrol("worker");
+    let (_, seat) = board.enrol("worker");
 
     let output = home
         .command(&["uninstall", "--delete-data", "--yes"])
-        .env("MALAK_HANDOVER", &handover)
+        .env("MALAK_SEAT", &seat)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("sub Seat"));
-    assert!(handover.is_file());
+    assert!(seat.is_file());
     assert!(board.config.exists());
 }
 

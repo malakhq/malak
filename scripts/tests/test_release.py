@@ -230,7 +230,7 @@ class ReleaseTests(unittest.TestCase):
         )
         self.tag()
         result = self.release(success=False)
-        self.assertIn("'transfer': handover file", result.stderr)
+        self.assertIn("'transfer': seat file", result.stderr)
 
     def test_detects_private_state(self):
         self.write(".malak/board.toml", "state")

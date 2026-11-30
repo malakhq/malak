@@ -63,7 +63,7 @@ fn adopt_refuses_a_dead_pid() {
 
     let result = output(adopt(&board, Some(pid)));
     assert!(!result.status.success());
-    assert!(!String::from_utf8_lossy(&result.stdout).contains("export MALAK_HANDOVER"));
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("export MALAK_SEAT"));
     assert!(
         board.status()["participants"]
             .as_array()
@@ -259,12 +259,12 @@ fn workers_status_names_the_adopt_command_once_the_adopted_session_ends() {
 fn export(output: &str) -> &str {
     output
         .lines()
-        .find(|line| line.starts_with("export MALAK_HANDOVER="))
-        .expect("the bootstrap names the handover path")
+        .find(|line| line.starts_with("export MALAK_SEAT="))
+        .expect("the bootstrap names the seat path")
 }
 
-fn wait_for_worker_inbox(board: &Fixture, name: &str, handover: &Path) -> Command {
-    let mut command = participant_command(handover, &[]);
+fn wait_for_worker_inbox(board: &Fixture, name: &str, seat: &Path) -> Command {
+    let mut command = participant_command(seat, &[]);
     command.arg("--config").arg(&board.config).args([
         "mailbox",
         "--for",
@@ -287,10 +287,10 @@ fn mailbox_next_shows_the_adopted_callers_inbox() {
         &fs::read(board.state.join("launches").join(format!("{id}.json"))).unwrap(),
     )
     .unwrap();
-    let handover = Path::new(record["directory"].as_str().unwrap()).join("handover");
+    let seat = Path::new(record["directory"].as_str().unwrap()).join("seat");
     board.lead(&["send", &format!("to/{id}"), "Review the new findings."]);
 
-    let text = run(wait_for_worker_inbox(&board, "researcher", &handover));
+    let text = run(wait_for_worker_inbox(&board, "researcher", &seat));
     assert!(text.contains("Review the new findings."));
 }
 
@@ -298,10 +298,10 @@ fn mailbox_next_shows_the_adopted_callers_inbox() {
 fn mailbox_next_refuses_a_different_worker_name() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("researcher", &["to/*:read,get,ack"]);
+    let seat = board.enrol("researcher", &["to/*:read,get,ack"]);
     board.enrol("reviewer", &["to/*:read,get,ack"]);
 
-    let result = output(wait_for_worker_inbox(&board, "reviewer", &handover));
+    let result = output(wait_for_worker_inbox(&board, "reviewer", &seat));
     assert_eq!(result.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&result.stderr).contains("own worker inbox"));
 }

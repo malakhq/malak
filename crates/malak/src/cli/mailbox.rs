@@ -4,7 +4,7 @@ use super::{
     config::{self, io_error},
     output::{self, now_ms},
     owner, owner_commands, owner_for_board,
-    participant::{Session, check_preview_board, preview_handover, wait_for_inbox},
+    participant::{Session, check_preview_board, preview_seat, wait_for_inbox},
     worker_launch,
 };
 use malak::{Error, ParticipantId};
@@ -51,7 +51,7 @@ pub(super) fn worker_next(
     name: &str,
     timeout: Option<u32>,
 ) -> Result<(), Error> {
-    let id = preview_handover(config.clone())?.id().clone();
+    let id = preview_seat(config.clone())?.id().clone();
     let wrong_worker = || Error::refused("use --for NAME for your own worker inbox");
     if id.is_lead() {
         return Err(wrong_worker());
@@ -113,23 +113,20 @@ pub(super) fn run(
     json: bool,
     review_orders: bool,
 ) -> Result<(), Error> {
-    if std::env::var_os("MALAK_HANDOVER").is_none() && name.is_some() && !roster {
+    let has_seat = crate::cli::caller_policy::selected_seat().is_some()
+        || crate::cli::caller_policy::seat_path(config.clone()).is_ok();
+    if !has_seat && name.is_some() && !roster {
         return Err(Error::refused(
-            "an agent watcher requires its own MALAK_HANDOVER; use malak mailbox for the owner's calls and pulse",
+            "an agent watcher requires its own MALAK_SEAT; use malak mailbox for the owner's calls and pulse",
         ));
     }
-    if std::env::var_os("MALAK_HANDOVER").is_none() && review_orders {
+    if !has_seat && review_orders {
         owner_view::check(config)?;
         return Err(Error::refused(
             "the owner opens raw orders by qualified link; use o in malak mailbox",
         ));
     }
-    if std::env::var_os("MALAK_HANDOVER").is_none()
-        && !roster
-        && !open_questions
-        && !review_orders
-        && name.is_none()
-    {
+    if !has_seat && !roster && !open_questions && !review_orders && name.is_none() {
         return owner_view::run(
             config,
             plain || !output::Format::stdout().interactive(),

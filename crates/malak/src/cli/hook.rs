@@ -19,7 +19,7 @@ use state::Pending;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(40);
 const SESSION_END_TIMEOUT: Duration = Duration::from_secs(2);
-const HANDOVER: &str = "MALAK_HANDOVER";
+const SEAT: &str = "MALAK_SEAT";
 const INBOX: &str = "MALAK_HOOK_INBOX";
 const STATE: &str = "MALAK_HOOK_STATE";
 
@@ -187,7 +187,7 @@ fn deliver(
 
 struct Configured {
     config: Option<PathBuf>,
-    handover: PathBuf,
+    seat: PathBuf,
     inbox: String,
     state: PathBuf,
 }
@@ -195,20 +195,21 @@ struct Configured {
 impl Configured {
     fn read(config: Option<PathBuf>) -> Result<Self, Error> {
         if config.is_some() {
-            // Refuse a mismatched handover before touching the pending receipt.
-            participant::preview_handover(config.clone())?;
+            // Refuse a mismatched seat before touching the pending receipt.
+            participant::preview_seat(config.clone())?;
         }
+        let seat = super::caller_policy::seat_path(config.clone())?;
         Ok(Self {
             config,
             inbox: env::var(INBOX)
                 .map_err(|_| Error::refused(format!("{INBOX} is absent or invalid")))?,
             state: required_path(STATE).map_err(io_error)?,
-            handover: required_path(HANDOVER).map_err(io_error)?,
+            seat,
         })
     }
 
     fn pending(&self, channel: &str, session: &str) -> io::Result<Pending> {
-        Pending::lock(&self.state, &self.handover, channel, session)
+        Pending::lock(&self.state, &self.seat, channel, session)
     }
 }
 

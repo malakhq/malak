@@ -85,7 +85,7 @@ addressed `get --agent --offset` command to continue a shortened body.
 ## Other JSON commands
 
 - `enrol --json` returns one object with the participant `id` and
-  the written `handover` path, both strings.
+  the written `seat` path, both strings.
 - `board status --json` returns `board_version` as a crate version string
   or `null` when unavailable. The numeric `version` field remains the
   JSON format version. Version mismatch warnings go to standard error.

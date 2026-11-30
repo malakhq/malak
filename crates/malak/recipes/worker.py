@@ -21,7 +21,7 @@ import caller
 from agent_launch import prepare_gate, start_worker, worker_command
 from lead_status import watcher_running
 from recipe_board import (
-    LEAD_WATCHER_CONSEQUENCE, board_config, board_name, handover_identity, lead_watcher_command,
+    LEAD_WATCHER_CONSEQUENCE, board_config, board_name, seat_identity, lead_watcher_command,
     selected_config,
 )
 import recipe_output as out
@@ -136,7 +136,7 @@ def arguments(mode, words):
                 "Inbox addresses accept to/NAME or to/ID; the name reaches the active worker.",
                 "Example: malak send to/reviewer 'Please check the tests.'",
                 "--detach returns once the command starts and prints how to follow or stop it.",
-                "--unbound allows several local processes to use the handover. Required for --resume.",
+                "--unbound allows several local processes to use the seat. Required for --resume.",
             ])
         lines.append("--no-watcher allows scripts and tests to run without a lead watcher.")
         out.usage(lines)
@@ -173,7 +173,7 @@ class Worker:
         self.hook_state = os.environ.pop("MALAK_RECIPE_HOOK_STATE", None)
         self.demo_report = os.environ.pop("MALAK_DEMO_REPORT_RECORD", None)
         self.demo_tmp = os.environ.pop("MALAK_DEMO_AGENT_TMPDIR", None)
-        self.demo_handover = os.environ.pop("MALAK_DEMO_HANDOVER", None)
+        self.demo_seat = os.environ.pop("MALAK_DEMO_SEAT", None)
         self.parent = os.environ.pop("MALAK_QUEUE_PARENT_PID", None)
         self.detached_bundle = os.environ.pop("MALAK_RECIPE_DETACHED_BUNDLE", None)
         if not self.hook_state:
@@ -181,7 +181,7 @@ class Worker:
         if getattr(args, "detach", False) != bool(self.detached_bundle):
             raise QueueError("start detached workers through malak recipe worker-start")
         self.bound = (mode == "worker-start" and not args.unbound
-                      and not args.prepared and not self.demo_handover)
+                      and not args.prepared and not self.demo_seat)
         self.gate = None
         self.started = False
         self.cancelled = False
@@ -213,8 +213,8 @@ class Worker:
         if self.mode == "queue" and self.args.after != self.evidence["dependency"]["name"]:
             raise QueueError("--prepared must use the original predecessor")
         self.private = Path(self.evidence["directory"])
-        self.handover = self.private / "handover"
-        verify_handoff(self.connection, self.evidence["brief"], self.handover)
+        self.seat = self.private / "seat"
+        verify_handoff(self.connection, self.evidence["brief"], self.seat)
 
     def retry_previous(self, status):
         history = [person for person in status["participants"]
@@ -240,7 +240,7 @@ class Worker:
 
     def enrol(self, status):
         self.private = Path(tempfile.mkdtemp(prefix="worker.", dir=self.connection.state))
-        self.handover = self.private / "handover"
+        self.seat = self.private / "seat"
         try:
             if getattr(self.args, "again", False):
                 self.retry_previous(status)
@@ -251,19 +251,19 @@ class Worker:
                     self.gate = prepare_gate(stdout=output, stderr=errors)
                 binding = ["--session", str(self.gate[0].pid),
                            "--launch-program", Path(self.args.command[0]).name]
-            return board.enrol_lead_sender(self.config, self.args.name, self.handover, *binding)
+            return board.enrol_lead_sender(self.config, self.args.name, self.seat, *binding)
         except (board.RecipeError, OSError):
             self.close_gate()
             shutil.rmtree(self.private)
             raise
 
     def use_demo_enrolment(self, status):
-        self.handover = Path(self.demo_handover)
-        self.private = self.handover.parent
-        socket, participant, pin = handover_identity(self.handover)
+        self.seat = Path(self.demo_seat)
+        self.private = self.seat.parent
+        socket, participant, pin = seat_identity(self.seat)
         if ((socket, "lead", pin) != self.connection.identity
                 or named(status, self.args.name) != participant):
-            raise QueueError("the demo worker handover does not match its enrolment")
+            raise QueueError("the demo worker seat does not match its enrolment")
         if getattr(self.args,"authorised_participant",participant)!=participant:
             raise QueueError("the launch token does not authorise this enrolled ID")
         return participant
@@ -276,7 +276,7 @@ class Worker:
             "ready": False, "phase": "preparing",
             "caller": self.args.caller,
             "caller_notices": caller.notices(self.config,participant,self.args.caller,
-                                              handover=self.handover if self.args.authority == "owner launch" else None),
+                                              seat=self.seat if self.args.authority == "owner launch" else None),
         }
         return self.record.claim()
 
@@ -300,7 +300,7 @@ class Worker:
             receipt = self.connection.send(self.inbox, options, payload)
             self.brief_confirmed = time.time_ns()
             record = self.connection.get(self.inbox, receipt["position"],
-                                         None if self.bound else self.handover)
+                                         None if self.bound else self.seat)
             if (not from_receipt(record, receipt) or record["sender"] != "lead"
                     or record["grade"] != "proven" or record["kind"] != "task"
                     or bytes(record["body"]) != payload):
@@ -328,9 +328,9 @@ class Worker:
             self.connection, predecessor, self.record.id, start + self.args.wait * NANOSECONDS,
             self.interrupted,
         )
-        self.connection.exact(brief, self.handover)
+        self.connection.exact(brief, self.seat)
         forwarded = forward(self.connection, original, self.inbox)
-        verify_handoff(self.connection, brief, self.handover, forwarded)
+        verify_handoff(self.connection, brief, self.seat, forwarded)
 
     def handoff(self):
         if self.mode != "queue":
@@ -379,7 +379,7 @@ class Worker:
                 predecessor = dependency(self.connection, status, self.args.after)
                 if named(status, self.args.name) is not None:
                     raise QueueError(f"worker {self.args.name!r} already has an active enrolment")
-            participant = (self.use_demo_enrolment(status) if self.demo_handover
+            participant = (self.use_demo_enrolment(status) if self.demo_seat
                            else self.enrol(status))
             claims.enter_context(self.claim_enrolment(participant, predecessor))
         self.phase(self.evidence["phase"], launcher_pid=os.getpid(), agent_pid=None,
@@ -403,14 +403,14 @@ class Worker:
                 self.revoke()
                 raise
             if not isinstance(failure, Expired):
-                self.handover.unlink(missing_ok=True)
+                self.seat.unlink(missing_ok=True)
             announce_outcome(self.connection, self.evidence, str(failure), isinstance(failure, Expired))
             return 3
         if self.mode == "queue":
             signal.signal(signal.SIGINT, signal.SIG_DFL)
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
         if not self.args.prepared and self.mode == "worker-start" and not self.detached_bundle:
-            fields = [("Inbox", self.inbox), ("Handover", self.handover)]
+            fields = [("Inbox", self.inbox), ("Seat", self.seat)]
             if self.evidence["brief"]:
                 fields.append(("Brief", "Posted"))
             out.details(f"Worker {self.args.name} ready.", fields)
@@ -427,7 +427,7 @@ class Worker:
 
     def revoke(self):
         # The demo supervisor verifies retained reports before revoking its workers.
-        if self.demo_handover:
+        if self.demo_seat:
             return
         self.end_claim()
         try:
@@ -440,7 +440,7 @@ class Worker:
                          ("Next", f"Use malak revoke {self.record.id} on the selected board.")),
                         stream=sys.stderr)
         finally:
-            self.handover.unlink(missing_ok=True)
+            self.seat.unlink(missing_ok=True)
 
     def end_claim(self):
         """Let the board see the launch's session end before the worker is revoked.
@@ -465,7 +465,7 @@ class Worker:
     def environment(self, cursor):
         creation, position, trace = cursor.split(":", 2)
         env = os.environ | {
-            "MALAK_HANDOVER": str(self.handover), "MALAK_PARTICIPANT_ID": self.record.id,
+            "MALAK_SEAT": str(self.seat), "MALAK_PARTICIPANT_ID": self.record.id,
             "MALAK_HOOK_INBOX": self.inbox, "MALAK_HOOK_STATE": self.hook_state,
             "MALAK_TASK_INBOX": self.inbox, "MALAK_TASK_CREATION": creation,
             "MALAK_TASK_POSITION": position, "MALAK_TASK_TRACE": trace,
@@ -491,7 +491,7 @@ class Worker:
         else:
             self.phase(self.evidence["phase"], last_exit_status=status)
         env = env | {
-            "MALAK_WORKER_HANDOVER": str(self.handover), "MALAK_REPORT_ID": identifier,
+            "MALAK_WORKER_SEAT": str(self.seat), "MALAK_REPORT_ID": identifier,
             "MALAK_RECIPE_CONFIG": str(self.config), "MALAK_REPORT_JSON": "1",
             "MALAK_RECIPE_REPORT_RETRY": "1",
         }
@@ -685,7 +685,7 @@ class Worker:
                             if status < 0:
                                 status = 128 - status
             if status:
-                fields = [("Inbox", self.inbox), ("Handover", self.handover)]
+                fields = [("Inbox", self.inbox), ("Seat", self.seat)]
                 if (run / "err").stat().st_size or (run / "out").exists():
                     fields.append(("Worker stderr", run / "err"))
                 if not (run / "out").exists():
@@ -704,7 +704,7 @@ class Worker:
     def resume(self):
         cursor = self.cursor()
         while True:
-            cursor = board.wait_task(self.config, self.handover, self.record.id, cursor,
+            cursor = board.wait_task(self.config, self.seat, self.record.id, cursor,
                                      lambda: self.cancelled)
             if cursor is None or self.cancelled:
                 return 128 + signal.SIGTERM
@@ -722,7 +722,7 @@ def main(mode, words):
     args.authority = proof["authority"]
     if args.authority=="owner launch":
         args.authorised_participant=proof["participant_id"]
-        os.environ["MALAK_DEMO_HANDOVER"]=proof["handover"]
+        os.environ["MALAK_DEMO_SEAT"]=proof["seat"]
     if args.authority=="owner terminal" and args.brief:
         reason="the board lead must post the task; owner-confirmed starts with --brief cannot borrow its lead key"
         caller.audit(args.config,args.name,mode,args.caller,False,reason)
@@ -733,11 +733,11 @@ def main(mode, words):
         raise QueueError(reason)
     with args.config.open("rb") as source:
         connection = QueueBoard(args.config, board.board_state(source).absolute(),
-                                Path(proof["handover"]) if args.authority=="owner launch" else None)
-    if proof["authority"] == "bound lead" and (selected := os.environ.get("MALAK_HANDOVER")):
+                                Path(proof["seat"]) if args.authority=="owner launch" else None)
+    if proof["authority"] == "bound lead" and (selected := os.environ.get("MALAK_SEAT")):
         if mode == "queue" or args.prepared:
-            if handover_identity(selected) != connection.identity:
-                raise QueueError("a lead handover for the selected board is required")
+            if seat_identity(selected) != connection.identity:
+                raise QueueError("a lead seat for the selected board is required")
         board.check_board(args.config, selected)
     worker = Worker(connection, args, mode)
     try:

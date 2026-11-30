@@ -44,7 +44,7 @@ recipe_config_option() {
 }
 
 check_recipe_board() {
-    if [ -n "${MALAK_HANDOVER-}" ]; then
+    if [ -n "${MALAK_SEAT-}" ]; then
         "$malak_exe" --config "$1" recipe __check-board
     fi
 }

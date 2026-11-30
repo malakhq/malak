@@ -38,7 +38,7 @@ pub(in crate::cli) fn manages_file(name: &str) -> bool {
     };
     slot.parse::<usize>()
         .is_ok_and(|number| number > 0 && number.to_string() == slot)
-        && ["json", "tmp", "lock", "handover"].contains(&extension)
+        && ["json", "tmp", "lock", "seat"].contains(&extension)
 }
 
 #[derive(Clone, Deserialize)]
@@ -92,7 +92,7 @@ struct Record {
 pub(in crate::cli) struct Reader {
     pub config: PathBuf,
     pub id: ParticipantId,
-    handover: PathBuf,
+    seat: PathBuf,
     pid: u32,
     start_time: u64,
     board_key: Vec<u8>,
@@ -146,7 +146,7 @@ impl Reader {
             let path = settings
                 .state
                 .join("mailbox/readers")
-                .join(format!("{stem}.handover"));
+                .join(format!("{stem}.seat"));
             let mut record = match load(&directory, &stem)? {
                 Some(record) => record,
                 None => {
@@ -160,7 +160,7 @@ impl Reader {
                     }
                     if path.symlink_metadata().is_ok() {
                         return Err(Error::refused(
-                            "owner reader handover exists without its registry record",
+                            "owner reader seat exists without its registry record",
                         ));
                     }
                     let record = Record {
@@ -180,18 +180,17 @@ impl Reader {
                 ));
             }
             if record.id.is_none() {
-                // A durable intent and its private handover identify an ENROL
+                // A durable intent and its private seat identify an ENROL
                 // committed before the previous mailbox could save the reply.
-                if let Ok(handover) = HandoverFile::read(&path) {
-                    let person =
-                        people(&status).find(|person| person["id"] == handover.id().as_str());
+                if let Ok(seat) = HandoverFile::read(&path) {
+                    let person = people(&status).find(|person| person["id"] == seat.id().as_str());
                     if person.is_some_and(|person| {
                         person["name"] == record.name
                             && person["claim"]["session"]["pid"] == record.pid
                             && person["claim"]["session"]["start_time"] == record.start_time
-                    }) && handover.board_key().as_slice() == record.board_key
+                    }) && seat.board_key().as_slice() == record.board_key
                     {
-                        record.id = Some(handover.id().to_string());
+                        record.id = Some(seat.id().to_string());
                         save(&directory, &stem, &record)?;
                     } else {
                         return Err(Error::refused(
@@ -202,7 +201,7 @@ impl Reader {
                     .any(|person| person["name"] == record.name && person["revoked"] == false)
                 {
                     return Err(Error::refused(
-                        "owner reader enrollment is pending without its private handover; reopen after the board settles",
+                        "owner reader enrollment is pending without its private seat; reopen after the board settles",
                     ));
                 }
             }
@@ -234,10 +233,10 @@ impl Reader {
                     }
                     scope.check("grant", Some(&id), &grant())?;
                     owner.replace_grant(&id, &grant())?;
-                    let handover_matches = HandoverFile::read(&path).is_ok_and(|handover| {
-                        handover.id() == &id && handover.board_key().as_slice() == board_key
+                    let seat_matches = HandoverFile::read(&path).is_ok_and(|seat| {
+                        seat.id() == &id && seat.board_key().as_slice() == board_key
                     });
-                    if !handover_matches
+                    if !seat_matches
                         || person["claim"]["state"] != "bound"
                         || person["claim"]["session"]["pid"] != identity.pid
                         || person["claim"]["session"]["start_time"] != identity.start_time
@@ -272,7 +271,7 @@ impl Reader {
             return Ok(Self {
                 config: config.to_owned(),
                 id,
-                handover: path,
+                seat: path,
                 pid: identity.pid,
                 start_time: identity.start_time,
                 board_key,
@@ -295,14 +294,14 @@ impl Reader {
             return Err(error.clone());
         }
         let result = (|| {
-            let handover = HandoverFile::read(&self.handover)?;
-            if handover.id() != &self.id {
-                return Err(Error::refused("owner reader handover changed identity"));
+            let seat = HandoverFile::read(&self.seat)?;
+            if seat.id() != &self.id {
+                return Err(Error::refused("owner reader seat changed identity"));
             }
             Config::read(Some(self.config.clone()))?
                 .board
-                .check_handover(&self.handover, &handover)?;
-            Session::open_mailbox_reader(self.config.clone(), handover)
+                .check_seat(&self.seat, &seat)?;
+            Session::open_mailbox_reader(self.config.clone(), seat)
         })();
         if let Err(error) = &result
             && error.outcome() == Outcome::Refused
@@ -453,7 +452,7 @@ fn rekey(
 ) -> Result<(), Error> {
     let path = path
         .to_str()
-        .ok_or_else(|| Error::refused("owner reader handover path is not UTF-8"))?;
+        .ok_or_else(|| Error::refused("owner reader seat path is not UTF-8"))?;
     let frame = encode_frame(
         1,
         "REKEY",

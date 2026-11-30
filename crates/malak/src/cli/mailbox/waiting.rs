@@ -63,7 +63,7 @@ pub(in crate::cli) fn run(
             Some(connection) => connection,
             None => session.insert(
                 Session::open_preview(config.clone())
-                    .ok_or_else(|| Error::unavailable("no handover to read the board with"))?,
+                    .ok_or_else(|| Error::unavailable("no seat to read the board with"))?,
             ),
         };
         if !model

@@ -139,10 +139,10 @@ fn upgrade_preview_lists_connected_workers() {
     let fixture = upgrade_fixture();
     let source = checkout(&fixture.home, VERSION);
     let board = old_board(&fixture);
-    let (_, handover) = board.enrol("connected-worker");
+    let (_, seat) = board.enrol("connected-worker");
     let _connected = LocalClient::participant(
         Arc::new(UnixTransport::default()),
-        HandoverFile::read(handover).unwrap(),
+        HandoverFile::read(seat).unwrap(),
         Some(Arc::new(malak_mechanism_key::Key)),
     )
     .unwrap();
@@ -289,7 +289,7 @@ fn local_upgrade_restarts_the_listed_running_board_once_on_the_installed_build()
     fixture.home.default_alias(&serving);
     let before = serving.status();
     call(&serving.lead(), &["send", "lead", "keep this message"]);
-    run(&mut stopped.without_handover(&["board", "stop"]));
+    run(&mut stopped.without_seat(&["board", "stop"]));
     assert!(stopped.board.wait().unwrap().success());
     let listed: Vec<Value> =
         serde_json::from_str(&run(&mut command(&fixture, &["board", "list", "--json"]))).unwrap();
@@ -318,7 +318,7 @@ fn local_upgrade_restarts_the_listed_running_board_once_on_the_installed_build()
     assert!(notice.contains("Note from owner in lead #2"), "{notice}");
     assert_eq!(
         stopped
-            .without_handover(&["board", "status"])
+            .without_seat(&["board", "status"])
             .output()
             .unwrap()
             .status
@@ -339,7 +339,7 @@ fn upgrade_posts_one_owner_note_with_new_changes_to_each_running_board() {
     let mut second = old_board(&fixture);
     fixture.home.default_alias(&first);
     let mut stopped = old_board(&fixture);
-    run(&mut stopped.without_handover(&["board", "stop"]));
+    run(&mut stopped.without_seat(&["board", "stop"]));
     assert!(stopped.board.wait().unwrap().success());
     replace_with_current_build(&fixture);
     let installed = build(&fixture.exe);
@@ -379,7 +379,7 @@ fn upgrade_posts_one_owner_note_with_new_changes_to_each_running_board() {
     }
     assert_eq!(
         stopped
-            .without_handover(&["board", "status"])
+            .without_seat(&["board", "status"])
             .output()
             .unwrap()
             .status
@@ -397,7 +397,7 @@ fn a_stored_upgrade_notice_survives_another_board_restart() {
     let mut board = old_board(&fixture);
     run(command(&fixture, &["upgrade", "--yes", "--path"]).arg(source));
     assert!(board.board.wait().unwrap().success());
-    run(&mut board.without_handover(&["board", "stop"]));
+    run(&mut board.without_seat(&["board", "stop"]));
 
     board.board = spawn_board(command(&fixture, &[]), &board.config);
     board.wait_until_ready();
@@ -875,5 +875,92 @@ fn upgrade_notifies_a_codex_thread_that_already_received_the_installation_notice
     assert_eq!(
         notices[1]["items"][0]["content"][0]["text"],
         format!("Malak upgraded (build {previous} -> {installed}). Re-read the malak skill.")
+    );
+}
+
+#[test]
+fn upgrade_renames_old_seat_files_and_managed_agent_config_once() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = upgrade_fixture();
+    change_build(&fixture);
+    cargo(&fixture, INSTALL);
+    let source = checkout(&fixture.home, VERSION);
+    let mut board = old_board(&fixture);
+    let old = board.lead().with_extension("handover");
+    fs::rename(board.lead(), &old).unwrap();
+    let inode = old.metadata().unwrap().ino();
+    let home = fixture.home.path();
+    let external = home.join("custom.handover");
+    run(board
+        .owner_command(&["enrol", "config-reader", "--grant", "lead:send", "--out"])
+        .arg(&external));
+    let external_inode = external.metadata().unwrap().ino();
+    fs::create_dir(home.join(".claude")).unwrap();
+    fs::create_dir(home.join(".codex")).unwrap();
+    fs::write(home.join(".claude/.claude.json"), "{}").unwrap();
+    fs::write(home.join(".codex/config.toml"), "model = 'kept'\n").unwrap();
+    run(&mut command(&fixture, &["recipe", "agents", "--yes"]));
+    let manifest = home.join(".malak/agents.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for item in state["mcp"].as_array_mut().unwrap() {
+        let path = PathBuf::from(item["path"].as_str().unwrap());
+        if let Some(entry) = item.get_mut("entry") {
+            entry["env"] = serde_json::json!({"MALAK_HANDOVER":external});
+            let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            doc["mcpServers"]["malak"] = entry.clone();
+            fs::write(path, doc.to_string()).unwrap();
+        } else {
+            let original = item["added"].as_str().unwrap();
+            let added = original.replace(
+                "args = [\"mcp\"]",
+                &format!("args = [\"mcp\", \"--handover\", {:?}]", old),
+            );
+            let text = fs::read_to_string(&path).unwrap().replace(original, &added);
+            fs::write(path, text).unwrap();
+            item["added"] = Value::String(added);
+        }
+    }
+    fs::write(&manifest, state.to_string()).unwrap();
+
+    let output = run(command(&fixture, &["upgrade", "--path"]).arg(source));
+
+    assert!(board.board.wait().unwrap().success());
+    assert!(
+        output.contains("Renamed participant handover files"),
+        "{output}"
+    );
+    assert!(!old.exists());
+    assert_eq!(board.lead().metadata().unwrap().ino(), inode);
+    let claude = home.join(".claude/.claude.json");
+    let codex = home.join(".codex/config.toml");
+    let doc: Value = serde_json::from_slice(&fs::read(&claude).unwrap()).unwrap();
+    assert_eq!(
+        doc["mcpServers"]["malak"]["env"]["MALAK_SEAT"],
+        external.with_extension("seat").to_str().unwrap()
+    );
+    assert!(!external.exists());
+    assert_eq!(
+        external.with_extension("seat").metadata().unwrap().ino(),
+        external_inode
+    );
+    assert!(!fs::read_to_string(&codex).unwrap().contains("--handover"));
+    let before = [
+        fs::read(&claude).unwrap(),
+        fs::read(&codex).unwrap(),
+        fs::read(&manifest).unwrap(),
+    ];
+    let notices = messages(&call(&board.lead(), &["read", "lead", "--json"]));
+    run(&mut command(&fixture, &["upgrade", "--version", VERSION]));
+    assert_eq!(
+        before,
+        [
+            fs::read(claude).unwrap(),
+            fs::read(codex).unwrap(),
+            fs::read(manifest).unwrap()
+        ]
+    );
+    assert_eq!(
+        messages(&call(&board.lead(), &["read", "lead", "--json"])),
+        notices
     );
 }

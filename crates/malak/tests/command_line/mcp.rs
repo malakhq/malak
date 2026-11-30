@@ -42,17 +42,13 @@ impl Reply {
 }
 
 impl Seat {
-    async fn take(board: &Fixture, handover: &Path) -> Self {
-        Self::take_with(board, handover, |_| {}).await
+    async fn take(board: &Fixture, seat: &Path) -> Self {
+        Self::take_with(board, seat, |_| {}).await
     }
 
-    async fn take_with(
-        board: &Fixture,
-        handover: &Path,
-        adjust: impl FnOnce(&mut Command),
-    ) -> Self {
-        let mut command = board.without_handover(&["mcp"]);
-        command.env("MALAK_HANDOVER", handover);
+    async fn take_with(board: &Fixture, seat: &Path, adjust: impl FnOnce(&mut Command)) -> Self {
+        let mut command = board.without_seat(&["mcp"]);
+        command.env("MALAK_SEAT", seat);
         adjust(&mut command);
         Self::start(command).await
     }
@@ -116,8 +112,8 @@ pub(super) fn report_refusal(board: &Fixture, worker: &Path) -> String {
 
 fn board_with_worker() -> (Fixture, String, PathBuf) {
     let board = Fixture::new();
-    let (inbox, handover) = board.enrol("worker");
-    (board, inbox, handover)
+    let (inbox, seat) = board.enrol("worker");
+    (board, inbox, seat)
 }
 
 fn send_task(board: &Fixture, inbox: &str, body: &str) {
@@ -187,7 +183,7 @@ fn a_worker_cannot_call_a_lead_tool() {
 #[test]
 fn the_brief_tools_put_supersede_and_get_the_original() {
     let board = Fixture::new();
-    let board_name = run(&mut board.without_handover(&["recipe", "__board-name"]));
+    let board_name = run(&mut board.without_seat(&["recipe", "__board-name"]));
     runtime().block_on(async {
         let mut seat = Seat::take(&board, &board.lead()).await;
         seat.ok(
@@ -218,7 +214,7 @@ fn the_brief_tools_put_supersede_and_get_the_original() {
 #[test]
 fn a_large_brief_tool_reply_fits_the_entire_mcp_budget() {
     let board = Fixture::new();
-    let board_name = run(&mut board.without_handover(&["recipe", "__board-name"]));
+    let board_name = run(&mut board.without_seat(&["recipe", "__board-name"]));
     runtime().block_on(async {
         let mut seat = Seat::take(&board, &board.lead()).await;
         seat.ok(
@@ -276,7 +272,7 @@ fn inbox_shows_a_worker_note_as_information() {
     let (_, peer) = board.enrol("peer");
     run(Command::new(MALAK)
         .env("HOME", board.socket.path())
-        .env("MALAK_HANDOVER", &peer)
+        .env("MALAK_SEAT", &peer)
         .args(["--config"])
         .arg(&board.config)
         .args(["send", "lead", "note from peer"]));
@@ -404,8 +400,8 @@ fn a_limit_counts_new_messages_not_the_repeats_before_them() {
     assert_eq!(messages_of(&reply)[0]["body"], "New.");
 }
 
-const ENDED_NOTICE: &str = "builder's session ended. Its handover is unclaimed. \
-Check its claim history, then re-issue the handover.";
+const ENDED_NOTICE: &str = "builder's session ended. Its seat is unclaimed. \
+Check its claim history, then re-issue the seat.";
 
 #[test]
 fn distinct_ordinary_notice_text_is_returned_without_reissue_or_suppression() {
@@ -414,7 +410,7 @@ fn distinct_ordinary_notice_text_is_returned_without_reissue_or_suppression() {
     let send_notice = || {
         run(Command::new(MALAK)
             .env("HOME", board.socket.path())
-            .env("MALAK_HANDOVER", &peer)
+            .env("MALAK_SEAT", &peer)
             .args(["--config"])
             .arg(&board.config)
             .args(["send", "--kind", "report", "lead", ENDED_NOTICE]))
@@ -439,20 +435,20 @@ fn distinct_ordinary_notice_text_is_returned_without_reissue_or_suppression() {
 fn real_ended_notices_use_claim_identity_and_cannot_be_hidden_by_peer_text() {
     let board = Fixture::new();
     let (_, peer) = board.enrol("peer");
-    let handover = board.socket.path().join("builder");
+    let builder_key = board.socket.path().join("builder");
     let mut process = super::board_child::BoardChild::spawn(Command::new("sleep").arg("120"));
     run(board
-        .without_handover(&[
+        .without_seat(&[
             "enrol",
             "builder",
             "--session",
             &process.id().to_string(),
             "--out",
         ])
-        .arg(&handover));
+        .arg(&builder_key));
     run(Command::new(MALAK)
         .env("HOME", board.socket.path())
-        .env("MALAK_HANDOVER", &peer)
+        .env("MALAK_SEAT", &peer)
         .arg("--config")
         .arg(&board.config)
         .args(["send", "--kind", "report", "lead", ENDED_NOTICE]));
@@ -494,7 +490,7 @@ fn real_ended_notices_use_claim_identity_and_cannot_be_hidden_by_peer_text() {
         );
         let mut next = super::board_child::BoardChild::spawn(Command::new("sleep").arg("120"));
         run(board
-            .without_handover(&[
+            .without_seat(&[
                 "reissue",
                 "builder",
                 "--grant",
@@ -503,7 +499,7 @@ fn real_ended_notices_use_claim_identity_and_cannot_be_hidden_by_peer_text() {
                 &next.id().to_string(),
                 "--out",
             ])
-            .arg(&handover));
+            .arg(&builder_key));
         next.kill().unwrap();
         next.wait().unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -600,7 +596,7 @@ fn a_workers_task_is_information_so_inbox_ack_goes_past_it() {
     let from_peer = |kind: &str, body: &str| {
         run(Command::new(MALAK)
             .env("HOME", board.socket.path())
-            .env("MALAK_HANDOVER", &peer)
+            .env("MALAK_SEAT", &peer)
             .args(["--config"])
             .arg(&board.config)
             .args(["send", "lead", "--kind", kind, body]));
@@ -748,15 +744,15 @@ fn ask(seat: &mut Seat, question: &str) -> impl Future<Output = Reply> {
 
 /// The owner answers a question on `questions` from the command line.
 fn owner_answers(board: &Fixture, position: &str, answer: &str) {
-    let mut command = board.without_handover(&["recipe", "answer", "questions", position]);
-    answers(&mut command, answer);
+    let mut command = board.without_seat(&["recipe", "answer", "questions", position]);
+    answers(command.env("MALAK_SEAT", board.lead()), answer);
 }
 
-/// A participant the owner uses to answer, because the lead's handover is bound
+/// A participant the owner uses to answer, because the lead's seat is bound
 /// to the lead agent and the board refuses it from the owner's shell.
 fn owner_proxy_answers(board: &Fixture, proxy: &Path, position: &str, answer: &str) {
-    let mut command = board.without_handover(&["recipe", "answer", "questions", position]);
-    answers(command.env("MALAK_HANDOVER", proxy), answer);
+    let mut command = board.without_seat(&["recipe", "answer", "questions", position]);
+    answers(command.env("MALAK_SEAT", proxy), answer);
 }
 
 fn answers(command: &mut Command, answer: &str) {
@@ -851,7 +847,7 @@ fn a_workers_inbox_shows_the_owners_answer_to_its_question() {
     let (inbox, asker) = enrol_asker(&board);
     let id = inbox.strip_prefix("to/").unwrap();
     run(board
-        .without_handover(&["grant", id, "questions:send"])
+        .without_seat(&["grant", id, "questions:send"])
         .arg(format!("{inbox}:read,get,ack")));
 
     let reply = runtime().block_on(async {
@@ -1192,10 +1188,10 @@ fn no_tool_output_contains_the_handover_or_a_key() {
         seat.seen.join("\n")
     });
 
-    let handover = HandoverFile::read(&worker).unwrap();
+    let seat = HandoverFile::read(&worker).unwrap();
     let secrets = [
-        hex(handover.private_key()),
-        hex(handover.board_key()),
+        hex(seat.private_key()),
+        hex(seat.board_key()),
         worker.display().to_string(),
     ];
     for secret in secrets {
@@ -1213,7 +1209,7 @@ fn a_handover_bound_to_another_session_is_refused() {
         .unwrap();
     let bound = board.socket.path().join("bound");
     run(board
-        .without_handover(&[
+        .without_seat(&[
             "enrol",
             "bound",
             "--session",
@@ -1225,8 +1221,8 @@ fn a_handover_bound_to_another_session_is_refused() {
         .arg(&bound));
 
     let attempt = board
-        .without_handover(&["mcp"])
-        .env("MALAK_HANDOVER", &bound)
+        .without_seat(&["mcp"])
+        .env("MALAK_SEAT", &bound)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -1250,7 +1246,7 @@ fn a_refused_startup_still_serves_every_tool_as_an_error_with_the_reason() {
         .unwrap();
     let bound = board.socket.path().join("bound");
     run(board
-        .without_handover(&[
+        .without_seat(&[
             "enrol",
             "bound",
             "--session",
@@ -1283,7 +1279,7 @@ fn a_handover_bound_to_the_agent_works_for_its_child_server() {
     let board = Fixture::new();
     let bound = board.socket.path().join("bound");
     run(board
-        .without_handover(&[
+        .without_seat(&[
             "enrol",
             "bound",
             "--session",
@@ -1301,8 +1297,9 @@ fn a_handover_bound_to_the_agent_works_for_its_child_server() {
         assert!(seat.call("inbox", json!({})).await.failed());
         // Its first bound attachment publishes a setup note asynchronously.
         // Keep the report's original empty-channel position assertion.
-        let accepted =
-            run(&mut board.without_handover(&["read", "--wait", "30", "--json", "lead"]));
+        let accepted = run(board
+            .without_seat(&["read", "--wait", "30", "--json", "lead"])
+            .env("MALAK_SEAT", board.lead()));
         let notices = super::messages(&accepted);
         assert_eq!(notices.len(), 1, "{accepted}");
         assert_eq!(notices[0]["sender"], "malakowner");
@@ -1313,8 +1310,8 @@ fn a_handover_bound_to_the_agent_works_for_its_child_server() {
                 .starts_with("bound is on the board (PID "),
             "{accepted}"
         );
-        run(&mut board.without_handover(&["channel", "remove", "lead"]));
-        run(&mut board.without_handover(&["channel", "create", "lead"]));
+        run(&mut board.without_seat(&["channel", "remove", "lead"]));
+        run(&mut board.without_seat(&["channel", "create", "lead"]));
         seat.ok("report", json!({ "body": "Bound." })).await
     });
 
@@ -1322,10 +1319,10 @@ fn a_handover_bound_to_the_agent_works_for_its_child_server() {
 }
 
 impl Seat {
-    /// The lead's server as an agent host starts it: no `MALAK_HANDOVER`.
+    /// The lead's server as an agent host starts it: no `MALAK_SEAT`.
     async fn take_lead(board: &Fixture) -> Self {
         Self::take_with(board, &board.lead(), |command| {
-            command.env_remove("MALAK_HANDOVER");
+            command.env_remove("MALAK_SEAT");
         })
         .await
     }
@@ -1335,13 +1332,15 @@ impl Seat {
 fn a_lead_server_started_before_lead_up_works_after_it() {
     let board = Fixture::new();
 
-    let (before, after) = runtime().block_on(async {
+    let after = runtime().block_on(async {
         let mut seat = Seat::take_lead(&board).await;
-        let before = seat.ok("inbox", json!({})).await;
+        let before = seat.call("inbox", json!({})).await;
+        assert!(before.failed());
+        assert!(before.text().contains("which seat are you? use --seat"));
         // The agent's own lead-up: the claim lands on the agent, this process.
         bind_lead_to(&board, std::process::id());
         // Consume only the asynchronous claim-accepted setup notice through
-        // this process's own lead seat. The MCP connection remains stale.
+        // this process's own lead seat before the MCP connection attaches.
         let setup = super::messages(&call(
             &board.lead(),
             &["read", "--json", "--wait", "5", "--limit", "1", "lead"],
@@ -1371,10 +1370,9 @@ fn a_lead_server_started_before_lead_up_works_after_it() {
             ],
         );
         let after = seat.ok("inbox", json!({})).await;
-        (before.value().clone(), after.value().clone())
+        after.value().clone()
     });
 
-    assert_eq!(before["messages"], json!([]));
     assert_eq!(after["messages"], json!([]));
 }
 
@@ -1386,11 +1384,13 @@ fn a_lead_server_started_before_lead_up_starts_an_agent_whose_report_comes_back(
     let senders = runtime().block_on(async {
         let mut seat = Seat::take_with(&board, &board.lead(), |command| {
             command
-                .env_remove("MALAK_HANDOVER")
+                .env_remove("MALAK_SEAT")
                 .env("PATH", path_with(&stubs));
         })
         .await;
-        seat.ok("agents", json!({})).await;
+        let early = seat.call("agents", json!({})).await;
+        assert!(early.failed());
+        assert!(early.text().contains("which seat are you? use --seat"));
         bind_lead_to(&board, std::process::id());
         seat.ok("inbox", json!({ "wait": 1 })).await;
         seat.ok(
@@ -1418,6 +1418,7 @@ fn a_lead_server_started_before_lead_up_starts_an_agent_whose_report_comes_back(
 #[test]
 fn a_lead_up_from_another_session_is_refused_with_the_boards_reason() {
     let board = Fixture::new();
+    board.bind_own_lead();
     let mut other = Command::new("sleep").arg("600").spawn().unwrap();
 
     let (failed, text) = runtime().block_on(async {
@@ -1431,7 +1432,7 @@ fn a_lead_up_from_another_session_is_refused_with_the_boards_reason() {
     other.wait().unwrap();
 
     assert!(failed);
-    assert!(text.contains("another session"), "{text}");
+    assert!(text.contains("which seat are you? use --seat"), "{text}");
 }
 
 #[test]
@@ -1443,7 +1444,7 @@ fn a_server_started_before_the_board_exists_returns_the_lead_up_step_then_works(
             .env("HOME", home.path())
             .env("MALAK_BOARD_HOME", home.path().join(".malak"))
             .env("XDG_CONFIG_HOME", home.path().join(".config"))
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .args(words);
         command
     };
@@ -1510,12 +1511,12 @@ fn unacknowledged(board: &Fixture, inbox: &str) -> u64 {
 fn enrol_with(board: &Fixture, name: &str, grants: &[&str]) -> (String, PathBuf) {
     let path = board.socket.path().join(name);
     let receipt = run(board
-        .without_handover(&["enrol", name, "--json"])
+        .without_seat(&["enrol", name, "--json"])
         .arg("--out")
         .arg(&path));
     let receipt: Value = serde_json::from_str(&receipt).unwrap();
     let id = receipt["id"].as_str().unwrap();
-    run(board.without_handover(&["grant", id]).args(grants));
+    run(board.without_seat(&["grant", id]).args(grants));
     (format!("to/{id}"), path)
 }
 
@@ -1530,7 +1531,7 @@ fn enrol_without_lead_access(board: &Fixture) -> (String, PathBuf) {
 /// Start a worker whose command ends at once, so it is on the board and exited.
 fn start_stub_worker(board: &Fixture, name: &str) {
     bind_lead_to(board, std::process::id());
-    run(&mut board.without_handover(&[
+    run(&mut board.without_seat(&[
         "recipe",
         "worker-start",
         name,
@@ -1542,7 +1543,7 @@ fn start_stub_worker(board: &Fixture, name: &str) {
 }
 
 fn worker_inbox(board: &Fixture, name: &str) -> String {
-    let listing = run(&mut board.without_handover(&["recipe", "workers", name, "--json"]));
+    let listing = run(&mut board.without_seat(&["recipe", "workers", name, "--json"]));
     let listing: Value = serde_json::from_str(&listing).unwrap();
     listing["workers"][0]["inbox"].as_str().unwrap().to_owned()
 }
@@ -1591,7 +1592,7 @@ fn reading_asker(board: &Fixture) -> String {
     let (inbox, asker) = enrol_asker(board);
     let id = inbox.strip_prefix("to/").unwrap();
     run(board
-        .without_handover(&["grant", id, "questions:send"])
+        .without_seat(&["grant", id, "questions:send"])
         .arg(format!("{inbox}:read,get,ack")));
     asker.to_string_lossy().into_owned()
 }

@@ -69,7 +69,7 @@ impl Board {
             authority,
         }
     }
-    fn command(&self, words: &[&str], handover: Option<&Path>) -> Command {
+    fn command(&self, words: &[&str], seat: Option<&Path>) -> Command {
         let mut command = Command::new(&self.cli);
         command
             .arg("--config")
@@ -77,22 +77,22 @@ impl Board {
             .args(words)
             .env("HOME", self.root.path())
             .env("MALAK_BOARD_HOME", self.root.path().join(".malak"))
-            .env_remove("MALAK_HANDOVER");
-        if let Some(path) = handover {
-            command.env("MALAK_HANDOVER", path);
+            .env_remove("MALAK_SEAT");
+        if let Some(path) = seat {
+            command.env("MALAK_SEAT", path);
         }
         if matches!(
             words.first().copied(),
             Some("enrol" | "rekey" | "revoke" | "grant" | "channel" | "trim" | "board")
-        ) && handover.is_none()
+        ) && seat.is_none()
         {
             owner_actor::command(command, self.root.path().file_name().unwrap().to_str())
         } else {
             command
         }
     }
-    fn run(&self, words: &[&str], handover: Option<&Path>) -> Value {
-        let output = self.command(words, handover).output().unwrap();
+    fn run(&self, words: &[&str], seat: Option<&Path>) -> Value {
+        let output = self.command(words, seat).output().unwrap();
         assert!(
             output.status.success(),
             "{}",
@@ -106,7 +106,7 @@ impl Board {
     fn post(&self, channel: &str) -> Value {
         self.run(
             &["send", "--json", channel, "reader permission fixture"],
-            Some(&self.root.path().join("st/lead.handover")),
+            Some(&self.root.path().join("st/lead.seat")),
         )
     }
     fn status(&self) -> Value {
@@ -248,7 +248,7 @@ fn owner_reader_cannot_send_a_message() {
     let board = Board::new();
     let reader = board.reader();
     let output = board
-        .command(&["send", "lead", "forbidden"], Some(&reader.handover))
+        .command(&["send", "lead", "forbidden"], Some(&reader.seat))
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -263,10 +263,7 @@ fn owner_reader_cannot_create_a_channel() {
     let board = Board::new();
     let reader = board.reader();
     let output = board
-        .command(
-            &["send", "never-created", "forbidden"],
-            Some(&reader.handover),
-        )
+        .command(&["send", "never-created", "forbidden"], Some(&reader.seat))
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -289,7 +286,7 @@ fn owner_reader_cannot_ack_a_message_it_read() {
     let reader = board.reader();
     assert!(
         board
-            .command(&["read", "--json", "questions"], Some(&reader.handover))
+            .command(&["read", "--json", "questions"], Some(&reader.seat))
             .output()
             .unwrap()
             .status
@@ -304,7 +301,7 @@ fn owner_reader_cannot_ack_a_message_it_read() {
                 "--creation",
                 receipt["creation"].as_str().unwrap(),
             ],
-            Some(&reader.handover),
+            Some(&reader.seat),
         )
         .output()
         .unwrap();
@@ -330,7 +327,7 @@ fn owner_reader_does_not_attempt_the_foreign_lead_claim() {
             ],
             None,
         )
-        .arg(board.root.path().join("st/lead.handover"))
+        .arg(board.root.path().join("st/lead.seat"))
         .output()
         .unwrap();
     assert!(result.status.success());
@@ -414,7 +411,7 @@ fn a_live_holder_refusal_stops_after_one_attempt() {
             ],
             None,
         )
-        .arg(&reader.handover)
+        .arg(&reader.seat)
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -449,7 +446,7 @@ fn an_old_mailbox_does_not_release_an_explicit_new_holder() {
             ],
             None,
         )
-        .arg(&reader.handover)
+        .arg(&reader.seat)
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -490,7 +487,7 @@ fn a_reader_never_adopts_an_unrecorded_participant_name() {
         return;
     }
     let board = Board::new();
-    let other = board.root.path().join("other.handover");
+    let other = board.root.path().join("other.seat");
     let receipt = board.run(
         &[
             "enrol",

@@ -22,7 +22,7 @@ import adapters
 import recipe_output as out
 from recipe_board import (
     LEAD_WATCHER_CONSEQUENCE, board_config, board_entries, board_identity, board_id, board_name,
-    board_selector, config_for_socket, handover_identity, lead_watcher_command,
+    board_selector, config_for_socket, seat_identity, lead_watcher_command,
 )
 
 QUESTIONS_CHANNEL = "questions"
@@ -63,7 +63,7 @@ BOARD_CONFIG = None
 
 
 def use_board(config):
-    """Bind participant calls to the requested board while keeping their handover."""
+    """Bind participant calls to the requested board while keeping their seat."""
     global BOARD_CONFIG
     if config:
         BOARD_CONFIG = config
@@ -74,12 +74,12 @@ def malak_command(*args):
     return [MALAK_EXE, *chosen, *args]
 
 
-def malak(*args, handover=None, check=True, body=None, timeout=None, session=None):
+def malak(*args, seat=None, check=True, body=None, timeout=None, session=None):
     env = None
-    if handover is not None or session is not None:
+    if seat is not None or session is not None:
         env = os.environ.copy()
-        if handover is not None:
-            env["MALAK_HANDOVER"] = str(handover)
+        if seat is not None:
+            env["MALAK_SEAT"] = str(seat)
         if session is not None:
             # The CLI records this value as the agent session on a lead send.
             env[adapters.session_env_names()[0]] = session
@@ -104,20 +104,20 @@ def board_state(source):
     return board_state_from(tomllib.load(source))
 
 
-def board_status(config, *, check=True, handover=None):
-    result = malak("--config", config, "recipe", "__board-status", check=check, handover=handover)
+def board_status(config, *, check=True, seat=None):
+    result = malak("--config", config, "recipe", "__board-status", check=check, seat=seat)
     return None if result.returncode else json.loads(result.stdout)
 
 
-def enrol_lead_sender(config, name, handover, *binding, timeout=None):
-    result = malak("--config", config, "enrol", "--json", "--out", handover,
+def enrol_lead_sender(config, name, seat, *binding, timeout=None):
+    result = malak("--config", config, "enrol", "--json", "--out", seat,
                    "--grant", "lead:send", *binding, name, timeout=timeout)
     return json.loads(result.stdout)["id"]
 
 
-def check_board(config, handover):
-    # Verify that the selected handover can attach, independent of its grants.
-    malak("--config", config, "recipe", "__check-board", handover=handover)
+def check_board(config, seat):
+    # Verify that the selected seat can attach, independent of its grants.
+    malak("--config", config, "recipe", "__check-board", seat=seat)
 
 
 def start_board(config):
@@ -127,7 +127,7 @@ def start_board(config):
     malak("--config", config, "board", "start", "--detach")
 
 
-def probe(config, handover):
+def probe(config, seat):
     step = "create channel"
     try:
         malak("--config", config, "channel", "create", PROBE_CHANNEL)
@@ -135,14 +135,14 @@ def probe(config, handover):
         identifier = PROBE_ID_PREFIX + uuid.uuid4().hex
         receipt = malak(
             "--config", config, "send", "--json", "--kind", "note", "--id", identifier, PROBE_CHANNEL, PROBE_BODY,
-            handover=handover,
+            seat=seat,
         )
         stored = json.loads(receipt.stdout)
         creation, position = stored["creation"], stored["position"]
         body = list(PROBE_BODY.encode())
         while True:
             step = "read note"
-            output = malak("--config", config, "read", "--json", PROBE_CHANNEL, handover=handover).stdout
+            output = malak("--config", config, "read", "--json", PROBE_CHANNEL, seat=seat).stdout
             values = map(json.loads, output.splitlines())
             records = [value for value in values if "channels" not in value]
             for record in records:
@@ -165,7 +165,7 @@ def probe(config, handover):
                 record = records[-1]
             step = "acknowledge note"
             malak("--config", config, "ack", "--creation", creation, PROBE_CHANNEL, str(record["position"]),
-                  handover=handover)
+                  seat=seat)
             if record["position"] == position:
                 return
     except (RecipeError, OSError, KeyError, ValueError) as error:
@@ -261,7 +261,7 @@ def lead_in_use(lead):
     return None
 
 
-def bind_lead(config, handover, takeover=False):
+def bind_lead(config, seat, takeover=False):
     session = current_session()
     import org_state
     found = org_state.find(config)
@@ -274,11 +274,11 @@ def bind_lead(config, handover, takeover=False):
             elif (entry := org_state.member(roster, board_id(config))) and entry["active"]:
                 if not org_state.lead_active(config) and org_state.active_leads(roster) >= org_state.limits(roster)["lead"]:
                     raise RecipeError("active lead limit reached; lead-up cannot reactivate another lead")
-            return bind_lead_session(config, handover, session, takeover)
-    return bind_lead_session(config, handover, session, takeover)
+            return bind_lead_session(config, seat, session, takeover)
+    return bind_lead_session(config, seat, session, takeover)
 
 
-def bind_lead_session(config, handover, session, takeover):
+def bind_lead_session(config, seat, session, takeover):
     lead = next(person for person in board_status(config)["participants"] if person["id"] == "lead")
     claim = lead.get("claim", {})
     if claim.get("state") == "bound" and all(
@@ -293,7 +293,7 @@ def bind_lead_session(config, handover, session, takeover):
             3,
         )
     malak("--config", config, "rekey", "lead", "--session", str(session["pid"]),
-          "--fingerprint", lead["fingerprint"], "--out", handover)
+          "--fingerprint", lead["fingerprint"], "--out", seat)
 
 
 def prepare_board(config, parent, takeover=False):
@@ -307,7 +307,7 @@ def prepare_board(config, parent, takeover=False):
             contents = source.read().decode()
             settings = tomllib.loads(contents)
             board = settings["board"]
-            handover = Path(board["state"]) / "lead.handover"
+            seat = Path(board["state"]) / "lead.seat"
             updated = None
             if parent is not None:
                 if "parent" not in board:
@@ -319,12 +319,12 @@ def prepare_board(config, parent, takeover=False):
                     start_board(config)
             except (RecipeError, OSError, ValueError) as error:
                 raise RecipeError(f"board startup failed: {error}") from error
-            bind_lead(config, handover, takeover)
-            check_board(config, handover)
-            probe(config, handover)
+            bind_lead(config, seat, takeover)
+            check_board(config, seat)
+            probe(config, seat)
             if updated is not None:
                 replace_config(config, updated, os.fstat(source.fileno()))
-        return handover
+        return seat
     finally:
         os.close(directory)
 
@@ -335,12 +335,12 @@ def lead_up(config, parent_config=None, takeover=False):
     name = board_name(config)
     parent = board_name(parent_config) if parent_config is not None else None
     manager = parent_manager(parent_config, parent) if parent_config is not None else None
-    if config.exists() and parent_config is None and (selected := os.environ.get("MALAK_HANDOVER")):
+    if config.exists() and parent_config is None and (selected := os.environ.get("MALAK_SEAT")):
         with config.open("rb") as source:
-            default_handover = board_state(source) / "lead.handover"
-        if Path(selected).resolve() != default_handover.resolve():
+            default_seat = board_state(source) / "lead.seat"
+        if Path(selected).resolve() != default_seat.resolve():
             check_board(config, selected)
-    handover = prepare_board(config, parent, takeover)
+    seat = prepare_board(config, parent, takeover)
     from org_seats import reseat_for_board
     try:
         reseat_for_board(config)
@@ -363,7 +363,7 @@ def lead_up(config, parent_config=None, takeover=False):
         ("Setup guide", "Run `malak recipe --help`."),
     )
     out.details(f"Board {name} ready. Lead check passed.", fields, stream=sys.stderr)
-    export = f"export MALAK_HANDOVER={shlex.quote(str(handover))}"
+    export = f"export MALAK_SEAT={shlex.quote(str(seat))}"
     if out.interactive(sys.stdout):
         out.next_step(export, stream=sys.stdout, command=True)
     else:
@@ -390,8 +390,8 @@ def guest_grant(inbox):
     return [None, [["lead", 1], [inbox, 2 | 4 | 8]]]
 
 
-def guest_command(handover):
-    return f"MALAK_HANDOVER={shlex.quote(str(handover))} malak"
+def guest_command(seat):
+    return f"MALAK_SEAT={shlex.quote(str(seat))} malak"
 
 
 def ack_command(command, inbox, creation, position):
@@ -408,35 +408,35 @@ def lead_creation(status):
 
 
 def parent_manager(parent_config, parent_name):
-    handover = os.environ.get("MALAK_HANDOVER")
+    seat = os.environ.get("MALAK_SEAT")
     manager = os.environ.get("MALAK_PARTICIPANT_ID")
     enrollment = f"Ask the owner to run malak recipe worker-start NAME --board {shlex.quote(parent_name)} first."
-    if not handover:
-        raise RecipeError(f"Manager has no handover on parent {parent_name!r}. {enrollment}")
+    if not seat:
+        raise RecipeError(f"Manager has no seat on parent {parent_name!r}. {enrollment}")
     if not manager:
         raise RecipeError(f"Pass --id with the manager's participant ID on {parent_name!r}. {enrollment}")
 
     # Validate this public input before a scoped metadata request can refuse it.
-    if handover_identity(handover)[2] != board_id(parent_config):
-        raise RecipeError("parent handover does not match the selected board")
+    if seat_identity(seat)[2] != board_id(parent_config):
+        raise RecipeError("parent seat does not match the selected board")
     status = board_status(parent_config)
     if not any(
         person["id"] == manager and manager != "lead" and not person["revoked"]
         for person in status["participants"]
     ):
         raise RecipeError(f"Manager {manager!r} is not enrolled on parent {parent_name!r}. {enrollment}")
-    check_board(parent_config, handover)
+    check_board(parent_config, seat)
     expected = lead_creation(status)
     if expected is None:
         raise RecipeError(f"parent {parent_name!r} has no lead channel")
-    return handover, expected
+    return seat, expected
 
 
-def report_to_parent(config, name, parent_config, parent, handover, expected):
+def report_to_parent(config, name, parent_config, parent, seat, expected):
     participants = ", ".join(active_participants(board_status(config)))
     report = f"Board {name}\nConfig {config}\nParticipants {participants}\n"
     receipt = malak("--config", parent_config, "send", "--json", "--kind", "report", "lead", "-",
-                    handover=handover, body=report)
+                    seat=seat, body=report)
     actual = json.loads(receipt.stdout)["creation"]
     if actual != expected:
         raise RecipeError(f"The lead channel on parent {parent!r} changed creation during the report.")
@@ -507,9 +507,9 @@ def tree_boards():
     out.table("Board hierarchy", BOARD_COLUMNS, rows, "No boards found.")
 
 
-def get_message(channel, position, *, config=None, handover=None, allow_missing=False):
+def get_message(channel, position, *, config=None, seat=None, allow_missing=False):
     options = ["--config", config] if config else []
-    output = malak(*options, "get", "--json", "--", channel, position, handover=handover).stdout
+    output = malak(*options, "get", "--json", "--", channel, position, seat=seat).stdout
     if not output.startswith("{"):
         raise RecipeError(f"no message at {channel} #{position}: {output.strip()}")
     record = json.loads(output)
@@ -529,8 +529,8 @@ def reply_command(inbox, channel, creation, position, kind="note", *, identifier
     )
 
 
-def send_result(command, title, fields=(), *, handover=None, body=None, stdin_prefix=None, after=None):
-    env = None if handover is None else {**os.environ, "MALAK_HANDOVER": str(handover)}
+def send_result(command, title, fields=(), *, seat=None, body=None, stdin_prefix=None, after=None):
+    env = None if seat is None else {**os.environ, "MALAK_SEAT": str(seat)}
     if stdin_prefix is None:
         result = subprocess.run(command, input=body, env=env, stdout=subprocess.PIPE)
     else:
@@ -554,11 +554,11 @@ def send_result(command, title, fields=(), *, handover=None, body=None, stdin_pr
 
 def default_audience():
     """Who a question is for when it names none: the lead's goes to the owner, any other asker's to the lead."""
-    handover = os.environ.get("MALAK_HANDOVER")
-    if not handover:
+    seat = os.environ.get("MALAK_SEAT")
+    if not seat:
         return "owner"
     try:
-        _, sender = board_identity(handover)
+        _, sender = board_identity(seat)
     except (OSError, ValueError):
         return "lead"
     return "owner" if sender == "lead" else "lead"
@@ -573,9 +573,9 @@ def question_audience(body):
 
 
 def answer_channel(config, position):
-    if handover := os.environ.get("MALAK_HANDOVER"):
+    if seat := os.environ.get("MALAK_SEAT"):
         try:
-            socket_folder, sender = board_identity(handover)
+            socket_folder, sender = board_identity(seat)
         except (OSError, ValueError):
             # Leave credential validation to the participant command.
             return "lead"
@@ -586,7 +586,7 @@ def answer_channel(config, position):
         if not config:
             config = config_for_socket(socket_folder)
             if config is None:
-                raise RecipeError("cannot find the handover's board; pass --board NAME or --config PATH")
+                raise RecipeError("cannot find the seat's board; pass --board NAME or --config PATH")
     options = ["--config", config] if config else []
     number = int(position)
     questions = json.loads(malak(*options, "mailbox", "--questions", "--json").stdout)
@@ -594,7 +594,7 @@ def answer_channel(config, position):
 
 
 def answer(config, order, kind, *address):
-    if not config and (credential := os.environ.get("MALAK_HANDOVER")):
+    if not config and (credential := os.environ.get("MALAK_SEAT")):
         try:
             socket, sender = board_identity(credential)
         except (OSError, ValueError):
@@ -602,7 +602,7 @@ def answer(config, order, kind, *address):
         if sender == "lead":
             config = config_for_socket(socket)
             if config is None:
-                raise RecipeError("cannot find the handover's board; pass --board NAME or --config PATH")
+                raise RecipeError("cannot find the seat's board; pass --board NAME or --config PATH")
     use_board(config)
     mark = None
     if order:
@@ -736,7 +736,7 @@ def order_mark(config, position):
 
 
 def forward_question(config, position):
-    manager = os.environ.get("MALAK_HANDOVER")
+    manager = os.environ.get("MALAK_SEAT")
     with open(config, "rb") as source:
         settings = tomllib.load(source)
     parent = settings["board"].get("parent")
@@ -745,19 +745,19 @@ def forward_question(config, position):
     if not isinstance(parent, str) or parent in {"", ".", ".."} or "/" in parent:
         raise RecipeError(f"invalid parent board name in {config}")
     if not manager:
-        raise RecipeError(f"MALAK_HANDOVER must name the manager's handover on {parent!r}")
+        raise RecipeError(f"MALAK_SEAT must name the manager's seat on {parent!r}")
     parent_config = board_config(parent)
     check_board(parent_config, manager)
     original = get_message(QUESTIONS_CHANNEL, position, config=config,
-                           handover=board_state_from(settings) / "lead.handover")
+                           seat=board_state_from(settings) / "lead.seat")
     sender = f'{original["sender_name"]} ({original["sender"]})'
     header = f"Forwarded from {sender} on board {board_name(config)}:\n\n"
     trace = original.get("headers", {}).get("trace")
     link = ["--trace", trace] if trace else []
-    # The manager sends it on as its own message under its own handover.
+    # The manager sends it on as its own message under its own seat.
     result = malak(
         "--config", parent_config, "send", "--json", "--kind", "note", *link, QUESTIONS_CHANNEL, "-",
-        handover=manager,
+        seat=manager,
         body=header + bytes(original["body"]).decode(errors="replace"),
     )
     receipt = json.loads(result.stdout)
@@ -777,8 +777,8 @@ def forward(config, channel, position, target=None):
         target = name
 
     use_board(config)
-    if handover := os.environ.get("MALAK_HANDOVER"):
-        check_board(config, handover)
+    if seat := os.environ.get("MALAK_SEAT"):
+        check_board(config, seat)
     original = get_message(channel, position)
     inbox = target if target.startswith("to/") else f"to/{target}"
     options, body = forward_record(original)
@@ -807,11 +807,11 @@ def recover_worker_brief(config, state, status, participant, destination):
     if channel is None or channel["stopped"]:
         raise RecipeError(f"cannot read the previous inbox {inbox}. Supply --brief FILE.")
 
-    # The previous key may be revoked. Read using the lead's handover.
-    lead = Path(state) / "lead.handover"
+    # The previous key may be revoked. Read using the lead's seat.
+    lead = Path(state) / "lead.seat"
     prefix = f"Your inbox: {inbox}\n".encode()
     for position in range(channel["floor"], channel["head"]):
-        record = get_message(inbox, str(position), config=config, handover=lead, allow_missing=True)
+        record = get_message(inbox, str(position), config=config, seat=lead, allow_missing=True)
         if record is None:
             continue
         if record["creation"] != channel["creation"]:
@@ -825,12 +825,12 @@ def recover_worker_brief(config, state, status, participant, destination):
         raise RecipeError(f"history was trimmed in the previous inbox {inbox}. Supply --brief FILE.")
 
 
-def wait_task(config, handover, worker_id, cursor, cancelled=lambda: False):
+def wait_task(config, seat, worker_id, cursor, cancelled=lambda: False):
     inbox = f"to/{worker_id}"
     seen_creation, seen_position, _ = cursor.split(":", 2)
     seen_position = int(seen_position)
     while not cancelled():
-        status = board_status(config, handover=handover)
+        status = board_status(config, seat=seat)
         channel = channel_status(status, inbox)
         if channel is None or channel["stopped"]:
             raise RecipeError(f"cannot watch inbox {inbox}")
@@ -841,7 +841,7 @@ def wait_task(config, handover, worker_id, cursor, cancelled=lambda: False):
         for position in range(start, channel["head"]):
             # GET can pass over a waiting note without acknowledging it.
             output = malak("--config", config, "get", "--json", "--agent", inbox, str(position),
-                           handover=handover)
+                           seat=seat)
             messages = json.loads(output.stdout)["messages"]
             if messages and messages[0]["creation"] != creation:
                 break

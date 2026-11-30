@@ -65,12 +65,12 @@ fn fresh_session_enrolment_cannot_inherit_old_grants(released: bool) {
         "**:send,read,get,ack,create",
         "--out",
     ]);
-    first.arg(board.home.path().join("old.handover"));
+    first.arg(board.home.path().join("old.seat"));
     run(first);
     let expected_state = if released {
         let pid = std::process::id().to_string();
         let mut bind = board.owner(&["rekey", "lead", "--session", &pid, "--out"]);
-        bind.arg(board.state.join("lead.handover"));
+        bind.arg(board.state.join("lead.seat"));
         run(bind);
         run(board.owner(&["release", "reusable"]));
         "released"
@@ -88,7 +88,7 @@ fn fresh_session_enrolment_cannot_inherit_old_grants(released: bool) {
     // a CLI-only allocation lock cannot resolve the core's fresh-ENROL gap.
     let credential = OwnerCredential::read(&board.state).unwrap();
     let mut owner = LocalClient::owner(Arc::new(UnixTransport::default()), credential).unwrap();
-    let destination = board.home.path().join("new.handover");
+    let destination = board.home.path().join("new.seat");
 
     let result = owner.enrol_with_session(
         "reusable",
@@ -158,9 +158,9 @@ fn ended_guest_reissue(owner: bool) {
     let board = Fixture::new();
     board.start();
     let mut session = RunningWorker(Command::new("sleep").arg("120").spawn().unwrap());
-    let handover = board.home.path().join("guest");
+    let seat = board.home.path().join("guest");
     let mut command = board.recipe("guest");
-    command.args(["sender", "--out"]).arg(&handover);
+    command.args(["sender", "--out"]).arg(&seat);
     command.args(["--session", &session.0.id().to_string()]);
     run(if owner {
         owner_actor::command(command, Some(BOARD))
@@ -175,7 +175,7 @@ fn ended_guest_reissue(owner: bool) {
         (participant(&board.status(), "sender")["claim"]["state"] == "ended").then_some(())
     });
     let mut command = board.recipe("guest");
-    command.args(["sender", "--out"]).arg(&handover);
+    command.args(["sender", "--out"]).arg(&seat);
     command.args(["--session", &std::process::id().to_string()]);
 
     run(if owner {
@@ -199,7 +199,7 @@ fn ended_guest_reissue(owner: bool) {
 fn a_sub_cannot_reissue_through_the_owner_cli() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("sub", &["lead:send"]);
+    let seat = board.enrol("sub", &["lead:send"]);
     let before = participant(&board.status(), "sub")["fingerprint"].clone();
     let destination = board.home.path().join("replacement");
     let mut command = board.owner(&[
@@ -211,7 +211,7 @@ fn a_sub_cannot_reissue_through_the_owner_cli() {
     ]);
     command.arg(&destination);
     board.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", handover);
+    command.env("MALAK_SEAT", seat);
 
     let result = output(command);
 

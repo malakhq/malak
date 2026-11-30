@@ -18,7 +18,7 @@ fn command(board: &Fixture, words: &[&str]) -> std::process::Command {
         .args(words)
         .env("HOME", board.socket.path())
         .env("MALAK_BOARD_HOME", board.socket.path().join(".malak"))
-        .env("MALAK_HANDOVER", board.lead());
+        .env("MALAK_SEAT", board.lead());
     command
 }
 
@@ -129,12 +129,16 @@ fn board_list_reports_the_running_build_mismatch() {
 fn a_newer_board_warns_once_without_changing_json_or_exit_status() {
     let board = fixture();
     let (inbox, _) = board.enrol("worker");
-    super::run(&mut board.without_handover(&["send", &inbox, "--kind", "task", "Test the board"]));
+    super::run(
+        board
+            .without_seat(&["send", &inbox, "--kind", "task", "Test the board"])
+            .env("MALAK_SEAT", board.lead()),
+    );
     // The waiting view needs both an owner session and a participant session.
     let waiting = || {
         board
-            .without_handover(&["mailbox", "--waiting", "--json"])
-            .env("MALAK_HANDOVER", board.lead())
+            .without_seat(&["mailbox", "--waiting", "--json"])
+            .env("MALAK_SEAT", board.lead())
             .output()
             .unwrap()
     };
@@ -162,11 +166,11 @@ fn a_newer_board_warns_once_without_changing_json_or_exit_status() {
 #[test]
 fn a_participant_with_only_a_handover_can_see_an_owner_readable_version() {
     let board = fixture();
-    let (inbox, handover) = board.enrol("worker");
+    let (inbox, seat) = board.enrol("worker");
     set_version(&board, "0.0.9");
 
     let output = std::process::Command::new(super::MALAK)
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .args(["read", &inbox, "--json"])
         .output()
         .unwrap();
@@ -185,14 +189,14 @@ fn a_participant_with_only_a_handover_can_see_an_owner_readable_version() {
 #[cfg(target_os = "macos")]
 fn a_participant_without_version_record_access_is_quiet() {
     let board = fixture();
-    let (inbox, handover) = board.enrol("worker");
+    let (inbox, seat) = board.enrol("worker");
     set_version(&board, "0.0.9");
     let record = version_record(&board);
     let policy = format!("(version 1)(allow default)(deny file-read* (literal {record:?}))");
 
     let output = std::process::Command::new("/usr/bin/sandbox-exec")
         .args(["-p", &policy, super::MALAK, "read", &inbox, "--json"])
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .output()
         .unwrap();
 
@@ -244,7 +248,7 @@ fn a_stopped_board_does_not_trigger_a_version_warning() {
     board.board.wait().unwrap();
 
     let output = board
-        .without_handover(&["board", "status", "--json"])
+        .without_seat(&["board", "status", "--json"])
         .output()
         .unwrap();
 

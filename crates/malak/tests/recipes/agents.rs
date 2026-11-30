@@ -295,17 +295,17 @@ fn reminder(board: &Fixture, payload: Value) -> String {
     reminder_with_handover(board, payload, None)
 }
 
-fn reminder_with_handover(board: &Fixture, payload: Value, handover: Option<&Path>) -> String {
+fn reminder_with_handover(board: &Fixture, payload: Value, seat: Option<&Path>) -> String {
     let mut command = board.recipe("observe");
     command
         .arg("--reminder")
         .env("TMPDIR", board.home.path())
         .env("PYTHONPATH", board.home.path())
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    if let Some(handover) = handover {
-        command.env("MALAK_HANDOVER", handover);
+    if let Some(seat) = seat {
+        command.env("MALAK_SEAT", seat);
     }
     let mut child = command.spawn().unwrap();
     writeln!(child.stdin.take().unwrap(), "{payload}").unwrap();

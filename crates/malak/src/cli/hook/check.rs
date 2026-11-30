@@ -13,8 +13,8 @@ const PROBE_PREFIX: &str = "Malak hook self-test ";
 pub(super) fn run(format: &dyn Format, config: Option<PathBuf>) -> Result<(), Error> {
     let configured = Configured::read(config)?;
     let inbox: ChannelName = configured.inbox.parse()?;
-    let handover = HandoverFile::read(&configured.handover)?;
-    let id = handover.id();
+    let seat = HandoverFile::read(&configured.seat)?;
+    let id = seat.id();
     let channel = if id.is_lead() {
         "selftest/lead-hook".to_owned()
     } else {

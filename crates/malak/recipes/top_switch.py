@@ -35,7 +35,7 @@ def same_session(left, right):
 
 
 def fingerprint(path):
-    result = board.malak("recipe", "__handover-fingerprint", path, check=False)
+    result = board.malak("recipe", "__seat-fingerprint", path, check=False)
     return result.stdout.strip() if result.returncode == 0 else None
 
 
@@ -88,23 +88,23 @@ def rekey(config, state):
         claim = current.get("claim") or {}
         if claim.get("state") != "bound" or not same_session(claim.get("session"), candidate["session"]):
             raise board.RecipeError("stale --expect-lead fingerprint; top lead key changed")
-        if fingerprint(state["new_handover"]) == current_fp:
+        if fingerprint(state["new_seat"]) == current_fp:
             state["new_fingerprint"] = current_fp
             save(config, state)
             return
         # An interrupted REKEY may have saved its new key before writing its
-        # handover. It is still bound to this exact candidate session. Recover
+        # seat. It is still bound to this exact candidate session. Recover
         # by compare-and-replacing that orphan key, never the unrelated lead.
     board.malak("--config", config, "rekey", "lead", "--session", str(candidate["session"]["pid"]),
-                "--fingerprint", current_fp, "--out", state["new_handover"])
+                "--fingerprint", current_fp, "--out", state["new_seat"])
     current_fp = lead(board.board_status(config))["fingerprint"]
-    if fingerprint(state["new_handover"]) != current_fp:
-        raise board.RecipeError("new lead handover is not yet installed; run the switch again")
+    if fingerprint(state["new_seat"]) != current_fp:
+        raise board.RecipeError("new lead seat is not yet installed; run the switch again")
     state["new_fingerprint"] = current_fp
     save(config, state)
 
 
-def switch(config, name, expected, new_handover=None):
+def switch(config, name, expected, new_seat=None):
     state = None
     try:
         with org_state.locked(config) as roster:
@@ -133,7 +133,7 @@ def switch(config, name, expected, new_handover=None):
                     raise board.RecipeError("candidate worker seat was revoked")
                 state = {"candidate": candidate, "expect_lead": expected,
                          "old_session": (current.get("claim") or {}).get("session"),
-                         "new_handover": new_handover or str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.handover"),
+                         "new_seat": new_seat or str(org_state.folder(config) / f"top-{uuid.uuid4().hex}.seat"),
                          "new_fingerprint": None, "step": "rekey", "completed_boards": [], "completed_board_ids": []}
                 save(config, state)
             if state["step"] != "rekey":
@@ -144,7 +144,7 @@ def switch(config, name, expected, new_handover=None):
             if state["step"] == "rekey":
                 retry(lambda: rekey(config, state))
                 candidate = state["candidate"]
-                roster["top_lead"] = {"name": name, "session": candidate["session"], "handover": candidate["handover"], "fingerprint": state["new_fingerprint"], "ramp_id":candidate["id"], **({"retirement":candidate["retirement"]} if candidate.get("retirement") else {})}
+                roster["top_lead"] = {"name": name, "session": candidate["session"], "seat": candidate["seat"], "fingerprint": state["new_fingerprint"], "ramp_id":candidate["id"], **({"retirement":candidate["retirement"]} if candidate.get("retirement") else {})}
                 # An explicit neutral key wins over the legacy key during migration.
                 org_state.save(config, roster)
                 state["step"] = "revoke candidate"
@@ -153,8 +153,8 @@ def switch(config, name, expected, new_handover=None):
                 save(config, state)
             if state["step"] == "revoke candidate":
                 retry(lambda: org_seats.revoke_seat({"config": str(config), "id": state["candidate"]["id"]}))
-                install(state["new_handover"], state["candidate"]["handover"])
-                install(state["new_handover"], org_state.folder(config).parent / "lead.handover")
+                install(state["new_seat"], state["candidate"]["seat"])
+                install(state["new_seat"], org_state.folder(config).parent / "lead.seat")
                 state["step"] = "seats"
                 save(config, state)
             if state["step"] == "seats":
@@ -180,7 +180,7 @@ def switch(config, name, expected, new_handover=None):
         # The owner may be a different session. Only the newly bound lead can
         # publish the final rail event; its first command/watcher retries it.
         out.details(f"Top lead switched to {name}.", (("Completed boards", ", ".join(state["completed_boards"])),
-                    ("Next", "The new top lead reconnects with its existing handover path; its first command publishes the switch on rail.")))
+                    ("Next", "The new top lead reconnects with its existing seat path; its first command publishes the switch on rail.")))
     except (board.RecipeError, OSError, KeyError, ValueError):
         if state:
             out.details("Top switch paused; safe to run again with the same candidate and --expect-lead.",

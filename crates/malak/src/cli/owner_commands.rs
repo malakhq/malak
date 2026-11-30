@@ -202,13 +202,10 @@ pub(super) fn reissue(
     if json {
         output::line(format_args!(
             "{}",
-            serde_json::json!({"id":id.as_str(),"handover":path})
+            serde_json::json!({"id":id.as_str(),"seat":path})
         ))
     } else {
-        output::details(
-            &format!("Participant {id} reissued."),
-            &[("Handover", &path)],
-        )
+        output::details(&format!("Participant {id} reissued."), &[("Seat", &path)])
     }
 }
 
@@ -236,7 +233,7 @@ pub(super) fn rekey(
     let path = client.rekey_session(id, &fingerprint, path, session)?;
     output::details(
         &format!("Credential replaced for {id}."),
-        &[("Handover", &path)],
+        &[("Seat", &path)],
     )
 }
 

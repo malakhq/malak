@@ -1,6 +1,6 @@
 use super::{
     client_transport::{ClientTransport, LINK_DROPPED, link_failed, link_io_error, reconnect},
-    config::{Config, START_HINT, io_error},
+    config::{Config, io_error},
     examples,
     guest_inbox::{self, GuestInbox},
     mailbox::REFRESH,
@@ -9,7 +9,6 @@ use super::{
 use clap::Subcommand;
 use malak::{ChannelName, CreationId, Error, Kind, Limits, Outcome, ParticipantId};
 use malak_core::{HandoverFile, LocalClient};
-use malak_fs::Directory;
 use malak_layers::Mechanism;
 use malak_mechanism_key::Key;
 use malak_proto::{Entrance, encode_frame};
@@ -639,7 +638,7 @@ impl Session {
 
     fn new(config: Option<PathBuf>) -> Self {
         let source_config = config.clone().or_else(|| {
-            preview_handover(config.clone())
+            preview_seat(config.clone())
                 .ok()
                 .and_then(|key| super::caller::source(&key))
         });
@@ -659,11 +658,11 @@ impl Session {
         Ok(session)
     }
 
-    pub(super) fn open_guest(handover: HandoverFile, wait: Duration) -> Result<Self, Error> {
-        let source_config = super::caller::source(&handover);
-        let mechanism = mechanism(&handover)?;
+    pub(super) fn open_guest(seat: HandoverFile, wait: Duration) -> Result<Self, Error> {
+        let source_config = super::caller::source(&seat);
+        let mechanism = mechanism(&seat)?;
         let (client, _) = ClientTransport::connect(|transport| {
-            LocalClient::participant_with_wait(transport, handover, mechanism, wait)
+            LocalClient::participant_with_wait(transport, seat, mechanism, wait)
                 .map_err(link_io_error)
         })?;
         let mut session = Self::new(None);
@@ -711,24 +710,24 @@ impl Session {
             if !self.can_reopen {
                 return Err(Error::unavailable(LINK_DROPPED));
             }
-            let path = handover_path(self.config.clone())?;
+            let path = seat_path(self.config.clone())?;
             let board = self
                 .check_board
                 .then(|| Config::read(self.config.clone()))
                 .transpose()?;
-            let select = |handover: &HandoverFile| {
+            let select = |seat: &HandoverFile| {
                 if let Some(config) = &board {
-                    config.board.check_handover(&path, handover)?;
+                    config.board.check_seat(&path, seat)?;
                 }
-                mechanism(handover)
+                mechanism(seat)
             };
             let (client, _) = ClientTransport::connect(|transport| {
                 if let Some(wait) = remaining.or_else(|| self.launcher_report.then_some(CALL_WAIT))
                 {
                     // The waiting read or launcher owns the retry window.
-                    let handover = HandoverFile::read(&path)?;
-                    let mechanism = select(&handover)?;
-                    LocalClient::participant_with_wait(transport, handover, mechanism, wait)
+                    let seat = HandoverFile::read(&path)?;
+                    let mechanism = select(&seat)?;
+                    LocalClient::participant_with_wait(transport, seat, mechanism, wait)
                         .map_err(link_io_error)
                 } else {
                     LocalClient::participant_from_file(transport, &path, select)
@@ -752,16 +751,16 @@ impl Session {
     fn confirm_report_refusal(&self) -> Option<&'static str> {
         // Authentication failures deliberately close the link without a
         // reason. The stock launcher can check its enrolment as the owner.
-        let path = handover_path(self.config.clone()).ok()?;
-        let handover = HandoverFile::read(&path).ok()?;
+        let path = seat_path(self.config.clone()).ok()?;
+        let seat = HandoverFile::read(&path).ok()?;
         let config = Config::read(self.config.clone()).ok()?;
-        config.board.check_handover(&path, &handover).ok()?;
+        config.board.check_seat(&path, &seat).ok()?;
         let (mut owner, _, _) = owner_for_board_quiet(&config.board).ok()?;
-        let status = owner_commands::status(&mut owner, &[("id", handover.id().as_str())]).ok()?;
+        let status = owner_commands::status(&mut owner, &[("id", seat.id().as_str())]).ok()?;
         let person = status["participants"]
             .as_array()?
             .iter()
-            .find(|person| person["id"] == handover.id().as_str())?;
+            .find(|person| person["id"] == seat.id().as_str())?;
         if person["revoked"].as_bool() == Some(true) {
             return Some("the worker enrolment was revoked");
         }
@@ -769,7 +768,7 @@ impl Session {
             return Some("the worker grant expired");
         }
         let fingerprint = person["fingerprint"].as_str()?;
-        let public = malak_proto::KeyPair::public_for(handover.private_key()).ok()?;
+        let public = malak_proto::KeyPair::public_for(seat.private_key()).ok()?;
         let mut key_hash = String::with_capacity(64);
         for byte in Sha256::digest(public) {
             write!(key_hash, "{byte:02x}").expect("writing to a string");
@@ -1004,11 +1003,11 @@ impl Session {
     }
 
     pub(super) fn open_preview(config: Option<PathBuf>) -> Option<(Self, ParticipantId)> {
-        std::env::var_os("MALAK_HANDOVER")?;
-        let handover = preview_handover(config.clone()).ok()?;
-        let id = handover.id().clone();
-        let source_config = super::caller::source(&handover);
-        let client = attach_preview(handover).ok()?;
+        crate::cli::caller_policy::seat_path(config.clone()).ok()?;
+        let seat = preview_seat(config.clone()).ok()?;
+        let id = seat.id().clone();
+        let source_config = super::caller::source(&seat);
+        let client = attach_preview(seat).ok()?;
         Some((
             Self {
                 source_config,
@@ -1022,13 +1021,10 @@ impl Session {
         ))
     }
 
-    pub(super) fn open_mailbox_reader(
-        config: PathBuf,
-        handover: HandoverFile,
-    ) -> Result<Self, Error> {
-        let mechanism = mechanism(&handover)?;
+    pub(super) fn open_mailbox_reader(config: PathBuf, seat: HandoverFile) -> Result<Self, Error> {
+        let mechanism = mechanism(&seat)?;
         let (client, _, _) = ClientTransport::connect_quiet(|transport| {
-            LocalClient::participant(transport, handover, mechanism)
+            LocalClient::participant(transport, seat, mechanism)
         })?;
         let mut session = Self::new(Some(config));
         session.client = Some(client);
@@ -1039,12 +1035,12 @@ impl Session {
 
     /// Open previews for a board in the owner's multi-board mailbox.
     pub(super) fn open_mailbox_preview(config: PathBuf) -> Option<(Self, ParticipantId)> {
-        std::env::var_os("MALAK_HANDOVER")?;
-        let handover = preview_handover(Some(config.clone())).ok()?;
-        let id = handover.id().clone();
-        let mechanism = mechanism(&handover).ok()?;
+        crate::cli::caller_policy::seat_path(Some(config.clone())).ok()?;
+        let seat = preview_seat(Some(config.clone())).ok()?;
+        let id = seat.id().clone();
+        let mechanism = mechanism(&seat).ok()?;
         let (client, _, _) = ClientTransport::connect_quiet(|transport| {
-            LocalClient::participant(transport, handover, mechanism)
+            LocalClient::participant(transport, seat, mechanism)
         })
         .ok()?;
         Some((
@@ -1163,13 +1159,13 @@ impl Session {
 }
 
 pub(super) fn check_preview_board(config: Option<PathBuf>) -> Result<(), Error> {
-    if std::env::var_os("MALAK_HANDOVER").is_some() {
-        preview_handover(config)?;
+    if crate::cli::caller_policy::selected_seat().is_some() {
+        preview_seat(config)?;
     }
     Ok(())
 }
 
-pub(super) fn check_recipe_handover(config: Option<PathBuf>) -> Result<(), Error> {
+pub(super) fn check_recipe_seat(config: Option<PathBuf>) -> Result<(), Error> {
     let mut session = Session::new(config.clone());
     session.check_board = true;
     let result = session.client().map(|_| ());
@@ -1183,53 +1179,23 @@ pub(super) fn check_recipe_handover(config: Option<PathBuf>) -> Result<(), Error
     result
 }
 
-fn attach_preview(handover: HandoverFile) -> Result<LocalClient<ClientTransport>, Error> {
-    let mechanism = mechanism(&handover)?;
-    ClientTransport::connect(|transport| LocalClient::participant(transport, handover, mechanism))
+fn attach_preview(seat: HandoverFile) -> Result<LocalClient<ClientTransport>, Error> {
+    let mechanism = mechanism(&seat)?;
+    ClientTransport::connect(|transport| LocalClient::participant(transport, seat, mechanism))
         .map(|(client, _)| client)
 }
 
-pub(super) fn preview_handover(config: Option<PathBuf>) -> Result<HandoverFile, Error> {
-    let path = handover_path(config.clone())?;
-    let handover = HandoverFile::read(&path)?;
-    Config::read(config)?
-        .board
-        .check_handover(&path, &handover)?;
-    Ok(handover)
+pub(super) fn preview_seat(config: Option<PathBuf>) -> Result<HandoverFile, Error> {
+    let path = seat_path(config.clone())?;
+    let seat = HandoverFile::read(&path)?;
+    if config.is_some() {
+        Config::read(config)?.board.check_seat(&path, &seat)?;
+    }
+    Ok(seat)
 }
 
-pub(super) fn handover_path(config: Option<PathBuf>) -> Result<PathBuf, Error> {
-    if let Some(path) = std::env::var_os("MALAK_HANDOVER") {
-        return found(
-            path.into(),
-            "check that MALAK_HANDOVER names your handover file",
-        );
-    }
-    let unset = |reason: &str| Error::refused(format!("MALAK_HANDOVER is unset and {reason}"));
-    let board = Config::read(config)
-        .map_err(|error| unset(&error.to_string()))?
-        .board;
-    // OS read access to board state defines the owner's zone. Opening the
-    // lead handover still checks the private file's permissions.
-    Directory::open(&board.state).map_err(|_| {
-        unset(&format!(
-            "the board state {} cannot be read; {}",
-            board.state.display(),
-            START_HINT
-        ))
-    })?;
-    found(board.lead_handover(), START_HINT)
-}
-
-/// The handover file, or an error that names it and the next step.
-fn found(path: PathBuf, next: &str) -> Result<PathBuf, Error> {
-    match path.symlink_metadata() {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::refused(format!(
-            "no handover file at {}; {next}",
-            path.display()
-        ))),
-        _ => Ok(path),
-    }
+pub(super) fn seat_path(config: Option<PathBuf>) -> Result<PathBuf, Error> {
+    super::caller_policy::seat_path(config)
 }
 
 fn text_prefix(body: &[u8]) -> Option<&str> {
@@ -1243,11 +1209,11 @@ fn text_prefix(body: &[u8]) -> Option<&str> {
     }
 }
 
-fn mechanism(handover: &HandoverFile) -> Result<Option<Arc<dyn Mechanism>>, Error> {
-    match handover.binding().entrance {
+fn mechanism(seat: &HandoverFile) -> Result<Option<Arc<dyn Mechanism>>, Error> {
+    match seat.binding().entrance {
         Entrance::Lead => Ok(None),
-        Entrance::General if handover.mechanism() == "key" => Ok(Some(Arc::new(Key))),
-        _ => Err(Error::not_supported("handover mechanism is unavailable")),
+        Entrance::General if seat.mechanism() == "key" => Ok(Some(Arc::new(Key))),
+        _ => Err(Error::not_supported("seat mechanism is unavailable")),
     }
 }
 

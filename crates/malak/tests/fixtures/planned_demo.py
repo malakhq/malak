@@ -28,18 +28,18 @@ try:
     caller.bind_created(config,cleanup)
     caller.use_reader(config,'first')
     enrolled=json.loads(board.malak('--config',config,'enrol','first','--unbound','--grant','lead:send',
-        '--json','--out',config.parent/'first.handover').stdout)
+        '--json','--out',config.parent/'first.seat').stdout)
     ids.append(enrolled['id'])
     caller.use_reader(config,'owner')
     process=board.current_session()
     viewer=json.loads(board.malak('--config',config,'enrol','owner-reader','--reader-seat','--session',str(process['pid']),
         '--grant','**:get','--grant','rail:read','--grant','briefs:read','--grant','calls:read','--grant','questions:read',
-        '--json','--out',config.parent/'owner.handover').stdout)
-    ids.append(viewer['id']);os.environ['MALAK_HANDOVER']=viewer['handover']
+        '--json','--out',config.parent/'owner.seat').stdout)
+    ids.append(viewer['id']);os.environ['MALAK_SEAT']=viewer['seat']
     command=[board.MALAK_EXE,'--config',str(config),'recipe','worker-start','first','--unbound','--detach','--no-watcher','--','printf','done']
     launch=caller.authorise_launch(config,'first',enrolled['id'],proof['permits']['first'],command)
     # A supervisor launch must not open or authenticate the lead credential.
-    lead=state/'lead.handover'; saved=lead.with_name('unused-lead.handover');lead.rename(saved)
+    lead=state/'lead.seat'; saved=lead.with_name('unused-lead.seat');lead.rename(saved)
     try:
         result=subprocess.run(command,env=os.environ|launch['env'],text=True,capture_output=True,timeout=30)
         assert result.returncode==0,(result.stdout,result.stderr)
@@ -56,7 +56,7 @@ try:
         assert value['caller']==proof['caller'],value
         assert value['report_receipt']['position']>0,value
         original=json.loads(board.malak('--config',config,'get','--json','lead',
-            str(value['report_receipt']['position']),handover=viewer['handover']).stdout)
+            str(value['report_receipt']['position']),seat=viewer['seat']).stdout)
         assert original.get('caller')==proof['caller'],original
     finally:
         saved.rename(lead)

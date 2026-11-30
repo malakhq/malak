@@ -225,20 +225,21 @@ examples! {
     top_ramp_asks_the_active_leads: "recipe top ramp" [stopped] |example| {
         let top = super::top::placeholder(&example.board);
         let key = super::top::seated(&top);
-        let output = run({ let mut command = example.shell(example.code); command.env("MALAK_HANDOVER",key); command });
+        let output = run({ let mut command = example.shell(example.code); command.env("MALAK_SEAT",key); command });
         assert!(output.contains("asking"), "{output}");
     }
     top_switch_rekeys_the_owner_placeholder: "recipe top switch" [stopped] |example| {
         let top = super::top::placeholder(&example.board);
         let key = super::top::seated(&top);
         let mut ready = example.shell("malak --board top recipe top ramp --step asking\nmalak --board top recipe top ramp --step ready");
-        ready.env("MALAK_HANDOVER",key);
+        ready.env("MALAK_SEAT",key);
         run(ready);
         let text = example.confirmed_owner(example.code, "top\ncandidate");
         assert!(text.contains("Top lead switched"), "{text}");
     }
     top_daily_stores_a_short_index: "recipe top daily" [stopped] |example| {
         let top = super::top::daily_top(&example.board);
+        super::org::bind_top_fixture(&top);
         example.run();
         let brief: Value = serde_json::from_str(&top.lead(&["get","--json","briefs","1"])).unwrap();
         assert!(String::from_utf8(body(&brief)).unwrap().contains("Kind: index"));
@@ -335,6 +336,7 @@ examples! {
         let mut roster:Value=serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         roster["chief_of_staff"]=json!({"name":"coordinator"});
         fs::write(path,serde_json::to_vec(&roster).unwrap()).unwrap();
+        super::org::bind_top_fixture(&example.board);
         let value:Value=serde_json::from_str(&example.run()).unwrap();
         assert_eq!(value["items"][0]["colour"],"green");
     }
@@ -405,14 +407,14 @@ examples! {
     rekey_replaces_alices_working_key: "rekey" [running] |example| {
         example.run();
         assert_eq!(example.first_on("lead")["text"], "New key works.");
-        let old = output(example.shell(r#"MALAK_HANDOVER="$PWD/alice.key" malak send lead retired"#));
+        let old = output(example.shell(r#"MALAK_SEAT="$PWD/alice.key" malak send lead retired"#));
         assert!(!old.status.success(), "{old:?}");
     }
 
     reissue_replaces_alices_complete_grant: "reissue" [running] |example| {
         example.run();
         assert_eq!(participant(&example.board.status(), "alice")["grant"], json!([null, [["lead", 1]]]));
-        let old = output(example.shell(r#"MALAK_HANDOVER="$PWD/alice.key" malak send lead retired"#));
+        let old = output(example.shell(r#"MALAK_SEAT="$PWD/alice.key" malak send lead retired"#));
         assert!(!old.status.success(), "{old:?}");
     }
 
@@ -565,7 +567,7 @@ examples! {
     answer_posts_a_reply_linked_to_the_question: "recipe answer" [running] |example| {
         let output = run({
             let mut command = example.shell(example.code);
-            command.env("MALAK_HANDOVER", example.board.state.join("lead.handover"));
+            command.env("MALAK_SEAT", example.board.state.join("lead.seat"));
             command
         });
         assert!(output.contains("Ship the passing build."), "{output}");
@@ -606,10 +608,10 @@ examples! {
         assert_eq!(received["headers"]["trace"], original["headers"]["trace"]);
     }
 
-    lead_up_loads_a_working_lead_handover: "recipe lead-up" [stopped] |example| {
+    lead_up_loads_a_working_lead_seat: "recipe lead-up" [stopped] |example| {
         let output = example.own_terminal_input(example.code,&format!("{BOARD}\n"));
-        let handover = example.board.state.join("lead.handover");
-        assert_eq!(output.trim(), format!("Lead handover: {}", handover.display()));
+        let seat = example.board.state.join("lead.seat");
+        assert_eq!(output.trim(), format!("Lead seat: {}", seat.display()));
         assert!(example.board.status()["run"].is_string());
     }
 

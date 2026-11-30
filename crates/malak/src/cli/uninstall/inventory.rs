@@ -25,8 +25,8 @@ pub(super) fn show(
             contents.scan(&board.state, board, verbose);
             if verbose {
                 fields.push((
-                    "Lead handover",
-                    board.lead_handover().to_string_lossy().into_owned().into(),
+                    "Lead seat",
+                    board.lead_seat().to_string_lossy().into_owned().into(),
                 ));
             }
         }
@@ -50,28 +50,28 @@ pub(super) fn show(
         &fields,
     )?;
     for path in contents.paths {
-        output::details("Handover", &[("Path", &path.to_string_lossy())])?;
+        output::details("Seat", &[("Path", &path.to_string_lossy())])?;
     }
     Ok(())
 }
 
-pub(super) fn external_handover(boards: &[board_names::LocalBoard]) -> Option<PathBuf> {
-    let path = std::path::absolute(std::env::var_os("MALAK_HANDOVER")?).ok()?;
-    let handover = HandoverFile::read(&path).ok()?;
+pub(super) fn external_seat(boards: &[board_names::LocalBoard]) -> Option<PathBuf> {
+    let path = std::path::absolute(crate::cli::caller_policy::selected_seat()?).ok()?;
+    let seat = HandoverFile::read(&path).ok()?;
     let mut matched = false;
     for entry in boards.iter().flat_map(board_names::LocalBoard::configs) {
         let Ok(board) = &entry.board else { continue };
         if path.starts_with(&board.state) || path.starts_with(&board.socket_folder) {
             return None;
         }
-        matched |= board.check_handover(&path, &handover).is_ok();
+        matched |= board.check_seat(&path, &seat).is_ok();
     }
     matched.then_some(path)
 }
 
 #[derive(Default)]
 struct Contents {
-    handovers: usize,
+    seats: usize,
     demos: usize,
     paths: Vec<PathBuf>,
 }
@@ -109,11 +109,11 @@ impl Contents {
                 }
                 self.walk(&path, board, verbose);
             } else if kind.is_file()
-                && path != board.lead_handover()
-                && let Ok(handover) = HandoverFile::read(&path)
-                && board.check_handover(&path, &handover).is_ok()
+                && path != board.lead_seat()
+                && let Ok(seat) = HandoverFile::read(&path)
+                && board.check_seat(&path, &seat).is_ok()
             {
-                self.handovers += usize::from(!handover.id().is_lead());
+                self.seats += usize::from(!seat.id().is_lead());
                 if verbose {
                     self.paths.push(path);
                 }
@@ -122,14 +122,11 @@ impl Contents {
     }
 
     fn counts(&self) -> String {
-        [
-            (self.handovers, "worker handover"),
-            (self.demos, "demo workspace"),
-        ]
-        .into_iter()
-        .filter(|(count, _)| *count > 0)
-        .map(|(count, noun)| format!("{count} {noun}{}", if count == 1 { "" } else { "s" }))
-        .collect::<Vec<_>>()
-        .join(", ")
+        [(self.seats, "worker seat"), (self.demos, "demo workspace")]
+            .into_iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, noun)| format!("{count} {noun}{}", if count == 1 { "" } else { "s" }))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }

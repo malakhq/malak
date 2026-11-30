@@ -92,7 +92,7 @@ fn a_worker_cannot_raise_or_decide_a_call() {
         vec!["decide", BOARD, "1"],
     ] {
         let mut command = recipe(&board, "calls");
-        command.args(args).env("MALAK_HANDOVER", &worker);
+        command.args(args).env("MALAK_SEAT", &worker);
         assert!(!command.output().unwrap().status.success());
     }
 }
@@ -261,7 +261,7 @@ fn a_pending_report_does_not_displace_a_red_call_from_the_tick() {
     prepare(&board, 1);
     let reporter = board.enrol("reporter", &["lead:send"]);
     let mut report = board.owner(&["send", "--kind", "report", "lead", "Waiting report"]);
-    report.env("MALAK_HANDOVER", reporter);
+    report.env("MALAK_SEAT", reporter);
     run(report);
 
     let mut watcher = board.owner(&[
@@ -302,14 +302,14 @@ fn tools(board: &Fixture, steps: Vec<(&str, Value)>) -> Vec<Value> {
 #[cfg(feature = "mcp")]
 pub(super) fn tools_as(
     board: &Fixture,
-    handover: Option<&Path>,
+    seat: Option<&Path>,
     steps: Vec<(&str, Value)>,
 ) -> Vec<Value> {
     use rmcp::{ServiceExt, model::CallToolRequestParams, transport::TokioChildProcess};
     let mut command = board.owner(&["mcp"]);
     board.recipe_environment(&mut command);
-    if let Some(handover) = handover {
-        command.env("MALAK_HANDOVER", handover);
+    if let Some(seat) = seat {
+        command.env("MALAK_SEAT", seat);
     }
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -384,9 +384,9 @@ from pathlib import Path
 sys.path.insert(0,sys.argv[1])
 import board_data
 from lead_turn_end import turn_end
-config=Path(sys.argv[2]); status=board_data.board_status(config); handover=os.environ['MALAK_HANDOVER']
-first,mark=turn_end('fixture',config,handover,status,None,False,0)
-second,_=turn_end('fixture',config,handover,status,mark,False,0)
+config=Path(sys.argv[2]); status=board_data.board_status(config); seat=os.environ['MALAK_SEAT']
+first,mark=turn_end('fixture',config,seat,status,None,False,0)
+second,_=turn_end('fixture',config,seat,status,mark,False,0)
 print(json.dumps([first,second]))"#;
         let mut command = Command::new("python3");
         current.recipe_environment(&mut command);
@@ -540,7 +540,7 @@ fn a_sub_never_reads_owner_provenance_into_a_bare_lead_reply_in_an_organisation(
     ]);
     let mut command = board.owner(&["get", "--agent", "--json", &inbox, "1"]);
     board.recipe_environment(&mut command);
-    command.env("MALAK_HANDOVER", worker);
+    command.env("MALAK_SEAT", worker);
     let result: Value = serde_json::from_str(&run(command)).unwrap();
     let message = &result["messages"][0];
     assert_eq!(message["decided_by"], "lead", "{result}");
@@ -644,7 +644,7 @@ fn a_sub_sees_its_proven_leads_recorded_attribution_without_a_reader_seat() {
         record(&board, &receipt, 1);
         let mut command = board.owner(&["get", "--agent", "--json", &inbox, &index.to_string()]);
         board.recipe_environment(&mut command);
-        command.env("MALAK_HANDOVER", &worker);
+        command.env("MALAK_SEAT", &worker);
         let result: Value = serde_json::from_str(&run(command)).unwrap();
         let message = &result["messages"][0];
         assert_eq!(message["decided_by"], expected, "{result}");

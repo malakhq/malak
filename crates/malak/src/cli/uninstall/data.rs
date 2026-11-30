@@ -496,7 +496,7 @@ fn kept(path: &Path, reason: &str) -> Result<(), Error> {
 }
 
 pub(super) fn show_external(path: &Path) -> Result<(), Error> {
-    kept(path, "handover outside board folders")
+    kept(path, "seat outside board folders")
 }
 
 fn deleted(path: &Path) -> Result<(), Error> {

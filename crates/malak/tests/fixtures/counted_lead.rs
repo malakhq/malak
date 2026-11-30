@@ -18,8 +18,8 @@ pub(super) struct CountedLead {
 }
 
 impl CountedLead {
-    pub(super) fn open(handover: &Path) -> Self {
-        let key = malak_core::HandoverFile::read(handover).unwrap();
+    pub(super) fn open(seat: &Path) -> Self {
+        let key = malak_core::HandoverFile::read(seat).unwrap();
         let socket = PathBuf::from(key.address().strip_prefix("unix:").unwrap());
         let upstream = socket.with_extension("counted");
         let fault = socket.with_extension("drop-reply");

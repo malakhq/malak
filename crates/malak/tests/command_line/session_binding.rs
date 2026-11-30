@@ -2,9 +2,9 @@ use super::{Fixture, MALAK, run, terminal};
 use std::process::Command;
 
 fn enrol(board: &Fixture, pid: u32) -> (std::process::Output, std::path::PathBuf) {
-    let handover = board.socket.path().join("bound");
+    let seat = board.socket.path().join("bound");
     let output = board
-        .without_handover(&[
+        .without_seat(&[
             "enrol",
             "bound",
             "--session",
@@ -13,19 +13,19 @@ fn enrol(board: &Fixture, pid: u32) -> (std::process::Output, std::path::PathBuf
             "lead:send",
         ])
         .arg("--out")
-        .arg(&handover)
+        .arg(&seat)
         .output()
         .unwrap();
-    (output, handover)
+    (output, seat)
 }
 
 #[test]
 fn enrol_refuses_a_missing_session() {
     let board = Fixture::new();
-    let (output, handover) = enrol(&board, i32::MAX as u32);
+    let (output, seat) = enrol(&board, i32::MAX as u32);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("is not running"));
-    assert!(!handover.exists());
+    assert!(!seat.exists());
     assert!(
         board.status()["participants"]
             .as_array()
@@ -38,7 +38,7 @@ fn enrol_refuses_a_missing_session() {
 #[test]
 fn enrol_session_binding_survives_board_restart() {
     let mut board = Fixture::new();
-    let (output, handover) = enrol(&board, std::process::id());
+    let (output, seat) = enrol(&board, std::process::id());
     assert!(
         output.status.success(),
         "{}",
@@ -48,13 +48,13 @@ fn enrol_session_binding_survives_board_restart() {
 
     let allowed = run(Command::new(MALAK)
         .env("HOME", board.socket.path())
-        .env("MALAK_HANDOVER", &handover)
+        .env("MALAK_SEAT", &seat)
         .args(["send", "lead", "bound session after restart"]));
     assert!(allowed.contains("lead #"));
 
     let refused = Command::new(std::env::current_exe().unwrap())
         .env("HOME", board.socket.path())
-        .env("MALAK_TEST_BOUND_HANDOVER", &handover)
+        .env("MALAK_TEST_BOUND_SEAT", &seat)
         .args([
             "--exact",
             "session_binding::different_session_is_refused",
@@ -71,18 +71,16 @@ fn enrol_session_binding_survives_board_restart() {
 
 #[test]
 fn different_session_is_refused() {
-    let Some(handover) = std::env::var_os("MALAK_TEST_BOUND_HANDOVER") else {
+    let Some(seat) = std::env::var_os("MALAK_TEST_BOUND_SEAT") else {
         return;
     };
     let output = Command::new(MALAK)
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .args(["send", "lead", "a different session"])
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("handover is in use by another session")
-    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("seat is in use by another session"));
 }
 
 fn owner_input(board: &Fixture) -> (std::fs::File, std::fs::File) {
@@ -105,12 +103,12 @@ fn claim(board: &Fixture, name: &str) -> serde_json::Value {
 #[test]
 fn a_refused_attach_records_the_peer_without_posting_a_message() {
     let board = Fixture::new();
-    let (output, handover) = enrol(&board, std::process::id());
+    let (output, seat) = enrol(&board, std::process::id());
     assert!(output.status.success());
 
     let refused = Command::new(std::env::current_exe().unwrap())
         .env("HOME", board.socket.path())
-        .env("MALAK_TEST_BOUND_HANDOVER", &handover)
+        .env("MALAK_TEST_BOUND_SEAT", &seat)
         .args([
             "--exact",
             "session_binding::different_session_is_refused",
@@ -147,18 +145,18 @@ fn a_refused_attach_records_the_peer_without_posting_a_message() {
 fn the_current_lead_session_can_release_a_worker_without_a_terminal() {
     let board = Fixture::new();
     board.bind_own_lead();
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
-    let (output, handover) = enrol(&board, std::process::id());
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
+    let (output, seat) = enrol(&board, std::process::id());
     assert!(output.status.success());
 
-    run(&mut board.without_handover(&["release", "bound"]));
+    run(&mut board.without_seat(&["release", "bound"]));
 
     let claim = claim(&board, "bound");
     assert_eq!(claim["state"], "released");
     assert_eq!(claim["history"][1]["event"], "released");
     let refused = Command::new(MALAK)
         .env("HOME", board.socket.path())
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .args(["send", "lead", "released"])
         .output()
         .unwrap();
@@ -171,7 +169,7 @@ fn the_owner_release_requires_a_terminal_when_the_caller_has_no_lead_session() {
     let (output, _) = enrol(&board, std::process::id());
     assert!(output.status.success());
 
-    let refused = super::owner_actor::command(board.without_handover(&["release", "bound"]), None)
+    let refused = super::owner_actor::command(board.without_seat(&["release", "bound"]), None)
         .output()
         .unwrap();
 
@@ -184,13 +182,13 @@ fn the_owner_release_requires_a_terminal_when_the_caller_has_no_lead_session() {
 fn a_lead_claim_refuses_a_different_session() {
     let board = Fixture::new();
     board.bind_own_lead();
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
     let initial = claim(&board, "lead");
     assert_eq!(initial["refused"], 0, "{initial}");
 
     let refused = Command::new(std::env::current_exe().unwrap())
         .env("HOME", board.socket.path())
-        .env("MALAK_TEST_BOUND_HANDOVER", board.lead())
+        .env("MALAK_TEST_BOUND_SEAT", board.lead())
         .args([
             "--exact",
             "session_binding::different_session_is_refused",
@@ -214,12 +212,11 @@ fn the_owner_can_release_with_typed_terminal_confirmation() {
     let (output, _) = enrol(&board, std::process::id());
     assert!(output.status.success());
     let (master, slave) = terminal::terminal_pair(25, 100);
-    let mut child =
-        super::owner_actor::command(board.without_handover(&["release", "bound"]), None)
-            .stdin(slave.try_clone().unwrap())
-            .stderr(slave)
-            .spawn()
-            .unwrap();
+    let mut child = super::owner_actor::command(board.without_seat(&["release", "bound"]), None)
+        .stdin(slave.try_clone().unwrap())
+        .stderr(slave)
+        .spawn()
+        .unwrap();
     let mut terminal = terminal::TerminalOutput::new(master);
     terminal.wait_for("Type bound to release");
     terminal.press(b"bound\n");
@@ -232,7 +229,7 @@ fn the_owner_can_release_with_typed_terminal_confirmation() {
 fn an_ended_claim_stays_ended_until_explicit_reissue() {
     let mut board = Fixture::new();
     let mut session = Command::new("sleep").arg("30").spawn().unwrap();
-    let (output, handover) = enrol(&board, session.id());
+    let (output, seat) = enrol(&board, session.id());
     session.kill().unwrap();
     session.wait().unwrap();
     assert!(
@@ -243,12 +240,12 @@ fn an_ended_claim_stays_ended_until_explicit_reissue() {
     board.restart();
 
     assert_eq!(claim(&board, "bound")["state"], "ended");
-    let old_key = std::fs::read(&handover).unwrap();
+    let old_key = std::fs::read(&seat).unwrap();
     let (refused, _) = enrol(&board, std::process::id());
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("REISSUE"));
     let output = board
-        .without_handover(&[
+        .without_seat(&[
             "reissue",
             "bound",
             "--session",
@@ -257,7 +254,7 @@ fn an_ended_claim_stays_ended_until_explicit_reissue() {
             "lead:send",
             "--out",
         ])
-        .arg(&handover)
+        .arg(&seat)
         .output()
         .unwrap();
 
@@ -270,7 +267,7 @@ fn an_ended_claim_stays_ended_until_explicit_reissue() {
     assert_eq!(claim["state"], "bound");
     assert_eq!(claim["history"][1]["event"], "ended");
     assert_eq!(claim["history"][2]["event"], "issued");
-    assert_ne!(std::fs::read(&handover).unwrap(), old_key);
+    assert_ne!(std::fs::read(&seat).unwrap(), old_key);
 }
 
 fn lead_claim(board: &Fixture) -> serde_json::Value {
@@ -288,7 +285,7 @@ pub(super) fn bind_lead_to(board: &Fixture, pid: u32) {
         .unwrap();
     let fingerprint = lead["fingerprint"].as_str().unwrap();
     run(board
-        .without_handover(&[
+        .without_seat(&[
             "rekey",
             "lead",
             "--session",
@@ -313,13 +310,13 @@ fn issued_events(claim: &serde_json::Value) -> usize {
 fn lead_up_refuses_a_lead_held_by_another_live_session() {
     let board = Fixture::new();
     board.bind_own_lead();
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     bind_lead_to(&board, other.id());
 
     let (_owner, stdin) = owner_input(&board);
     let refused = board
-        .without_handover(&["recipe", "lead-up"])
+        .without_seat(&["recipe", "lead-up"])
         .stdin(stdin)
         .output()
         .unwrap();
@@ -341,14 +338,14 @@ fn lead_up_refuses_a_lead_held_by_another_live_session() {
 fn lead_up_takeover_rebinds_a_live_lead_and_records_it() {
     let board = Fixture::new();
     board.bind_own_lead();
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     bind_lead_to(&board, other.id());
     let before = issued_events(&lead_claim(&board));
 
     let (_owner, stdin) = owner_input(&board);
     run(board
-        .without_handover(&["recipe", "lead-up", "--takeover"])
+        .without_seat(&["recipe", "lead-up", "--takeover"])
         .stdin(stdin));
     other.kill().unwrap();
     other.wait().unwrap();
@@ -363,7 +360,7 @@ fn lead_up_takeover_rebinds_a_live_lead_and_records_it() {
 fn lead_up_proceeds_when_the_claimed_session_has_ended() {
     let mut board = Fixture::new();
     board.bind_own_lead();
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
     let mut other = Command::new("sleep").arg("30").spawn().unwrap();
     bind_lead_to(&board, other.id());
     other.kill().unwrap();
@@ -372,7 +369,7 @@ fn lead_up_proceeds_when_the_claimed_session_has_ended() {
     assert_eq!(lead_claim(&board)["state"], "ended");
 
     let (_owner, stdin) = owner_input(&board);
-    run(board.without_handover(&["recipe", "lead-up"]).stdin(stdin));
+    run(board.without_seat(&["recipe", "lead-up"]).stdin(stdin));
 
     assert_eq!(lead_claim(&board)["state"], "bound");
     assert_ne!(lead_claim(&board)["session"]["pid"], other.id());
@@ -382,11 +379,11 @@ fn lead_up_proceeds_when_the_claimed_session_has_ended() {
 fn lead_up_from_the_holding_session_changes_nothing() {
     let board = Fixture::new();
     board.bind_own_lead();
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
     let before = issued_events(&lead_claim(&board));
     let key = std::fs::read(board.lead()).unwrap();
 
-    run(&mut board.without_handover(&["recipe", "lead-up"]));
+    run(&mut board.without_seat(&["recipe", "lead-up"]));
 
     assert_eq!(issued_events(&lead_claim(&board)), before);
     assert_eq!(std::fs::read(board.lead()).unwrap(), key);

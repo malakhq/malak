@@ -22,10 +22,10 @@ struct Board {
     config: PathBuf,
 }
 
-/// A participant's name, ID and handover file.
+/// A participant's name, ID and seat file.
 struct Worker {
     id: String,
-    handover: PathBuf,
+    seat: PathBuf,
 }
 
 /// Where a sent message landed.
@@ -54,7 +54,7 @@ impl Board {
         let session: Value = serde_json::from_str(&stdout(
             board
                 .command(&["recipe", "__session-process"])
-                .env_remove("MALAK_HANDOVER")
+                .env_remove("MALAK_SEAT")
                 .output()
                 .unwrap(),
         ))
@@ -65,7 +65,7 @@ impl Board {
             "--session",
             &session["pid"].to_string(),
             "--out",
-            board.lead_handover().to_str().unwrap(),
+            board.lead_seat().to_str().unwrap(),
         ]));
         stdout(board.recipe("lead-up", &["--config", board.config.to_str().unwrap()]));
         // Remove only setup mail before the trace scenario starts.
@@ -82,8 +82,8 @@ impl Board {
         board
     }
 
-    fn lead_handover(&self) -> PathBuf {
-        self.home.path().join("state/lead.handover")
+    fn lead_seat(&self) -> PathBuf {
+        self.home.path().join("state/lead.seat")
     }
 
     fn recipe_command(&self, name: &str, args: &[&str]) -> Command {
@@ -98,7 +98,7 @@ impl Board {
             .env("PATH", path.unwrap())
             .env("HOME", self.home.path())
             .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
-            .env("MALAK_HANDOVER", self.lead_handover());
+            .env("MALAK_SEAT", self.lead_seat());
         command
     }
 
@@ -121,7 +121,7 @@ impl Board {
             .args(words)
             .env("HOME", self.home.path())
             .env("MALAK_BOARD_HOME", self.home.path().join(".malak"))
-            .env("MALAK_HANDOVER", self.lead_handover());
+            .env("MALAK_SEAT", self.lead_seat());
         command
     }
 
@@ -131,10 +131,10 @@ impl Board {
             .unwrap()
     }
 
-    fn run(&self, handover: Option<&Path>, words: &[&str]) -> Output {
+    fn run(&self, seat: Option<&Path>, words: &[&str]) -> Output {
         let mut command = self.command(words);
-        if let Some(handover) = handover {
-            command.env("MALAK_HANDOVER", handover);
+        if let Some(seat) = seat {
+            command.env("MALAK_SEAT", seat);
         }
         command.output().unwrap()
     }
@@ -144,8 +144,8 @@ impl Board {
     }
 
     fn enrol(&self, name: &str) -> Worker {
-        let handover = self.home.path().join(name);
-        let out = handover.to_str().unwrap();
+        let seat = self.home.path().join(name);
+        let out = seat.to_str().unwrap();
         let grants = ["lead:send", "questions:send"];
         let mut words = vec!["enrol", "--json", name, "--out", out];
         words.extend(grants.iter().flat_map(|grant| ["--grant", grant]));
@@ -155,7 +155,7 @@ impl Board {
         self.lead(&["channel", "create", &inbox]);
         let own = format!("{inbox}:read,get,ack");
         self.lead(&["grant", &id, "lead:send", "questions:send", &own]);
-        Worker { id, handover }
+        Worker { id, seat }
     }
 
     fn send(&self, from: Option<&Path>, words: &[&str]) -> Receipt {
@@ -249,7 +249,7 @@ fn a_reply_to_a_working_inbox_keeps_the_answered_trace() {
     let worker = board.enrol("worker");
     let inbox = format!("to/{}", worker.id);
     board.send(None, &["--kind", "task", "--trace", "a1", &inbox, "work"]);
-    stdout(board.run(Some(&worker.handover), &["read", "--ack", &inbox]));
+    stdout(board.run(Some(&worker.seat), &["read", "--ack", &inbox]));
     let answered = board.send(None, &["--trace", "b2", "lead", "question"]);
 
     let reply = board.reply(None, ("lead", &answered), &[&inbox, "answer"]);
@@ -284,7 +284,7 @@ fn a_refused_lookup_of_the_answered_message_still_sends_and_says_so() {
     let first = board.send(None, &["--kind", "task", "lead", "t"]);
     let inbox = format!("to/{}", worker.id);
     board.send(None, &["--kind", "task", &inbox, "working task"]);
-    stdout(board.run(Some(&worker.handover), &["read", "--ack", &inbox]));
+    stdout(board.run(Some(&worker.seat), &["read", "--ack", &inbox]));
     let words = [
         "send",
         "--json",
@@ -293,10 +293,7 @@ fn a_refused_lookup_of_the_answered_message_still_sends_and_says_so() {
         &first.creation,
         &first.position,
     ];
-    let output = board.run(
-        Some(&worker.handover),
-        &[&words[..], &["lead", "r"]].concat(),
-    );
+    let output = board.run(Some(&worker.seat), &[&words[..], &["lead", "r"]].concat());
 
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Without a trace"));
@@ -347,7 +344,7 @@ fn trail() -> Trail {
     let bob = board.enrol("bob");
     let inbox = format!("to/{}", alice.id);
     let task = board.send(None, &["--kind", "task", &inbox, "build the parser"]);
-    let from_alice = Some(alice.handover.as_path());
+    let from_alice = Some(alice.seat.as_path());
     board.reply(
         from_alice,
         (&inbox, &task),
@@ -530,16 +527,16 @@ fn plain_inbox_follow_ups_share_the_workers_trace_in_mailbox() {
     let board = Board::start();
     let worker = board.enrol("worker");
     let inbox = format!("to/{}", worker.id);
-    let handover = Some(worker.handover.as_path());
+    let seat = Some(worker.seat.as_path());
     let original = board.send(None, &["--kind", "task", &inbox, "Write the parser"]);
     let task = board.message(&inbox, &original.position);
     let trace = trace_of(&task).unwrap();
-    stdout(board.run(handover, &["read", "--ack", &inbox]));
+    stdout(board.run(seat, &["read", "--ack", &inbox]));
 
-    board.send(handover, &["--kind", "report", "lead", "Parser started"]);
+    board.send(seat, &["--kind", "report", "lead", "Parser started"]);
     let note = board.send(None, &[&inbox, "The input uses tabs"]);
     let follow_up = board.send(None, &["--kind", "task", &inbox, "Cover tabs in tests"]);
-    board.send(handover, &["--kind", "report", "lead", "Adding cases"]);
+    board.send(seat, &["--kind", "report", "lead", "Adding cases"]);
 
     assert_eq!(
         trace_of(&board.message(&inbox, &note.position)),
@@ -583,11 +580,11 @@ fn lane_reports_forward_and_answer_share_the_tasks_trace() {
     let task = board.send(None, &["--kind", "task", &inbox, "Write the parser"]);
     let task_record = board.message(&inbox, &task.position);
     let trace = trace_of(&task_record).unwrap();
-    let handover = Some(worker.handover.as_path());
-    stdout(board.run(handover, &["read", "--ack", &inbox]));
+    let seat = Some(worker.seat.as_path());
+    stdout(board.run(seat, &["read", "--ack", &inbox]));
 
     let progress = ["First progress", "Second progress", "Third progress"];
-    let reports = progress.map(|text| board.send(handover, &["--kind", "report", "lead", text]));
+    let reports = progress.map(|text| board.send(seat, &["--kind", "report", "lead", text]));
     let config = board.config.to_str().unwrap();
     stdout(board.recipe(
         "forward",

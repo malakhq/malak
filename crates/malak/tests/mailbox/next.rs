@@ -32,7 +32,7 @@ fn send_report(board: &Board, worker: &Path, body: &str) -> Receipt {
         board.root.path(),
         &["send", "--json", "lead", "--kind", "report", body],
     );
-    Receipt::parse(&run(command.env("MALAK_HANDOVER", worker)))
+    Receipt::parse(&run(command.env("MALAK_SEAT", worker)))
 }
 
 fn reporter(board: &Board) -> PathBuf {
@@ -145,7 +145,7 @@ fn next_waits_for_a_live_order_from_another_participant() {
         board.root.path(),
         &["send", "orders", "Choose the next check"],
     )
-    .env("MALAK_HANDOVER", operator));
+    .env("MALAK_SEAT", operator));
 
     let message = block_with(&lines, "operator sent a note to orders #1");
     assert!(message.contains("Choose the next check"), "{message}");
@@ -175,7 +175,7 @@ fn next_ignores_the_leads_live_recipe_ask() {
     let worker = reporter(&board);
     let (mut watcher, lines) = start(&board);
 
-    board.recipe_ask(&board.root.path().join("st/lead.handover"), "Ask the owner");
+    board.recipe_ask(&board.root.path().join("st/lead.seat"), "Ask the owner");
     send_report(&board, &worker, "New report");
 
     let first = lines.recv_timeout(WATCHDOG).unwrap();
@@ -255,11 +255,7 @@ fn next_skips_the_hourly_reminder_for_acknowledged_mail() {
     let worker = reporter(&board);
     let receipt = send_report(&board, &worker, "Handled");
     assert!(board.run(NEXT).contains("Handled"));
-    board.ack_as(
-        &board.root.path().join("st/lead.handover"),
-        "lead",
-        &receipt,
-    );
+    board.ack_as(&board.root.path().join("st/lead.seat"), "lead", &receipt);
     make_mail_reminder_due(&board);
 
     assert_eq!(tick(&board), "No events.\n");
@@ -283,7 +279,7 @@ fn next_survives_a_graceful_board_restart() {
 fn next_times_out_without_printing_acknowledged_mail_or_historical_orders() {
     let board = Board::start();
     let old = board.send("lead", "note", "Acknowledged mail");
-    board.ack_as(&board.root.path().join("st/lead.handover"), "lead", &old);
+    board.ack_as(&board.root.path().join("st/lead.seat"), "lead", &old);
     board.post_order(None, "Historical order");
 
     let output = board.run(&[NEXT, &["--timeout", "1"]].concat());

@@ -22,7 +22,7 @@ fn stop_reaches_several_live_tails_including_the_mailbox() {
     let mailbox = Output::start(
         board
             .owner_command(&["mailbox", "--plain"])
-            .env("MALAK_HANDOVER", board.lead()),
+            .env("MALAK_SEAT", board.lead()),
     );
     ready_tails(&board, &[&tails[0], &tails[1]]);
     mailbox.expect_line(|line| line.contains("sent a note to"));

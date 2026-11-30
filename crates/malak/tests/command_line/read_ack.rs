@@ -5,18 +5,14 @@ use super::*;
 struct Inbox {
     board: Fixture,
     name: String,
-    handover: PathBuf,
+    seat: PathBuf,
 }
 
 impl Inbox {
     fn with_messages(count: usize) -> Self {
         let board = Fixture::new();
-        let (name, handover) = board.enrol("reader");
-        let inbox = Self {
-            board,
-            name,
-            handover,
-        };
+        let (name, seat) = board.enrol("reader");
+        let inbox = Self { board, name, seat };
         for number in 1..=count {
             inbox.send(&format!("message {number}"));
         }
@@ -24,11 +20,14 @@ impl Inbox {
     }
 
     fn send(&self, body: &str) {
-        run(&mut self.board.without_handover(&["send", &self.name, body]));
+        run(self
+            .board
+            .without_seat(&["send", &self.name, body])
+            .env("MALAK_SEAT", self.board.lead()));
     }
 
     fn call(&self, words: &[&str]) -> String {
-        call(&self.handover, words)
+        call(&self.seat, words)
     }
 
     fn bodies(&self) -> Vec<String> {
@@ -45,7 +44,7 @@ impl Inbox {
             .owner_command(&["grant", id, &format!("{}:read,get", self.name)]));
         Command::new(MALAK)
             .args(["read", &self.name, "--ack"])
-            .env("MALAK_HANDOVER", &self.handover)
+            .env("MALAK_SEAT", &self.seat)
             .output()
             .unwrap()
     }
@@ -95,7 +94,7 @@ fn ack_works_with_wait() {
     let inbox = Inbox::with_messages(0);
     let reader = Command::new(MALAK)
         .args(["read", &inbox.name, "--wait", "10", "--ack"])
-        .env("MALAK_HANDOVER", &inbox.handover)
+        .env("MALAK_SEAT", &inbox.seat)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -142,14 +141,14 @@ fn a_waiting_read_reports_a_link_that_does_not_return() {
         diagnostic.contains("board stopped or is restarting"),
         "{diagnostic}"
     );
-    assert!(!diagnostic.contains("handover"), "{diagnostic}");
+    assert!(!diagnostic.contains("seat"), "{diagnostic}");
     assert!(output.stdout.is_empty());
 }
 
 fn start_waiting_read(inbox: &Inbox, seconds: &str) -> Child {
     let mut reader = Command::new(MALAK)
         .args(["read", &inbox.name, "--wait", seconds, "--ack", "--json"])
-        .env("MALAK_HANDOVER", &inbox.handover)
+        .env("MALAK_SEAT", &inbox.seat)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -191,7 +190,7 @@ fn a_failure_while_printing_acknowledges_nothing() {
     // A pipe with no reader stands for a process lost before it could ack.
     let mut reader = Command::new(MALAK)
         .args(["read", &inbox.name, "--ack"])
-        .env("MALAK_HANDOVER", &inbox.handover)
+        .env("MALAK_SEAT", &inbox.seat)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();

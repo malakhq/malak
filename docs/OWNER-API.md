@@ -20,7 +20,7 @@ while any board is running, and uninstall require typed terminal confirmation;
 a seated caller is refused for those operations. Every permitted/refused decision
 records session PID/start time, held participant/home board, folder and command.
 Native binding lookup currently requires a live STATUS reply. If every relevant
-board is offline and a seated caller clears `MALAK_HANDOVER`, the CLI cannot
+board is offline and a seated caller clears `MALAK_SEAT`, the CLI cannot
 detect that binding; typed terminal recovery remains available. An explicit
 offline Seat still refuses owner fallback.
 
@@ -69,17 +69,17 @@ for a fresh participant with a new ID.
 
 `REISSUE` accepts `id`, `fingerprint` (the expected current lowercase SHA-256
 key fingerprint), `grant` (the complete replacement grant), `path` (an absolute
-handover destination), and optional `session` (a running board-host PID).
+seat destination), and optional `session` (a running board-host PID).
 Its body is empty. Success returns `path`; credentials never cross the socket.
 A stale fingerprint is refused before a permission or key change. Under the
 existing authority lock, the requested grant is saved before the replacement
 key and optional session claim. An interruption can leave the requested grant
 with the old key, or the new key with the requested grant; it cannot issue a
-replacement with the old permissions. A failed handover write reports the
+replacement with the old permissions. A failed seat write reports the
 saved key change; recover using the current fingerprint. An unchanged repeat
 with the old fingerprint is refused, like REKEY.
 
-The CLI is `malak reissue NAME_OR_ID --grant PATTERN:ACTIONS --out HANDOVER
+The CLI is `malak reissue NAME_OR_ID --grant PATTERN:ACTIONS --out SEAT
 [--session PID] [--fingerprint EXPECTED] [--json]`. Repeat `--grant` for multiple
 rules. With no explicit fingerprint, the CLI reads the current one first.
 The shared caller policy allows the board's bound lead to reissue its own subs;
@@ -103,11 +103,11 @@ existing participant; `worker-start --again` still revokes and enrols a new ID.
    replacement machine. The destination must be able to bind that path
    under the board's account. Preserve the private file permissions and
    ownership, including Unix user IDs used to restrict access. If the
-   lead handover is outside `state`, carry it along separately and update
-   `MALAK_HANDOVER` if its file path changes.
+   lead seat is outside `state`, carry it along separately and update
+   `MALAK_SEAT` if its file path changes.
 3. Start with `malak --config NEW_CONFIG board start --detach`. Check it
    with `malak --config NEW_CONFIG board status`. The saved owner
-   credential and participant handovers still name the same sockets.
+   credential and participant seats still name the same sockets.
 
 An owner command refuses a configuration whose `socket_folder` disagrees
 with the saved owner credential. Starting an existing v0.1 board at a
@@ -209,10 +209,10 @@ connections, then closes the connections even if a tail is still blocked.
 The usual channel filters and queue limits apply during shutdown.
 
 A viewer can optionally use the participant door for previews. Use the
-participant's `MALAK_HANDOVER` for a normal `get` on the event's channel and
+participant's `MALAK_SEAT` for a normal `get` on the event's channel and
 position. Display a short escaped preview only after a successful reply
 whose creation matches the event or status entry. Omit previews when there
-is no handover or the participant cannot retrieve the message.
+is no seat or the participant cannot retrieve the message.
 
 The mailbox renders the saved cursor and retained position range even when
 it cannot retrieve the message. Its sent count starts when the tail opens.
@@ -226,7 +226,7 @@ updates as events arrive. With piped stdout it prints one roster. It
 accepts `--for NAME`. The last-message column uses the latest store
 observed from the participant during the subscription. For participants
 with no observed store, it can look back through at most 200 positions per
-channel. That lookup uses the participant handover and considers channels
+channel. That lookup uses the participant seat and considers channels
 the listed participant can send to and the viewer can get. Missing or
 inaccessible times appear as a dash.
 

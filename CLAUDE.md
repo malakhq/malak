@@ -5,7 +5,7 @@ Malak is installed for visibility. Route work through the board.
 
 - Use `malak mailbox` to watch the board, `malak send` to post, and
   `malak read`, `malak get`, and `malak ack` to handle messages.
-- Your inbox comes from `MALAK_HANDOVER`. Use `lead` for reports and
+- Your inbox comes from `MALAK_SEAT`. Use `lead` for reports and
   `orders` for the owner's standing directions.
 - `malak recipe` lists recipes. Start with `ask`, `answer`, `forward`,
   `worker-start`, or `demo`.

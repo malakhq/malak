@@ -1,4 +1,4 @@
-"""Local board selection and the public prefix of participant handovers."""
+"""Local board selection and the public prefix of participant seats."""
 
 import json
 import os
@@ -126,45 +126,45 @@ def local_board_label(socket_folder):
 def read_cbor_head(file, major):
     initial = file.read(1)
     if not initial or initial[0] >> 5 != major:
-        raise ValueError("unexpected handover field")
+        raise ValueError("unexpected seat field")
     size = initial[0] & 31
     if size < 24:
         return size
     widths = {24: 1, 25: 2, 26: 4, 27: 8}
     width = widths.get(size)
     if width is None:
-        raise ValueError("invalid handover field")
+        raise ValueError("invalid seat field")
     encoded = file.read(width)
     if len(encoded) != width:
-        raise ValueError("truncated handover")
+        raise ValueError("truncated seat")
     return int.from_bytes(encoded, "big")
 
 
 def read_bytes(file, major, limit):
     size = read_cbor_head(file, major)
     if size > limit:
-        raise ValueError("oversize handover field")
+        raise ValueError("oversize seat field")
     value = file.read(size)
     if len(value) != size:
-        raise ValueError("truncated handover")
+        raise ValueError("truncated seat")
     return value
 
 
-def board_identity(handover):
-    socket_folder, participant, _ = handover_identity(handover)
+def board_identity(seat):
+    socket_folder, participant, _ = seat_identity(seat)
     return socket_folder, participant
 
 
-def handover_identity(handover):
-    # Read the v0.1 participant handover prefix only. Unbuffered reads leave
+def seat_identity(seat):
+    # Read the v0.1 participant seat prefix only. Unbuffered reads leave
     # the mechanism data and private key untouched.
-    fd = os.open(handover, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    fd = os.open(seat, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb", buffering=0) as file:
         if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            raise ValueError("handover must be a file")
+            raise ValueError("seat must be a file")
         shape = tuple(read_cbor_head(file, major) for major in (4, 0, 0, 0))
         if shape not in {(9, 1, 1, 1), (9, 1, 1, 2)}:
-            raise ValueError("unsupported handover shape")
+            raise ValueError("unsupported seat shape")
         address = read_bytes(file, 3, 4096).decode()
         pin = read_bytes(file, 2, 32)
         if len(pin) != 32:

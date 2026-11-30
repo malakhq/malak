@@ -1,4 +1,4 @@
-use super::{EventName, HANDOVER, INBOX, STATE, Tool};
+use super::{EventName, INBOX, SEAT, STATE, Tool};
 use crate::cli::{output::Format, presentation::BUDGET};
 use clap::ValueEnum;
 use serde::Serialize;
@@ -224,8 +224,8 @@ fn describe(tool: Tool) -> Description {
     Description {
         environment: [
             Environment {
-                name: HANDOVER,
-                description: "Path to the participant's private handover file.",
+                name: SEAT,
+                description: "Path to the participant's private seat file.",
             },
             Environment {
                 name: INBOX,

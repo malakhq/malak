@@ -59,8 +59,8 @@ pub(in crate::cli) fn reconcile(config: &Path, session: &mut Session) -> Option<
 pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
     let result = (|| {
         let path = if let Some(path) = config {
-            let handover = participant::preview_handover(Some(path.clone()))?;
-            if !handover.id().is_lead() {
+            let seat = participant::preview_seat(Some(path.clone()))?;
+            if !seat.id().is_lead() {
                 return Ok(None);
             }
             path
@@ -96,8 +96,8 @@ pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
 }
 
 fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
-    let handover = participant::preview_handover(Some(config.to_owned()))?;
-    if !handover.id().is_lead() {
+    let seat = participant::preview_seat(Some(config.to_owned()))?;
+    if !seat.id().is_lead() {
         return Ok(None);
     }
     let settings = Config::read(Some(config.to_owned()))?.board;
@@ -123,7 +123,7 @@ fn sync(config: &Path, session: &mut Session) -> Result<Option<String>, Error> {
         state::Open::Busy => return Ok(None),
         state::Open::Paused(reason) => return Ok(Some(reason.to_owned())),
     };
-    let pin = handover
+    let pin = seat
         .board_key()
         .iter()
         .map(|byte| format!("{byte:02x}"))

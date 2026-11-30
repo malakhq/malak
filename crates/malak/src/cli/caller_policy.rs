@@ -33,6 +33,10 @@ pub(in crate::cli) mod account;
 pub(in crate::cli) mod metadata;
 pub(in crate::cli) mod owner_reader;
 mod permits;
+mod seats;
+pub(in crate::cli) use seats::{
+    configure_seat, identity_seat, reject_legacy_seat, seat_path, selected_seat,
+};
 pub(in crate::cli) mod retention;
 pub(in crate::cli) use demo::{
     authorise_launch, bind_created, cleanup as cleanup_demo, close as close_demo, consume_launch,
@@ -146,7 +150,7 @@ pub(in crate::cli) fn capture(
         start_time: process.identity.start_time,
     };
     let mut snapshot = json!({"session":session,"participant":null,"home_board":null,"home_board_id":null,"home_config":null,"cwd":std::env::current_dir().map_err(io_error)?,"command":command});
-    let selected = seat_file.or_else(|| std::env::var_os("MALAK_HANDOVER").map(PathBuf::from));
+    let selected = seat_file.or_else(selected_seat);
     let mut paths = vec![target.to_owned()];
     paths.extend(
         board_names::list_quiet()?
@@ -178,7 +182,7 @@ pub(in crate::cli) fn capture(
             let Ok(config) = Config::read(Some(path.clone())) else {
                 continue;
             };
-            if config.board.check_handover(&file, &key).is_err() {
+            if config.board.check_seat(&file, &key).is_err() {
                 continue;
             }
             let (home, registered) = home_label(&path)?;
@@ -352,7 +356,7 @@ fn decision(caller: &Caller, request: &Request) -> Result<&'static str, Error> {
             "the caller Seat could not be proven; refusing owner fallback",
         )),
         Actor::MissingSeat(path) => Err(Error::refused(format!(
-            "no handover file at {}; refusing owner fallback",
+            "no seat file at {}; refusing owner fallback",
             path.display()
         ))),
         Actor::Owner if matches!(request.scope, Scope::ExistingTopLead) => Err(Error::refused(
@@ -775,7 +779,7 @@ pub(in crate::cli) fn recipe(config: Option<PathBuf>, input: &str) -> Result<Val
                 config: config.clone(),
                 operation: "board start".into(),
                 participant: "board".into(),
-                parameters: json!({"lead_handover":null,"lead_account":null}),
+                parameters: json!({"lead_seat":null,"lead_account":null}),
             });
         }
         input.actions.push(actions::Action {
@@ -785,7 +789,7 @@ pub(in crate::cli) fn recipe(config: Option<PathBuf>, input: &str) -> Result<Val
             parameters: Value::Null,
         });
         if matches!(caller.actor, Actor::Owner) {
-            input.actions.push(actions::Action {config:config.clone(),operation:"rekey".into(),participant:"lead".into(),parameters:json!({"fingerprint":"@current-lead-fingerprint","out":state.join("lead.handover"),"session":caller.session.pid})});
+            input.actions.push(actions::Action {config:config.clone(),operation:"rekey".into(),participant:"lead".into(),parameters:json!({"fingerprint":"@current-lead-fingerprint","out":state.join("lead.seat"),"session":caller.session.pid})});
         }
     }
     if input.operation == "guest" && !input.reader {

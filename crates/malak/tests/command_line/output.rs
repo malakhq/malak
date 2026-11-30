@@ -39,7 +39,7 @@ fn default_get_shows_a_multiline_task_and_its_copyable_creation() {
 #[test]
 fn enrol_json_returns_only_the_canonical_id_and_written_path() {
     let board = Fixture::new();
-    let path = board.socket.path().join("handover with spaces");
+    let path = board.socket.path().join("seat with spaces");
 
     let shown = run(board
         .owner_command(&["enrol", "--json", "reader", "--out"])
@@ -55,7 +55,7 @@ fn enrol_json_returns_only_the_canonical_id_and_written_path() {
         .clone();
     assert_eq!(
         value,
-        serde_json::json!({ "id": person["id"], "handover": path })
+        serde_json::json!({ "id": person["id"], "seat": path })
     );
 }
 
@@ -135,7 +135,7 @@ fn the_command_line_refuses_hostile_names_and_ids_for_each_disk_store() {
         ] {
             let output = Command::new(MALAK)
                 .args(["send", channel, "--id", id, "unexpected"])
-                .env("MALAK_HANDOVER", &lead)
+                .env("MALAK_SEAT", &lead)
                 .output()
                 .unwrap();
             assert_eq!(output.status.code(), Some(2), "{store} {channel:?} {id:?}");
@@ -159,9 +159,9 @@ fn the_unix_participant_bridge_refuses_hostile_wire_fields_for_each_disk_store()
     let wait = Duration::from_secs(5);
     for store in ["markdown", "sqlite"] {
         let board = Fixture::with_store(store, launch);
-        let handover = HandoverFile::read(board.lead()).unwrap();
+        let seat = HandoverFile::read(board.lead()).unwrap();
         let mut client =
-            LocalClient::participant(Arc::new(UnixTransport::default()), handover, None).unwrap();
+            LocalClient::participant(Arc::new(UnixTransport::default()), seat, None).unwrap();
         let long = "a".repeat(129);
         let long_header = format!("x-{}", "h".repeat(2048));
         let controls = "bad\u{1b}[2J";
@@ -384,7 +384,7 @@ fn read_agent_offset_rejects_a_split_utf8_character() {
 
     let result = board
         .owner_command(&["read", "--agent", "--offset", "1", "lead"])
-        .env("MALAK_HANDOVER", &lead)
+        .env("MALAK_SEAT", &lead)
         .output()
         .unwrap();
 

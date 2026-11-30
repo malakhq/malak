@@ -76,7 +76,7 @@ struct InboxOverride {
 
 /// What a command that cannot find a board tells the person to do next.
 pub(super) const START_HINT: &str = "start a board with: malak board start";
-pub(super) const LEAD_HANDOVER_FILE: &str = "lead.handover";
+pub(super) const LEAD_SEAT_FILE: &str = "lead.seat";
 pub(super) const MARKDOWN_FOLDER: &str = "messages";
 pub(super) const SQLITE_FOLDER: &str = "sqlite";
 
@@ -138,31 +138,31 @@ fn config_error(path: &Path, error: Error) -> Error {
 }
 
 impl Board {
-    pub(super) fn check_handover(&self, path: &Path, handover: &HandoverFile) -> Result<(), Error> {
-        let place = handover.address().strip_prefix("unix:");
+    pub(super) fn check_seat(&self, path: &Path, seat: &HandoverFile) -> Result<(), Error> {
+        let place = seat.address().strip_prefix("unix:");
         let socket_folder = place.and_then(|address| Path::new(address).parent()?.parent());
-        let handover_board = place.unwrap_or(handover.address());
+        let seat_board = place.unwrap_or(seat.address());
         let selected_board = self.socket_folder.display();
-        let instruction = "Set MALAK_HANDOVER to a handover for the selected board.";
+        let instruction = "Set MALAK_SEAT to a seat for the selected board.";
         if socket_folder == Some(self.socket_folder.as_path()) {
             let credential = super::owner_credential(self).map_err(|_| {
                 Error::refused(format!(
-                    "could not verify handover {} for the selected board at {selected_board}. Check the selected board’s owner credential or use MALAK_HANDOVER by itself",
+                    "could not verify seat {} for the selected board at {selected_board}. Check the selected board’s owner credential or use MALAK_SEAT by itself",
                     path.display()
                 ))
             })?;
-            if credential.board_key() == handover.board_key() {
+            if credential.board_key() == seat.board_key() {
                 return Ok(());
             }
         }
         Err(Error::refused(format!(
-            "handover {} for the board at {handover_board} does not match the selected board at {selected_board}. {instruction}",
+            "seat {} for the board at {seat_board} does not match the selected board at {selected_board}. {instruction}",
             path.display()
         )))
     }
 
-    pub(super) fn lead_handover(&self) -> PathBuf {
-        self.state.join(LEAD_HANDOVER_FILE)
+    pub(super) fn lead_seat(&self) -> PathBuf {
+        self.state.join(LEAD_SEAT_FILE)
     }
 
     pub(super) fn limits(&self) -> Result<Limits, Error> {

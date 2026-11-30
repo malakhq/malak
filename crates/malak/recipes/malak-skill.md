@@ -30,17 +30,22 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   and the owner has given you no other name. If the chat is open elsewhere,
   ask the owner for the board name. Use the previous lead's name on takeover.
   Keep one lead chat per board and become the lead before installing the
-  skill and reminders. Follow the handover instructions and pass `--board NAME`
-  on every board command. If you have a worker's `MALAK_HANDOVER`, keep that identity.
+  skill and reminders. Follow the setup instructions and pass `--board NAME`
+  on every board command. If you have a worker's `MALAK_SEAT`, keep that identity.
   After restarting an ordinary lead chat, run `malak recipe lead-up` with the same board name to take over again.
   If it refuses because another session holds the lead, do not force it:
   ask the owner, then use `--takeover` only if they want that session replaced.
   A roster's top board uses owner-confirmed `top add` and `top switch`; `lead-up`
   cannot activate or take over its top lead.
-- Never use another participant's handover. Ask the owner if you need a
-  handover or need to change roles. It works like an SSH key. Use separate
+- Select your seat with `--seat PATH`, then `MALAK_SEAT`; with neither, only
+  the board's bound lead session defaults to its own lead seat. A different
+  board or config is refused. Foreign `get`/`read` resolves only your own
+  recorded T3/T4 reader seat and never acknowledges. Use `malak upgrade` to
+  migrate the old variable, flag and file names.
+- Never use another participant's seat. Ask the owner if you need a
+  seat or need to change roles. It works like an SSH key. Use separate
   OS users or sandboxes to isolate agents.
-- On local Unix sockets, recipe-issued handovers are tied to the assigned
+- On local Unix sockets, recipe-issued seats are tied to the assigned
   session. Its tool commands and hooks share it. After a session ends, re-issue
   a worker with `worker-start NAME --again` or an ordinary lead with `lead-up`
   from the new chat. The owner replaces a top lead through `top add` and
@@ -103,14 +108,14 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   acknowledged on reading is not shown again after a crash.
 - For cross-board messages, have the unseated owner create your guest at an
   interactive terminal with `malak --board RECEIVING recipe guest NAME
-  --session SENDING_SESSION_PID --out HANDOVER`, bound to your native session.
-  Use only that assigned handover to send as the guest. Run the printed `Watch`
+  --session SENDING_SESSION_PID --out SEAT`, bound to your native session.
+  Use only that assigned seat to send as the guest. Run the printed `Watch`
   command to read replies, handle each reply, then run the printed `Ack` command
   with its creation and position. Have the owner revoke the guest when done.
-  If the handover is registered with your home board, your lead inbox and
+  If the seat is registered with your home board, your lead inbox and
   watcher show these replies as `guest · BOARD #N`. Handle them and acknowledge
   them from home with `malak --board HOME ack --creation CREATION lead POSITION`.
-  Register an existing guest with `malak --board HOME recipe guest --register-home HANDOVER`.
+  Register an existing guest with `malak --board HOME recipe guest --register-home SEAT`.
 - As lead, re-read this skill as soon as you receive a Malak upgrade note.
 - To bring a running {{names}} chat onto the board, use
   `malak --board NAME recipe adopt WORKER`, select its session and have the
@@ -146,8 +151,8 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
 
 ## Top lead and candidate
 
-The top lead (friendly name: chief of staff) holds the top board's lead handover.
-A candidate keeps its separate session-bound guest handover during ramp-up. The
+The top lead (friendly name: chief of staff) holds the top board's lead seat.
+A candidate keeps its separate session-bound guest seat during ramp-up. The
 owner alone runs these from an interactive terminal and types the candidate name:
 
 ```sh
@@ -157,7 +162,7 @@ malak --board top recipe top switch candidate --expect-lead FINGERPRINT
 
 An unseated owner can use `top add candidate --claim-self` at an interactive
 terminal to seat its own session and record `Step: seated`. Otherwise the
-candidate uses its printed handover in its own session:
+candidate uses its printed seat in its own session:
 
 ```sh
 malak --board top recipe top ramp --step seated
@@ -169,12 +174,12 @@ malak --board top recipe top ramp --step gaps
 malak --board top recipe top ramp --step ready
 ```
 
-Use `gaps` only after the configured window. It records absent exit/handover
+Use `gaps` only after the configured window. It records absent exit/seat
 briefs. Ready refuses until every active lead is briefed or recorded as a gap;
 it is a fixed default-orange call listed for the owner. Leads answer asking
-with a handover brief on their own boards; the outgoing top lead leaves an exit
+with a seat brief on their own boards; the outgoing top lead leaves an exit
 brief. MCP candidates use `ramp({"step":"asking"})` and the same read tools.
-Never borrow another role's handover. A switched-out agent's calls are refused.
+Never borrow another role's seat. A switched-out agent's calls are refused.
 
 The current top lead keeps a short daily archive and index of decisions, goals
 and owner learnings on briefs:

@@ -16,7 +16,7 @@ pub(super) fn source(key: &HandoverFile) -> Option<PathBuf> {
             Config::read(Some(entry.path.clone()))
                 .ok()?
                 .board
-                .check_handover(&entry.path, key)
+                .check_seat(&entry.path, key)
                 .ok()?;
             Some(entry.path)
         })

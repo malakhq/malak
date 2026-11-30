@@ -134,8 +134,8 @@ def main():
                 if row.get("caller"):
                     out.details(f"{args.who}: launch record",(("Caller",json.dumps(row["caller"])),))
         return 0
-    if handover := os.environ.get("MALAK_HANDOVER"):
-        board.check_board(config, handover)
+    if seat := os.environ.get("MALAK_SEAT"):
+        board.check_board(config, seat)
     rows = list(workers(connection, args.name))
     if args.name is not None and not rows:
         raise QueueError(f"no stock worker named {args.name!r}")

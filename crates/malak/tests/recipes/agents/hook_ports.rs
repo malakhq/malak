@@ -24,7 +24,7 @@ fn observe(board: &Fixture, input: &[u8], vary: impl FnOnce(&mut Command)) -> Ou
     let mut command = board.recipe("observe");
     command
         .arg("--reminder")
-        .env_remove("MALAK_HANDOVER")
+        .env_remove("MALAK_SEAT")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -192,7 +192,7 @@ fn only_the_lead_hears_about_delegating() {
     let board = question_board();
     reminder(&board, bash("true"));
     let worker = board.enrol("tester", &["lead:send"]);
-    for (label, mut call, handover) in [
+    for (label, mut call, seat) in [
         ("another chat", bash("codex exec 'Survey'"), None),
         (
             "a worker with the lead's session id",
@@ -206,7 +206,7 @@ fn only_the_lead_hears_about_delegating() {
             "the lead's own subagent" => call["agent_id"] = json!("child"),
             _ => (),
         }
-        let output = reminder_with_handover(&board, call, handover.map(PathBuf::as_path));
+        let output = reminder_with_handover(&board, call, seat.map(PathBuf::as_path));
         assert!(!output.contains("Starting a worker?"), "{label}: {output}");
     }
 }

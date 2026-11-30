@@ -1,7 +1,7 @@
 //! The tools that are existing recipes: `ask`, `answer`, `worker-start` and `workers`.
 //!
 //! Each runs `malak recipe` as a child of the server, so a recipe behaves as it
-//! does when the agent runs it: same handover, same board, same refusals.
+//! does when the agent runs it: same seat, same board, same refusals.
 
 use super::{Reply, seat::Seat};
 use malak::Error;
@@ -239,7 +239,7 @@ fn workers(seat: &Seat, name: Option<&str>) -> Result<Vec<Value>, Error> {
 pub(super) fn run(seat: &Seat, recipe: &[String], input: &[u8]) -> Result<String, Error> {
     let executable = std::env::current_exe().map_err(super::super::config::io_error)?;
     let mut command = Command::new(executable);
-    command.env("MALAK_HANDOVER", &seat.handover_path);
+    command.env("MALAK_SEAT", &seat.seat_path);
     if let Some(config) = &seat.config {
         command.arg("--config").arg(config);
     }

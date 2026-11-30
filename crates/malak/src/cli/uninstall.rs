@@ -22,7 +22,7 @@ pub(super) struct Options {
     /// Show what would happen without changing anything.
     #[arg(long)]
     dry_run: bool,
-    /// List individual handovers and managed paths in the deletion plan.
+    /// List individual seats and managed paths in the deletion plan.
     #[arg(long)]
     verbose: bool,
 }
@@ -39,7 +39,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     };
     let boards = board_names::discover(&root, explicit);
     let configs = || boards.iter().flat_map(board_names::LocalBoard::configs);
-    let external = inventory::external_handover(&boards);
+    let external = inventory::external_seat(&boards);
     let external = external.as_deref();
     let delete_data = if interactive {
         for board in &boards {
@@ -117,7 +117,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         })?;
     }
     if !boards.is_empty() {
-        output::result("Find and remove any other handovers written with --out by hand.")?;
+        output::result("Find and remove any other seats written with --out by hand.")?;
     }
     binary::remove(&exe, options.dry_run)
 }

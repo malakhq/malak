@@ -1,7 +1,7 @@
 //! The local MCP server: `malak mcp` serves a Seat over stdio.
 //!
 //! The server is a client of the board like the CLI. It opens the participant's
-//! handover once, shares that connection between tool calls, and turns each tool
+//! seat once, shares that connection between tool calls, and turns each tool
 //! into the board's verbs or an existing recipe. The router does not change.
 
 mod briefs;
@@ -12,7 +12,7 @@ mod recipes;
 mod seat;
 mod top;
 
-use crate::cli::{board_names, board_version, client_transport, participant};
+use crate::cli::{board_names, board_version, client_transport, output, participant};
 use malak::Error;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -36,7 +36,7 @@ inbox acknowledges nothing unless asked. Acknowledge a task with ack after the w
 /// Serve the participant's Seat until the client closes the connection.
 ///
 /// The server attaches to the board on the first tool call, not at startup. A
-/// board or handover that is not there yet, or that the board refuses, is a
+/// board or seat that is not there yet, or that the board refuses, is a
 /// tool error with the reason, so the client completes its handshake, the model
 /// sees why and the next call tries again. Closing the connection before any
 /// session starts, as `malak mcp </dev/null` does, attaches once so the
@@ -90,17 +90,17 @@ impl Target {
         }
     }
 
-    /// Whether the handover is the lead's: the board's own, or one that says so.
-    /// Without `MALAK_HANDOVER` the handover is the lead's, issued by `lead-up`.
+    /// Whether the seat is the lead's: the board's own, or one that says so.
+    /// Without `MALAK_SEAT` the seat is the lead's, issued by `lead-up`.
     fn is_lead(&self) -> bool {
-        let handover = self.config().and_then(participant::preview_handover);
-        match handover {
-            Ok(handover) => handover.id().is_lead(),
-            Err(_) => std::env::var_os("MALAK_HANDOVER").is_none(),
+        let seat = self.config().and_then(participant::preview_seat);
+        match seat {
+            Ok(seat) => seat.id().is_lead(),
+            Err(_) => crate::cli::caller_policy::selected_seat().is_none(),
         }
     }
 
-    /// What a lead does next when the board or its handover is not there.
+    /// What a lead does next when the board or its seat is not there.
     fn lead_up_hint(&self) -> String {
         let board = match (&self.board, &self.config) {
             (Some(name), _) => format!(" {name}"),
@@ -114,7 +114,7 @@ impl Target {
 }
 
 /// Whether a failure means the board closed the attachment this Seat holds,
-/// as it does when `lead-up` or `adopt` issues the handover again.
+/// as it does when `lead-up` or `adopt` issues the seat again.
 fn attachment_lost(error: &Error) -> bool {
     client_transport::link_failed(error)
         || error
@@ -149,7 +149,7 @@ impl Server {
         Ok(seat)
     }
 
-    /// Attach again with the handover as the file is now. The board still checks
+    /// Attach again with the seat as the file is now. The board still checks
     /// the session claim, so this succeeds only for the session that holds it.
     fn reattach(&self, stale: &Arc<Seat>) -> Result<Arc<Seat>, Error> {
         let mut slot = self.seat.lock().unwrap_or_else(|held| held.into_inner());
@@ -172,11 +172,12 @@ impl Server {
     /// or the link dropped attaches again once and runs once more, with the
     /// same message ID; a second failure is the answer.
     fn dispatch(&self, name: &str, arguments: Value) -> Result<Reply, String> {
-        let handover = std::env::var("MALAK_HANDOVER").ok();
-        let scrub = |text: String| seat::scrub_handover(&text, handover.as_deref());
+        let seat = crate::cli::caller_policy::selected_seat()
+            .map(|path| path.to_string_lossy().into_owned());
+        let scrub = |text: String| seat::scrub_seat(&output::seat_reason(&text), seat.as_deref());
         let seat = self.seat().map_err(|error| {
             let reason = scrub(error.to_string());
-            if self.target.is_lead() && handover.is_none() {
+            if self.target.is_lead() && seat.is_none() {
                 format!("{reason}. {}", self.target.lead_up_hint())
             } else {
                 reason

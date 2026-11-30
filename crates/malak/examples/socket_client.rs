@@ -4,7 +4,7 @@
 //! `cargo run -p malak --example socket_client --no-default-features --features unix -- FOLDER`.
 //!
 //! The client attaches as the lead with the credentials the board wrote to
-//! `FOLDER/state/lead.handover`, sends a note to the lead's own inbox, reads
+//! `FOLDER/state/lead.seat`, sends a note to the lead's own inbox, reads
 //! what is due and acknowledges it.
 
 use malak::client::Client;
@@ -22,7 +22,7 @@ fn main() -> Result<(), Error> {
     );
     let mut client = Client::connect(
         Arc::new(UnixTransport::default()),
-        folder.join("state/lead.handover"),
+        folder.join("state/lead.seat"),
         None,
     )?;
 

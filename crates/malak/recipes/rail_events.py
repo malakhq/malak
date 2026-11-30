@@ -11,7 +11,7 @@ from recipe_board import board_config, board_name, board_settings
 EVENTS = {"started", "finished", "merged", "blocked", "unblocked", "waits on", "wait done", "handed over", "decided", "lead removed", "chief of staff switched"}
 
 
-def emit(config, event, subject, link, other_board=None, handover=None, work_link=None):
+def emit(config, event, subject, link, other_board=None, seat=None, work_link=None):
     if event not in EVENTS:
         raise board.RecipeError(f"unknown rail event {event!r}")
     if not subject or any("\n" in value or "\r" in value for value in (subject, other_board or "")):
@@ -31,7 +31,7 @@ def emit(config, event, subject, link, other_board=None, handover=None, work_lin
     identifier = (f"rail-finished-{link[2]}-{link[3]}" if event == "finished"
                   else "rail-" + hashlib.sha256(body.encode()).hexdigest())
     return json.loads(board.malak("--config", config, "send", "--json", "--id", identifier, "--kind", "note", "rail", "-",
-                                 handover=handover, body=body).stdout)
+                                 seat=seat, body=body).stdout)
 
 
 def trim(config, roster, all_boards=False):
@@ -73,12 +73,12 @@ def event_link(fields):
     return None
 
 
-def enrolment(config, event, link, handover):
+def enrolment(config, event, link, seat):
     import re
     if link[0] != board_name(Path(config)):
         return None
     try:
-        fact = board.get_message(link[1], str(link[3]), config=config, handover=handover, allow_missing=True)
+        fact = board.get_message(link[1], str(link[3]), config=config, seat=seat, allow_missing=True)
     except (board.RecipeError, OSError, ValueError):
         return None
     if not fact or fact["creation"] != link[2] or fact["grade"] != "proven":
@@ -98,12 +98,12 @@ def enrolment(config, event, link, handover):
     return None
 
 
-def work_identity(config, link, handover):
+def work_identity(config, link, seat):
     if not event_link({"Link": json.dumps(link)}):
         return None
     try:
         target = config if link[0] == board_name(Path(config)) else board_config(link[0])
-        fact = board.get_message(link[1], str(link[3]), config=target, handover=handover, allow_missing=True)
+        fact = board.get_message(link[1], str(link[3]), config=target, seat=seat, allow_missing=True)
     except (board.RecipeError, OSError, ValueError):
         return None
     if not fact or fact["creation"] != link[2] or fact["grade"] != "proven":
@@ -116,7 +116,7 @@ def work_identity(config, link, handover):
         # This also covers peer answers loaded while checking a linked wait.
         try:
             shown = json.loads(board.malak("--config", target, "get", "--agent", "--json",
-                "--creation", link[2], link[1], str(link[3]), handover=handover).stdout)
+                "--creation", link[2], link[1], str(link[3]), seat=seat).stdout)
         except (board.RecipeError, OSError, ValueError):
             return None
         if not any(message.get("decided_by") for message in shown.get("messages", [])):
@@ -135,40 +135,40 @@ def work_identity(config, link, handover):
     return ("fact", *link)
 
 
-def rail_records(config, handover):
+def rail_records(config, seat):
     channel = board.channel_status(board.board_status(config), "rail")
     if channel is None:
         return []
     return [record for position in range(channel["floor"], channel["head"])
-            if (record := board.get_message("rail", str(position), config=config, handover=handover, allow_missing=True))]
+            if (record := board.get_message("rail", str(position), config=config, seat=seat, allow_missing=True))]
 
 
-def closes_work(config, record, handover):
+def closes_work(config, record, seat):
     fields = rail_fields(record)
     if not fields or fields.get("Event") not in ("finished", "unblocked", "handed over"):
         return None
     link = event_link(fields)
-    if not link or (fields["Event"] == "finished" and not enrolment(config, "finished", link, handover)):
+    if not link or (fields["Event"] == "finished" and not enrolment(config, "finished", link, seat)):
         return None
-    return work_identity(config, link, handover)
+    return work_identity(config, link, seat)
 
 
-def open_wait(config, subject, handover=None):
+def open_wait(config, subject, seat=None):
     # This current lead publishes pending facts before selecting the snapshot.
-    board.get_message("rail", "1", config=config, handover=handover, allow_missing=True)
+    board.get_message("rail", "1", config=config, seat=seat, allow_missing=True)
     waits = {}
     lifecycle = set()
-    for record in rail_records(config, handover):
+    for record in rail_records(config, seat):
         fields = rail_fields(record)
         if fields is None or "Subject" not in fields or not (link := event_link(fields)):
             continue
         event = fields.get("Event")
         identity = (event, tuple(link))
         if event in ("started", "finished"):
-            if not enrolment(config, event, link, handover) or identity in lifecycle:
+            if not enrolment(config, event, link, seat) or identity in lifecycle:
                 continue
             lifecycle.add(identity)
-        closed = closes_work(config, record, handover)
+        closed = closes_work(config, record, seat)
         if closed is not None:
             waits = {key: wait for key, wait in waits.items() if wait[1] != closed}
         if event == "wait done" and fields["Subject"] == subject and link[:2] == [board_name(Path(config)), "rail"]:
@@ -177,7 +177,7 @@ def open_wait(config, subject, handover=None):
             work = event_link({"Link": fields.get("Work link", "null")})
             if "Work link" in fields and work is None:
                 continue
-            waits[(record["creation"], record["position"])] = (record, work_identity(config, work, handover) if work else None, work)
+            waits[(record["creation"], record["position"])] = (record, work_identity(config, work, seat) if work else None, work)
     peers = {}
     for key, (_, identity, link) in list(waits.items()):
         if not link or identity is None or link[0] == board_name(Path(config)):
@@ -185,7 +185,7 @@ def open_wait(config, subject, handover=None):
         if link[0] not in peers:
             try:
                 target = board_config(link[0])
-                peers[link[0]] = [closes_work(target, record, handover) for record in rail_records(target, handover)]
+                peers[link[0]] = [closes_work(target, record, seat) for record in rail_records(target, seat)]
             except (board.RecipeError, OSError, ValueError):
                 peers[link[0]] = []
         if identity in peers[link[0]]:
@@ -203,14 +203,14 @@ def lead_session(status):
     return (claim["state"], claim["session"].get("pid"), claim["session"].get("start_time"))
 
 
-def replay_finished(config, subject, link, handover=None):
+def replay_finished(config, subject, link, seat=None):
     """Replay only the original, proven launcher exit from this board."""
     import os
-    from recipe_board import handover_identity
+    from recipe_board import seat_identity
     from worker_queue import LaunchRecord, is_worker_report, message_ref
 
     config = Path(config)
-    credential = handover or os.environ.get("MALAK_HANDOVER") or Path(board_settings(config)["state"]) / "lead.handover"
+    credential = seat or os.environ.get("MALAK_SEAT") or Path(board_settings(config)["state"]) / "lead.seat"
     status = board.board_status(config)
     session = lead_session(status)
     if session is None or session[0] != "bound":
@@ -218,12 +218,12 @@ def replay_finished(config, subject, link, handover=None):
     board.check_board(config, credential)
     if link[0] != board_name(config) or link[1] != "lead":
         raise board.RecipeError("finished must link the original exit report on this board's lead channel")
-    record = board.get_message("lead", str(link[3]), config=config, handover=credential, allow_missing=True)
+    record = board.get_message("lead", str(link[3]), config=config, seat=credential, allow_missing=True)
     if record is None or record["creation"] != link[2] or not is_worker_report(record, record["sender"]):
         raise board.RecipeError("finished requires a proven worker exit report")
     launch = LaunchRecord(Path(board_settings(config)["state"]), record["sender"])
     evidence, _ = launch.observe()
-    if not launch.on_board(evidence, handover_identity(credential)) or message_ref(record) not in (
+    if not launch.on_board(evidence, seat_identity(credential)) or message_ref(record) not in (
         evidence.get("report"), evidence.get("last_report")
     ):
         raise board.RecipeError("the linked report is not a verified launcher exit")
@@ -234,7 +234,7 @@ def replay_finished(config, subject, link, handover=None):
             return None
         if channel:
             for position in range(channel["floor"], channel["head"]):
-                previous = board.get_message("rail", str(position), config=config, handover=credential, allow_missing=True)
+                previous = board.get_message("rail", str(position), config=config, seat=credential, allow_missing=True)
                 fields = rail_fields(previous)
                 if fields is None or "Subject" not in fields or fields.get("Event") != "finished":
                     continue
@@ -247,7 +247,7 @@ def replay_finished(config, subject, link, handover=None):
                     published.save()
                     return {"id": previous["id"], "creation": previous["creation"],
                             "position": previous["position"], "durability": previous["durability"], "duplicate": True}
-        receipt = emit(config, "finished", subject, link, handover=credential)
+        receipt = emit(config, "finished", subject, link, seat=credential)
         published.remember("finished", link)
         published.save()
         return receipt

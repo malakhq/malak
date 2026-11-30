@@ -74,7 +74,7 @@ impl Args {
     pub(super) fn operation(&self) -> String {
         match self.words.first() {
             Some(name) if name == AUDIENCE_DEFAULT => "choose who a question is for".to_owned(),
-            Some(name) if name == CHECK_BOARD => "check the recipe handover".to_owned(),
+            Some(name) if name == CHECK_BOARD => "check the recipe seat".to_owned(),
             Some(name) if name == BOARD_CONFIG || name == BOARD_NAME || name == BOARD_LIST => {
                 "select the recipe board".to_owned()
             }
@@ -359,13 +359,13 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             output::line(format_args!("{value}"))?;
             return Ok(ExitCode::SUCCESS);
         }
-        Some("__handover-fingerprint") => {
+        Some("__seat-fingerprint") => {
             let [path] = arguments else {
-                return Err(Error::refused("supply one handover path"));
+                return Err(Error::refused("supply one seat path"));
             };
             let key = malak_core::HandoverFile::read(Path::new(path))?;
             let public = malak_proto::KeyPair::public_for(key.private_key())
-                .map_err(|_| Error::refused("invalid handover key"))?;
+                .map_err(|_| Error::refused("invalid seat key"))?;
             let fingerprint: String = Sha256::digest(public)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
@@ -427,15 +427,15 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
         }
         Some("brief") => return super::briefs::put_recipe(arguments, config),
         Some(REGISTER_GUEST) => {
-            let [board, handover] = arguments else {
+            let [board, seat] = arguments else {
                 return Err(Error::refused(
-                    "supply the receiving board name and guest handover",
+                    "supply the receiving board name and guest seat",
                 ));
             };
             let board = board
                 .to_str()
                 .ok_or_else(|| Error::refused("use a UTF-8 board name"))?;
-            super::guest_inbox::register(config, board, Path::new(handover))?;
+            super::guest_inbox::register(config, board, Path::new(seat))?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(GUEST_REPLIES) if arguments.is_empty() => {
@@ -450,16 +450,16 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
         Some(AUDIENCE_DEFAULT) if arguments.is_empty() => {
             // A question with no named audience: the lead's is for the owner,
             // any other asker's for the lead.
-            let audience = match participant::preview_handover(config) {
-                Ok(handover) if handover.id().is_lead() => "owner",
-                Err(_) if std::env::var_os("MALAK_HANDOVER").is_none() => "owner",
+            let audience = match participant::preview_seat(config) {
+                Ok(seat) if seat.id().is_lead() => "owner",
+                Err(_) if crate::cli::caller_policy::selected_seat().is_none() => "owner",
                 _ => "lead",
             };
             output::line(format_args!("{audience}"))?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(CHECK_BOARD) if arguments.is_empty() => {
-            participant::check_recipe_handover(config)?;
+            participant::check_recipe_seat(config)?;
             return Ok(ExitCode::SUCCESS);
         }
         Some(WORKER_EXIT) => {
@@ -825,6 +825,9 @@ fn launch(
         arguments
     };
     let mut command = Command::new(bundle.path.join(BUNDLE_FOLDER).join(script.file));
+    if let Some(seat) = super::caller_policy::selected_seat() {
+        command.env("MALAK_SEAT", seat);
+    }
     command
         .env("MALAK_RECIPE_EXE", executable)
         .env(

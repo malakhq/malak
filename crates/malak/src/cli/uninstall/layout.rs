@@ -1,7 +1,7 @@
 use super::recipe_data;
 use crate::cli::board::{GENERAL_FOLDER, LEAD_FOLDER, LOG_FILE, OWNER_FOLDER, SOCKET_FILE};
 use crate::cli::board_version::RECORD;
-use crate::cli::config::{LEAD_HANDOVER_FILE, MARKDOWN_FOLDER, SQLITE_FOLDER};
+use crate::cli::config::{LEAD_SEAT_FILE, MARKDOWN_FOLDER, SQLITE_FOLDER};
 use crate::cli::mailbox::LEAD_TICK;
 use malak_core::{HandoverTarget, OwnerCredential};
 use malak_journal::StateFolder;
@@ -57,7 +57,7 @@ impl Kind {
                 | "reader-grant-limits.tmp"
                 | "reader-grant-limits.lock",
             ) => Some(Self::PrivateFile),
-            (Self::StateTree, OwnerCredential::FILE_NAME | LEAD_HANDOVER_FILE | LOG_FILE) => {
+            (Self::StateTree, OwnerCredential::FILE_NAME | LEAD_SEAT_FILE | LOG_FILE) => {
                 Some(Self::PrivateFile)
             }
             (Self::StateTree, file) if StateFolder::manages_file(file) => Some(Self::PrivateFile),

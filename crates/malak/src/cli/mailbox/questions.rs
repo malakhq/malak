@@ -18,18 +18,20 @@ const LEAD: &str = "lead";
 pub(super) const OWNER_HEADING: &str = "For the owner";
 
 pub(super) fn run(config: Option<PathBuf>, plain: bool, json: bool) -> Result<(), Error> {
-    if std::env::var_os("MALAK_HANDOVER").is_none() {
+    if crate::cli::caller_policy::selected_seat().is_none()
+        && crate::cli::caller_policy::seat_path(config.clone()).is_err()
+    {
         return super::owner_view::questions(config, plain, json);
     }
     let status = status(&mut owner(config.clone())?, false)?;
     let Some((mut session, id)) = Session::open_preview(config) else {
-        return Err(Error::unavailable("no handover to read the board with"));
+        return Err(Error::unavailable("no seat to read the board with"));
     };
     let viewer = status
         .participants
         .iter()
         .find(|person| person.id == id.as_str())
-        .ok_or_else(|| Error::refused("the handover does not name an enrolled participant"))?;
+        .ok_or_else(|| Error::refused("the seat does not name an enrolled participant"))?;
     let readable = readable_channels(status.channels.iter(), viewer).collect::<Vec<_>>();
     let body = if plain || json {
         RecordBody::Preview

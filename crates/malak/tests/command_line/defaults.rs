@@ -19,7 +19,7 @@ impl Home {
             .env("HOME", self.0.path())
             .env("MALAK_BOARD_HOME", self.0.path().join(".malak"))
             .env_remove("XDG_CONFIG_HOME")
-            .env_remove("MALAK_HANDOVER");
+            .env_remove("MALAK_SEAT");
         if words.contains(&"board") {
             owner_actor::board_plan(command)
         } else if matches!(
@@ -186,10 +186,10 @@ fn a_board_missing_a_standard_channel_gets_it_on_its_next_start() {
 fn a_restart_leaves_existing_messages_alone() {
     let home = Home::new();
     home.start();
-    let handover = home.state().join("lead.handover");
+    let seat = home.state().join("lead.seat");
     let send = |text: &str| {
         let mut command = home.command(&["send", "orders", text]);
-        command.env("MALAK_HANDOVER", &handover).output().unwrap()
+        command.env("MALAK_SEAT", &seat).output().unwrap()
     };
     assert!(send("first").status.success());
     home.stop();
@@ -220,17 +220,19 @@ fn a_board_with_no_default_configuration_is_explained_by_every_command() {
 fn a_participant_command_with_no_board_names_where_it_looked() {
     let home = Home::new();
 
-    refused_with(&home.output(&["read", "lead"]), &home.config());
+    let output = home.output(&["read", "lead"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("which seat are you? use --seat"));
 }
 
 #[test]
 fn a_missing_handover_names_the_file() {
     let home = Home::new();
-    let missing = home.0.path().join("nowhere.handover");
+    let missing = home.0.path().join("nowhere.seat");
 
     let output = home
         .command(&["send", "lead", "hi"])
-        .env("MALAK_HANDOVER", &missing)
+        .env("MALAK_SEAT", &missing)
         .output()
         .unwrap();
 

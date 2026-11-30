@@ -67,9 +67,9 @@ fn new_messages_cost_one_get_each_after_a_client_restart() {
     let board = bound_chief();
     completed_worker(&board);
     caught_up(&board);
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     assert_eq!(sync_cost(&board, &counter), 0);
-    retained::seed(&board.state.join("lead.handover"), "lead", 3);
+    retained::seed(&board.state.join("lead.seat"), "lead", 3);
     assert_eq!(sync_cost(&board, &counter), 3);
     assert_eq!(sync_cost(&board, &counter), 0);
 }
@@ -123,9 +123,9 @@ fn delayed_exit_evidence_is_resolved_after_the_lead_position_passed() {
 fn a_dropped_get_does_not_advance_saved_positions() {
     let board = bound_chief();
     caught_up(&board);
-    retained::seed(&board.state.join("lead.handover"), "lead", 3);
+    retained::seed(&board.state.join("lead.seat"), "lead", 3);
     let before = cursor(&board);
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     counter.drop_reply_after(2);
     assert!(String::from_utf8_lossy(&tick(&board).stderr).contains("Rail publication pending:"));
     assert_eq!(cursor(&board)["channels"], before["channels"]);
@@ -139,7 +139,7 @@ fn a_lost_publication_reply_does_not_duplicate_the_rail_note() {
     caught_up(&board);
     completed_worker(&board);
     // The two source GETs precede the first lifecycle SEND.
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     counter.drop_reply_after(3);
     assert!(String::from_utf8_lossy(&tick(&board).stderr).contains("Rail publication pending:"));
     assert_eq!(rail_head(&board), 2);
@@ -164,7 +164,7 @@ fn a_board_run_change_forces_one_rescan() {
     let previous_run = cursor(&board)["run"].clone();
     run(board.owner(&["board", "stop"]));
     board.start();
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     assert!(sync_cost(&board, &counter) > 0);
     assert_ne!(cursor(&board)["run"], previous_run);
     assert_eq!(sync_cost(&board, &counter), 0);
@@ -179,7 +179,7 @@ fn invalid_or_foreign_cursor_state_is_rebuilt_once() {
     let board = bound_chief();
     completed_worker(&board);
     caught_up(&board);
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     for damaged in [
         json!(null),
         {
@@ -228,7 +228,7 @@ fn partial_rail_rebuild_finishes_before_old_sources_can_publish() {
     board.configure("[board.rail_sync]\ncatchup_batch = 1");
     let head = rail_head(&board);
     fs::remove_file(board.state.join("org/rail-published.json")).unwrap();
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     for _ in 0..10 {
         let calls = sync_cost(&board, &counter);
         assert!(
@@ -283,7 +283,7 @@ fn a_switch_verifies_its_indexed_original_behind_the_saved_position() {
     caught_up(&board);
     assert_eq!(cursor(&board)["ramps"].as_object().unwrap().len(), 1);
     select_top(&board, &retirement);
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     assert_eq!(sync_cost(&board, &counter), 3);
     assert_eq!(cursor(&board)["ramps"], json!({}));
     let snapshot = rail_snapshot(&board).0;
@@ -312,7 +312,7 @@ fn an_evicted_ramp_source_uses_a_bounded_recent_fallback() {
     caught_up(&board);
     assert_eq!(cursor(&board)["ramps"].as_object().unwrap().len(), 2);
     select_top(&board, &retirement);
-    let counter = counted_lead::CountedLead::open(&board.state.join("lead.handover"));
+    let counter = counted_lead::CountedLead::open(&board.state.join("lead.seat"));
     // Two recent originals, one explanatory note, and two rail notes.
     assert_eq!(sync_cost(&board, &counter), 5);
     let snapshot = rail_snapshot(&board).0;

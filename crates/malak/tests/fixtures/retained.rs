@@ -7,15 +7,15 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 const WATCHDOG: Duration = Duration::from_secs(60);
 
-pub(super) fn connect(handover: &Path) -> LocalClient<UnixTransport> {
-    let handover = HandoverFile::read(handover).unwrap();
-    let mechanism = (handover.id().as_str() != "lead").then(|| Arc::new(Key) as Arc<dyn Mechanism>);
-    LocalClient::participant(Arc::new(UnixTransport::default()), handover, mechanism)
+pub(super) fn connect(seat: &Path) -> LocalClient<UnixTransport> {
+    let seat = HandoverFile::read(seat).unwrap();
+    let mechanism = (seat.id().as_str() != "lead").then(|| Arc::new(Key) as Arc<dyn Mechanism>);
+    LocalClient::participant(Arc::new(UnixTransport::default()), seat, mechanism)
         .expect("attach to the test board")
 }
 
-pub(super) fn seed(handover: &Path, channel: &str, messages: u64) {
-    let mut client = connect(handover);
+pub(super) fn seed(seat: &Path, channel: &str, messages: u64) {
+    let mut client = connect(seat);
     for rid in 2..messages + 2 {
         let body = format!("retained-{:03}", rid - 1);
         let frame = encode_frame(

@@ -187,10 +187,7 @@ fn stdin() -> Result<String, Error> {
 }
 
 fn writer(config: Option<PathBuf>) -> Result<Reader, Error> {
-    if !participant::preview_handover(config.clone())?
-        .id()
-        .is_lead()
-    {
+    if !participant::preview_seat(config.clone())?.id().is_lead() {
         return Err(Error::refused("only the board's lead may write calls"));
     }
     // Opening the selected board first prevents a foreign selector from

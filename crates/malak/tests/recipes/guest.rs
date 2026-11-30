@@ -2,9 +2,9 @@ use super::*;
 use std::io::{BufRead, BufReader};
 use std::sync::mpsc;
 
-fn guest_recipe(board: &Fixture, name: &str, handover: &Path) -> Command {
+fn guest_recipe(board: &Fixture, name: &str, seat: &Path) -> Command {
     let mut command = board.recipe("guest");
-    command.args([name, "--out"]).arg(handover);
+    command.args([name, "--out"]).arg(seat);
     command.env("TMPDIR", board.home.path());
     command
 }
@@ -15,25 +15,25 @@ fn a_foreign_inherited_lead_cannot_register_a_cross_board_guest() {
     home.start();
     let receiving = home.sibling("reviews", "reviews");
     receiving.start();
-    let handover = home.home.path().join("forbidden-guest");
-    let mut command = guest_recipe(&receiving, "sender", &handover);
+    let seat = home.home.path().join("forbidden-guest");
+    let mut command = guest_recipe(&receiving, "sender", &seat);
     command.args(["--config"]).arg(&receiving.config);
     home.recipe_environment(&mut command);
     let result = output(command);
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("You lead board 'malak'"));
-    assert!(!handover.exists());
+    assert!(!seat.exists());
 }
 
-fn enroll_guest(board: &Fixture, name: &str, handover: &Path) -> Value {
-    let mut command = guest_recipe(board, name, handover);
+fn enroll_guest(board: &Fixture, name: &str, seat: &Path) -> Value {
+    let mut command = guest_recipe(board, name, seat);
     command.arg("--json");
     serde_json::from_str(&run(command)).unwrap()
 }
 
-fn call_guest(board: &Fixture, handover: &Path, args: &[&str]) -> Command {
+fn call_guest(board: &Fixture, seat: &Path, args: &[&str]) -> Command {
     let mut command = board.owner(args);
-    command.env("MALAK_HANDOVER", handover);
+    command.env("MALAK_SEAT", seat);
     command
 }
 
@@ -49,7 +49,7 @@ fn assert_refused(command: Command, reason: &str) {
 struct GuestBoards {
     home: Fixture,
     receiving: Fixture,
-    handover: PathBuf,
+    seat: PathBuf,
     inbox: String,
 }
 
@@ -59,8 +59,8 @@ impl GuestBoards {
         let receiving = home.sibling("reviews", "reviews");
         home.start();
         receiving.start();
-        let handover = home.home.path().join("cross-board handover");
-        let mut guest = guest_recipe(&receiving, "sender", &handover);
+        let seat = home.home.path().join("cross-board seat");
+        let mut guest = guest_recipe(&receiving, "sender", &seat);
         guest.args(["--json", "--config"]).arg(&receiving.config);
         guest.args(["--session", &std::process::id().to_string()]);
         let info: Value =
@@ -68,21 +68,21 @@ impl GuestBoards {
         if auto_register {
             let mut register = home.owner(&["recipe", "guest", "--register-home"]);
             home.recipe_environment(&mut register);
-            register.arg(&handover);
+            register.arg(&seat);
             run(register);
         }
         let inbox = info["inbox"].as_str().unwrap().to_owned();
         Self {
             home,
             receiving,
-            handover,
+            seat,
             inbox,
         }
     }
 
     fn home_command(&self, args: &[&str]) -> Command {
         let mut command = self.home.owner(args);
-        command.env("MALAK_HANDOVER", self.home.state.join("lead.handover"));
+        command.env("MALAK_SEAT", self.home.state.join("lead.seat"));
         command
     }
 
@@ -92,7 +92,7 @@ impl GuestBoards {
 
     fn pending(&self) -> Vec<Value> {
         messages(&run(participant_command(
-            &self.handover,
+            &self.seat,
             &["read", "--json", &self.inbox],
         )))
     }
@@ -105,12 +105,12 @@ impl GuestBoards {
     }
 }
 
-fn reminder(board: &Fixture, handover: &Path, session: &str, event: &str) -> Value {
+fn reminder(board: &Fixture, seat: &Path, session: &str, event: &str) -> Value {
     let mut command = board.recipe("observe");
     let payload = json!({"session_id": session, "hook_event_name": event});
     let mut child = command
         .arg("--reminder")
-        .env("MALAK_HANDOVER", handover)
+        .env("MALAK_SEAT", seat)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,12 +129,7 @@ fn reminder(board: &Fixture, handover: &Path, session: &str, event: &str) -> Val
 fn a_guest_ack_reminder_appears_while_a_reply_is_due() {
     let boards = GuestBoards::start(false);
     let context = |session| {
-        let output = reminder(
-            &boards.receiving,
-            &boards.handover,
-            session,
-            "UserPromptSubmit",
-        );
+        let output = reminder(&boards.receiving, &boards.seat, session, "UserPromptSubmit");
         output["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap_or("")
@@ -145,8 +140,8 @@ fn a_guest_ack_reminder_appears_while_a_reply_is_due() {
     let creation = reply["creation"].as_str().unwrap();
     let position = reply["position"].to_string();
     let ack = format!(
-        "MALAK_HANDOVER='{}' malak ack --creation {creation} {} {position}",
-        boards.handover.display(),
+        "MALAK_SEAT='{}' malak ack --creation {creation} {} {position}",
+        boards.seat.display(),
         boards.inbox
     );
     assert_eq!(
@@ -158,7 +153,7 @@ fn a_guest_ack_reminder_appears_while_a_reply_is_due() {
     );
     assert_eq!(boards.pending().len(), 1);
     run(participant_command(
-        &boards.handover,
+        &boards.seat,
         &["ack", "--creation", creation, &boards.inbox, &position],
     ));
     assert!(!context("guest-cleared").contains("ack --creation"));
@@ -256,10 +251,10 @@ fn read_ack_honors_its_limit_across_home_and_guest_inboxes() {
 #[test]
 fn an_existing_guest_handover_can_be_registered_on_its_home_board() {
     let boards = GuestBoards::start(false);
-    boards.reply("A reply for an existing handover.");
+    boards.reply("A reply for an existing seat.");
     assert!(!run(boards.home_command(&["read", "lead"])).contains("guest · reviews #1"));
     let mut register = boards.home_command(&["recipe", "guest", "--register-home"]);
-    register.arg(&boards.handover);
+    register.arg(&boards.seat);
     run(register);
     assert!(run(boards.home_command(&["read", "lead"])).contains("guest · reviews #1"));
 }
@@ -325,7 +320,7 @@ fn the_home_lead_reminder_includes_the_guest_ack_command() {
     let reply = boards.reply("A reply waiting for the home lead.");
     let output = reminder(
         &boards.home,
-        &boards.home.state.join("lead.handover"),
+        &boards.home.state.join("lead.seat"),
         session,
         "UserPromptSubmit",
     );
@@ -348,7 +343,7 @@ fn turn_end_hands_the_home_lead_the_guest_reply_and_ack_command() {
     let reply = boards.reply("Handle this guest reply before stopping.");
     let output = reminder(
         &boards.home,
-        &boards.home.state.join("lead.handover"),
+        &boards.home.state.join("lead.seat"),
         session,
         "Stop",
     );
@@ -370,15 +365,15 @@ fn turn_end_hands_the_home_lead_the_guest_reply_and_ack_command() {
 fn guest_recipe_prints_the_ack_command_in_text_and_json() {
     let board = Fixture::new();
     board.start();
-    let handover = board.home.path().join("guest handover");
-    let guest = enroll_guest(&board, "sender", &handover);
+    let seat = board.home.path().join("guest seat");
+    let guest = enroll_guest(&board, "sender", &seat);
     let inbox = guest["inbox"].as_str().unwrap();
     let ack = format!(
-        "MALAK_HANDOVER='{}' malak ack --creation CREATION {inbox} POSITION",
-        handover.display()
+        "MALAK_SEAT='{}' malak ack --creation CREATION {inbox} POSITION",
+        seat.display()
     );
     assert_eq!(guest["ack"], ack);
-    let output = run(guest_recipe(&board, "sender", &handover));
+    let output = run(guest_recipe(&board, "sender", &seat));
     assert!(output.lines().any(|line| {
         line.trim_start()
             .strip_prefix("Ack ")
@@ -390,14 +385,14 @@ fn guest_recipe_prints_the_ack_command_in_text_and_json() {
 fn following_the_printed_guest_commands_acknowledges_each_reply() {
     let board = Fixture::new();
     board.start();
-    let handover = board.home.path().join("guest's handover");
-    let guest = enroll_guest(&board, "sender", &handover);
+    let seat = board.home.path().join("guest's seat");
+    let guest = enroll_guest(&board, "sender", &seat);
     let inbox = guest["inbox"].as_str().unwrap();
     let run_printed = |line: &str| {
         let mut command = Command::new("sh");
         board.recipe_environment(&mut command);
         command
-            .env_remove("MALAK_HANDOVER")
+            .env_remove("MALAK_SEAT")
             .env("XDG_CONFIG_HOME", board.home.path().join("no-config"))
             .args(["-c", line]);
         run(command)
@@ -414,7 +409,7 @@ fn following_the_printed_guest_commands_acknowledges_each_reply() {
             .replace("POSITION", &receipt["position"].to_string());
         run_printed(&ack);
     }
-    let remaining = run(participant_command(&handover, &["read", "--json", inbox]));
+    let remaining = run(participant_command(&seat, &["read", "--json", inbox]));
     assert!(messages(&remaining).is_empty());
 }
 
@@ -422,17 +417,17 @@ fn following_the_printed_guest_commands_acknowledges_each_reply() {
 fn a_guest_gets_and_acknowledges_a_reply_linked_to_its_report() {
     let board = Fixture::new();
     board.start();
-    let handover = board.home.path().join("guest handover");
-    let guest = enroll_guest(&board, "sender", &handover);
+    let seat = board.home.path().join("guest seat");
+    let guest = enroll_guest(&board, "sender", &seat);
     let inbox = guest["inbox"].as_str().unwrap();
-    assert_eq!(guest["handover"], json!(handover));
+    assert_eq!(guest["seat"], json!(seat));
     assert_eq!(
-        fs::metadata(&handover).unwrap().permissions().mode() & 0o777,
+        fs::metadata(&seat).unwrap().permissions().mode() & 0o777,
         0o600
     );
 
     // Let the guest's claim acceptance occupy the first lead position.
-    run(call_guest(&board, &handover, &["read", inbox]));
+    run(call_guest(&board, &seat, &["read", inbox]));
     let notice = board.lead(&["read", "--json", "--wait", "15", "lead"]);
     assert!(
         messages(&notice)
@@ -443,7 +438,7 @@ fn a_guest_gets_and_acknowledges_a_reply_linked_to_its_report() {
 
     run(call_guest(
         &board,
-        &handover,
+        &seat,
         &["send", "--kind", "report", "lead", "The build is ready."],
     ));
     let notes = messages(&board.lead(&["read", "--json", "lead"]));
@@ -472,7 +467,7 @@ fn a_guest_gets_and_acknowledges_a_reply_linked_to_its_report() {
     ]);
     let reply: Value = serde_json::from_str(&run(call_guest(
         &board,
-        &handover,
+        &seat,
         &["get", "--json", inbox, "1"],
     )))
     .unwrap();
@@ -482,11 +477,11 @@ fn a_guest_gets_and_acknowledges_a_reply_linked_to_its_report() {
     );
     let read = run(call_guest(
         &board,
-        &handover,
+        &seat,
         &["read", "--ack", "--json", inbox],
     ));
     assert_eq!(messages(&read)[0]["text"], "Reviewed.");
-    let remaining = run(call_guest(&board, &handover, &["read", "--json", inbox]));
+    let remaining = run(call_guest(&board, &seat, &["read", "--json", inbox]));
     assert!(messages(&remaining).is_empty());
 }
 
@@ -494,24 +489,24 @@ fn a_guest_gets_and_acknowledges_a_reply_linked_to_its_report() {
 fn upgrading_a_legacy_guest_preserves_its_handover_and_unread_replies() {
     let board = Fixture::new();
     board.start();
-    let handover = board.enrol("sender", &["lead:send"]);
-    let original_handover = fs::read(&handover).unwrap();
+    let seat = board.enrol("sender", &["lead:send"]);
+    let original_handover = fs::read(&seat).unwrap();
     let original_id = participant(&board.status(), "sender")["id"].clone();
     let inbox = format!("to/{}", original_id.as_str().unwrap());
     board.lead(&["send", &inbox, "The earlier reply."]);
     assert_refused(
-        call_guest(&board, &handover, &["read", &inbox]),
+        call_guest(&board, &seat, &["read", &inbox]),
         "grant does not allow the call",
     );
 
-    let guest = enroll_guest(&board, "sender", &handover);
+    let guest = enroll_guest(&board, "sender", &seat);
     assert_eq!(guest["id"], original_id);
-    assert_eq!(guest["handover"], json!(handover));
-    assert_eq!(fs::read(&handover).unwrap(), original_handover);
-    assert_eq!(enroll_guest(&board, "sender", &handover), guest);
+    assert_eq!(guest["seat"], json!(seat));
+    assert_eq!(fs::read(&seat).unwrap(), original_handover);
+    assert_eq!(enroll_guest(&board, "sender", &seat), guest);
     let read = run(call_guest(
         &board,
-        &handover,
+        &seat,
         &["read", "--ack", "--json", &inbox],
     ));
     assert_eq!(messages(&read)[0]["text"], "The earlier reply.");
@@ -527,7 +522,7 @@ fn upgrading_a_guest_refuses_a_different_participants_handover() {
 
     assert_refused(
         guest_recipe(&board, "sender", &wrong_handover),
-        "use the existing handover for guest",
+        "use the existing seat for guest",
     );
     assert_eq!(participant(&board.status(), "sender")["grant"], before);
 }
@@ -536,18 +531,14 @@ fn upgrading_a_guest_refuses_a_different_participants_handover() {
 fn reusing_a_guest_name_restores_its_missing_inbox() {
     let board = Fixture::new();
     board.start();
-    let handover = board.home.path().join("guest");
-    let guest = enroll_guest(&board, "sender", &handover);
+    let seat = board.home.path().join("guest");
+    let guest = enroll_guest(&board, "sender", &seat);
     let inbox = guest["inbox"].as_str().unwrap();
     run(board.owner(&["channel", "remove", inbox]));
 
-    assert_eq!(enroll_guest(&board, "sender", &handover), guest);
+    assert_eq!(enroll_guest(&board, "sender", &seat), guest);
     board.lead(&["send", inbox, "A reply in the restored inbox."]);
-    let received = run(call_guest(
-        &board,
-        &handover,
-        &["get", "--json", inbox, "1"],
-    ));
+    let received = run(call_guest(&board, &seat, &["get", "--json", inbox, "1"]));
     let record: Value = serde_json::from_str(&received).unwrap();
     assert_eq!(record["text"], "A reply in the restored inbox.");
 }
@@ -558,13 +549,13 @@ fn the_guest_recipe_refuses_a_worker_name() {
     board.start();
     run(board.worker_start(&[], &["sh", "-c", "true"]));
     let before = participant(&board.status(), "alice")["grant"].clone();
-    let handover = board.home.path().join("guest");
+    let seat = board.home.path().join("guest");
     assert_refused(
-        guest_recipe(&board, "alice", &handover),
+        guest_recipe(&board, "alice", &seat),
         "already belongs to a worker",
     );
     assert_eq!(participant(&board.status(), "alice")["grant"], before);
-    assert!(!handover.exists());
+    assert!(!seat.exists());
 }
 
 #[test]
@@ -581,13 +572,13 @@ fn the_guest_recipe_refuses_the_lead_name() {
 fn a_revoked_guest_cannot_read_its_inbox() {
     let board = Fixture::new();
     board.start();
-    let handover = board.home.path().join("guest");
-    let guest = enroll_guest(&board, "sender", &handover);
+    let seat = board.home.path().join("guest");
+    let guest = enroll_guest(&board, "sender", &seat);
     let inbox = guest["inbox"].as_str().unwrap();
     board.lead(&["send", inbox, "Private reply."]);
     run(board.owner(&["revoke", "sender"]));
 
-    let result = output(call_guest(&board, &handover, &["read", inbox]));
+    let result = output(call_guest(&board, &seat, &["read", inbox]));
     assert!(!result.status.success(), "{result:?}");
     assert!(result.stdout.is_empty(), "{result:?}");
     assert_eq!(participant(&board.status(), "sender")["revoked"], true);

@@ -42,13 +42,13 @@ struct Decision {
 pub(super) fn run(config: Option<PathBuf>, plain: bool) -> Result<(), Error> {
     let status = status(&mut owner(config.clone())?, false)?;
     let Some((mut session, id)) = Session::open_preview(config) else {
-        return Err(Error::unavailable("no handover to read the board with"));
+        return Err(Error::unavailable("no seat to read the board with"));
     };
     let viewer = status
         .participants
         .iter()
         .find(|person| person.id == id.as_str())
-        .ok_or_else(|| Error::refused("the handover does not name an enrolled participant"))?;
+        .ok_or_else(|| Error::refused("the seat does not name an enrolled participant"))?;
     let readable = readable_channels(status.channels.iter(), viewer);
     let Some(orders) = readable.clone().find(|channel| channel.name == CHANNEL) else {
         return output::result("No orders recorded.");

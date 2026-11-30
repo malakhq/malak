@@ -69,9 +69,9 @@ def attempts(config, name):
         return []
 
 
-def notices(config, participant, caller, previous=None, handover=None):
+def notices(config, participant, caller, previous=None, seat=None):
     values = dict((previous or {}).get("caller_notices", {}))
-    person = next(p for p in board.board_status(config, handover=handover)["participants"] if p["id"] == participant)
+    person = next(p for p in board.board_status(config, seat=seat)["participants"] if p["id"] == participant)
     issued = [event["at_ms"] for event in (person.get("claim") or {}).get("history", []) if event["event"] == "issued"]
     if issued:
         values[f"claim-{participant}-{max(issued)}-accepted"] = caller

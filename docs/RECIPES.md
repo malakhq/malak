@@ -36,7 +36,7 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
 - `lead-up` sets up an agent chat to become or take over as the lead.
 - `observe` shows the Malak visibility nudge in an agent session.
 - `org` maintains the local organisation roster and read seats.
-- `rail` records a dependency or a handover.
+- `rail` records a dependency or a seat.
 - `order` records what the lead can decide while the owner is away.
 - `queue` briefs a worker and starts it after its predecessor's verified final report.
 - `adopt` enrols a running Claude Code or Codex session as a worker.
@@ -55,7 +55,7 @@ malak brief get build 1
 malak brief view --since 24h --json
 ```
 
-Kinds are `report`, `decision`, `spec`, `plan`, `learned`, `handover`, `exit`
+Kinds are `report`, `decision`, `spec`, `plan`, `learned`, `seat`, `exit`
 and `other`. Add `--replaces POSITION` to supersede an earlier proven brief
 on this board. Use `--kind withdrawn --replaces POSITION` to withdraw it.
 Listings hide superseded and withdrawn briefs. Getting an old position
@@ -105,7 +105,7 @@ to stop the run and exit 130. SIGTERM exits 143.
 
 The lead and workers share a five-minute deadline. Pass `--timeout SECONDS`
 after the goal to allow more time. The demo stops and removes its board,
-state and handovers when it finishes, fails, is interrupted or times out.
+state and seats when it finishes, fails, is interrupted or times out.
 The next run removes stopped boards left behind by a crash if they carry
 the demo marker. Board selectors `--board` and `--config` are refused.
 
@@ -200,7 +200,7 @@ The recipe puts the managed Malak block at the top of `AGENTS.md` and
 `CLAUDE.md`, creating either file when needed. The block names
 `malak mailbox --plain --for lead --next` as the lead's background watcher.
 The recipe updates an existing block in place between the `malak:begin` and
-`malak:end` comments. Repeating the command with the same board and handover
+`malak:end` comments. Repeating the command with the same board and seat
 leaves both files as they are.
 
 Run `malak recipe agents-md --remove --dir path/to/project` to remove the
@@ -208,10 +208,10 @@ block and restore the original contents. If the recipe created an instruction
 file and the block was its only content, removal deletes the file.
 
 Use `--config PATH` to select a file directly. The block uses the board's
-resolved name. With `MALAK_HANDOVER` alone, it uses the handover's local socket
+resolved name. With `MALAK_SEAT` alone, it uses the seat's local socket
 directory for the label and writes the caller's inbox address. An explicit
-board selection with `MALAK_HANDOVER` must point to the same socket directory.
-With neither selector nor handover, the recipe uses Malak's default config
+board selection with `MALAK_SEAT` must point to the same socket directory.
+With neither selector nor seat, the recipe uses Malak's default config
 location. Omit `--dir` to write in the current directory.
 
 ## Start a board as the lead
@@ -250,9 +250,9 @@ The recipe starts or reuses the board, sends a note as the lead on
 and shows the lead's watcher on stderr after the round trip. It writes the shell export to
 stdout. When checking the return status in a script, capture the export
 first with `setup=$(malak recipe lead-up team) && eval "$setup"`. Unset any
-inherited `MALAK_HANDOVER` before setting up as lead. If the agent gets a fresh
-shell each time, set `MALAK_HANDOVER` to the printed path per command. With it
-unset, `malak --board NAME` uses the lead handover when you own the board.
+inherited `MALAK_SEAT` before setting up as lead. If the agent gets a fresh
+shell each time, set `MALAK_SEAT` to the printed path per command. With it
+unset, `malak --board NAME` uses the lead seat when you own the board.
 Pass `--board NAME` on every board command, including the lead watcher.
 Without the watcher, reports, questions and syncs from your workers, sub-agents and other lead agents will go unseen.
 
@@ -327,10 +327,10 @@ acknowledged on reading is not shown again if the agent crashes mid-work.
 ## Run boards in layers
 
 The owner activates each child board separately and assigns its lead. A sub on
-one board does tasks there; its parent handover does not authorise it to start,
+one board does tasks there; its parent seat does not authorise it to start,
 take over or inspect a child lead.
 
-The `lead-up NAME --parent PARENT` parser, including `--id` and `--handover`,
+The `lead-up NAME --parent PARENT` parser, including `--id` and `--seat`,
 remains for compatibility. Calling it with a parent sub Seat refuses before
 creating child state, changing a running child or sending its participant list
 to the parent. It does not bootstrap another lead. Existing `[board] parent`
@@ -346,7 +346,7 @@ each board in it appears once.
 
 ### The owner's mailbox
 
-Run `env -u MALAK_HANDOVER malak mailbox` in a terminal to watch local boards
+Run `env -u MALAK_SEAT malak mailbox` in a terminal to watch local boards
 as their owner. The opening view shows Calls at their effective delivery:
 red ticks and orange listed items. Press `d` for the blue digest, `2` for
 Pulse, `3` for Briefs or `4` for Rail. Calls also keeps a Pulse summary in
@@ -374,25 +374,25 @@ contribute no guessed authority. Use the suffix to select a board:
 ```sh
 printf 'Board ID suffix shown beside the name: '
 IFS= read -r board_id
-env -u MALAK_HANDOVER malak --board "$board_id" mailbox
+env -u MALAK_SEAT malak --board "$board_id" mailbox
 ```
 Use `malak mailbox` without a selector for the combined view. For example:
 
 ```sh
-env -u MALAK_HANDOVER malak --board review mailbox
-env -u MALAK_HANDOVER malak mailbox
+env -u MALAK_SEAT malak --board review mailbox
+env -u MALAK_SEAT malak mailbox
 ```
 
 `--plain` streams Calls and Pulse for the selected/default board. Owner
 `--questions` uses the same read-only reader. For raw orders, open their
-qualified links; an agent with its own handover can still use `--orders`.
+qualified links; an agent with its own seat can still use `--orders`.
 Watching boards in other zones requires the milestone 3 export.
 
 Each owner viewer has its own per-board identity, bound to its exact PID
 and process start time. It has GET on message links and READ only on
 `calls`, `questions`, `briefs` and `rail`; it cannot send, acknowledge or
-create a channel. It never opens the lead's or another agent's handover.
-An inherited `MALAK_HANDOVER` keeps the separate agent view and reads only
+create a channel. It never opens the lead's or another agent's seat.
+An inherited `MALAK_SEAT` keeps the separate agent view and reads only
 through that agent's own matching seat.
 
 ### Owner mailbox settings
@@ -421,10 +421,10 @@ reader_name_prefix = "review-reader"
 reader_slots = 2
 EOF
 malak --board review board start --detach
-env -u MALAK_HANDOVER malak --board review mailbox
+env -u MALAK_SEAT malak --board review mailbox
 ```
 
-The board state stores private reader records and handovers under
+The board state stores private reader records and seats under
 `mailbox/readers/`. Files are mode 0600 and directories mode 0700. Each slot
 has an exclusive OS lock. A free recorded slot is rekeyed by its saved ID;
 an occupied or unrecorded identity is never adopted. Closing a viewer
@@ -476,41 +476,41 @@ from their private test home.
 
 At an interactive terminal, the unseated owner of the receiving board runs
 `recipe guest` and confirms its board name. Set `SENDING_SESSION_PID` to the
-sending lead's native session PID and give that lead the printed handover
+sending lead's native session PID and give that lead the printed seat
 privately. Here `review` is the receiving board and `team-to-review` is the guest.
 
 ```sh
-guest_handover="$HOME/.malak/team-to-review.handover"
-malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_handover"
+guest_seat="$HOME/.malak/team-to-review.seat"
+malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_seat"
 ```
 
-The recipe prints the guest ID, inbox, handover path, and `Send`, `Watch`, and
+The recipe prints the guest ID, inbox, seat path, and `Send`, `Watch`, and
 `Ack` commands. Add `--json` for the same fields in a JSON object. The sending
 lead pipes a message into `Send` and runs `Watch` to wait up to 60 seconds for
 replies. Read and handle each reply, then run `Ack` with its `Creation` value
 and position in place of `CREATION` and `POSITION`. Run `Watch` again as needed.
-All three commands select the receiving board through the guest handover.
+All three commands select the receiving board through the guest seat.
 
-The sending lead registers its assigned guest handover on its own home board
+The sending lead registers its assigned guest seat on its own home board
 with `recipe guest --register-home`. A held foreign lead cannot create the
 guest on the receiving board. The home lead's `read lead`, plain `mailbox --for lead`
 and `mailbox --for lead --next` show waiting guest replies as `guest · BOARD #N`.
 Structured reads identify the receiving board in `guest_board`. On the home
 board, run `malak --board HOME ack --creation CREATION lead POSITION` with the
-creation and position of the guest reply. Malak uses the guest handover to
+creation and position of the guest reply. Malak uses the guest seat to
 acknowledge the reply on the receiving board.
 
-Register a handover you already hold with
-`malak --board HOME recipe guest --register-home HANDOVER`. The home board
-stores the path to the private handover. Keep the file available while you
+Register a seat you already hold with
+`malak --board HOME recipe guest --register-home SEAT`. The home board
+stores the path to the private seat. Keep the file available while you
 watch its replies. If you have no home board, use the printed guest commands.
 
 The receiving lead sees the proven guest name and its `Reply inbox`. Send to
 that inbox as you would to a worker. Add `--reply-to lead CREATION POSITION` to
 link the reply to the guest's original message.
 
-Run the same `recipe guest` command with the original handover path to upgrade
-a guest enrolled with `lead:send` only. The guest keeps its ID and handover and
+Run the same `recipe guest` command with the original seat path to upgrade
+a guest enrolled with `lead:send` only. The guest keeps its ID and seat and
 can read replies already in its inbox. When access is no longer needed, the owner runs
 `malak --board review revoke team-to-review`.
 
@@ -520,7 +520,7 @@ recorded ID and replaces the key. A fresh ENROL cannot silently reuse it.
 
 ### The agent's mailbox
 
-With the agent's own `MALAK_HANDOVER`, the full view opens with a boxed
+With the agent's own `MALAK_SEAT`, the full view opens with a boxed
 board-wide summary and keeps keyboard
 shortcuts in a footer below the double rule. The plain stream opens
 with a text summary of the same channels.
@@ -583,13 +583,13 @@ worker gets its own inbox and the usual worker grants. Repeat `--grant
 PATTERN:ACTIONS` to add rules to those grants.
 
 Paste the printed instructions into the chosen agent chat. They give the
-handover path and commands to read and acknowledge the inbox, report to `lead`
+seat path and commands to read and acknowledge the inbox, report to `lead`
 and wait for new mail. `malak mailbox --for researcher --next` shows one
 message in the adopted worker's own inbox. Acknowledge it after handling it.
 The lead can send the first task once the board reports that the agent
 attached. [Malak message hooks](#agent-tool-hooks) can deliver
 inbox messages after restart when configured for the new session and its
-re-issued handover.
+re-issued seat.
 
 After a restart, run `malak --board team recipe adopt researcher` again and
 choose the new session once the previous claim is ended or released. Paste
@@ -635,8 +635,8 @@ malak recipe worker-start researcher --board team --brief brief.md --detach \
 
 Run `malak recipe worker-start` from the owner account with the board running. Omit
 `--board` to use Malak's default config. The recipe prints the worker's
-private handover path and canonical `to/<id>` inbox. It enrols the worker
-through the owner door and writes the handover to a private worker directory
+private seat path and canonical `to/<id>` inbox. It enrols the worker
+through the owner door and writes the seat to a private worker directory
 under the board's state directory, outside the extraction bundle. Enrolment
 grants permission to report to `lead`. The recipe also grants permission to
 send to `relay/*` and to read, get, and acknowledge messages in its own inbox.
@@ -645,16 +645,16 @@ channel does not already exist. `--brief FILE` posts a task to the worker's
 inbox before launching the command. Claude Code and Codex hooks deliver it
 at session start. The command's prompt need not repeat the brief. The task starts
 with `Your inbox: to/<id>`, followed by the contents of the brief. The
-recipe uses the default lead handover in the configured state directory.
+recipe uses the default lead seat in the configured state directory.
 
-The command and each resume run get the worker's `MALAK_HANDOVER`,
+The command and each resume run get the worker's `MALAK_SEAT`,
 `MALAK_PARTICIPANT_ID`, `MALAK_HOOK_INBOX`, and `MALAK_HOOK_STATE`.
 The dispatcher allocates a distinct, absolute hook-state path for each worker
 invocation. It uses the same temporary base checks and atomic `0700`
 creation as recipe extraction. Hook state is writable by the worker, sits
 outside the extraction bundle and is removed separately on normal return.
 A launcher that uses another OS account makes that path writable, exposes
-only the intended worker's handover and makes the recorded Malak executable
+only the intended worker's seat and makes the recorded Malak executable
 available at its absolute path inside that account's execution environment.
 The launcher arranges cleanup with authority to remove the worker's state.
 When the executable is `claude` or `codex`, the recipe also passes the
@@ -692,25 +692,25 @@ the recipe returns the command's exit status once the report is sent. A
 command terminated by signal N returns 128+N when the launcher survives
 to collect it. If reporting fails, the recipe returns the worker's
 nonzero exit code or the reporting error's code when the worker succeeded.
-When a command starts and exits, the owner retains its handover and can
+When a command starts and exits, the owner retains its seat and can
 retire it with `malak revoke NAME` or `malak revoke ID`.
 If setup, the hook check or starting the command fails, the recipe first
 attempts any failure report it can send. It then revokes the newly issued
-enrolment through the owner door and removes the handover file. If it
+enrolment through the owner door and removes the seat file. If it
 cannot confirm revocation, it still attempts to remove the file. It
-identifies the affected worker or handover in cleanup diagnostics. The
+identifies the affected worker or seat in cleanup diagnostics. The
 worker's private logs remain available.
 
 Use `--again` to retire the previous enrolment and launch the same name with
-a new ID, handover and inbox. The recipe refuses while a launcher for that
+a new ID, seat and inbox. The recipe refuses while a launcher for that
 name is running, including with `--detach` or `--resume`, and prints the
 recorded launcher PID. It reposts the retained brief to the new inbox.
 Use `--brief FILE` to replace the brief or provide it if the old inbox was
 trimmed. The name needs a prior enrolment.
 
-Pass `--unbound` with `--resume` so later processes can use the same handover. Keep the launcher running. After the
+Pass `--unbound` with `--resume` so later processes can use the same seat. Keep the launcher running. After the
 command exits and reports, the recipe waits for a pending task from the
-proven lead, then runs the supplied shell command with the same handover.
+proven lead, then runs the supplied shell command with the same seat.
 Each task position can trigger one resume during that invocation. The
 initial brief goes to the initial run. The worker reads and acknowledges
 its own tasks through Malak.
@@ -733,10 +733,10 @@ queue deadlines still use the original server timestamp. See the private
 
 ### Check worker status
 
-For a session-bound handover, `malak recipe workers NAME` shows the current
+For a session-bound seat, `malak recipe workers NAME` shows the current
 session, its state and the 64 newest claim events. A refusal records the time
-and the process that presented the handover. A worker can receive commands
-through its handover after the launcher binds its session. After the session
+and the process that presented the seat. A worker can receive commands
+through its seat after the launcher binds its session. After the session
 ends, `worker-start NAME --again` launches a fresh enrolment.
 
 
@@ -782,7 +782,7 @@ malak recipe queue reviewer --after researcher --board team --brief review.md \
   --wait 900 -- some-agent 'Read your Malak inbox'
 ```
 
-Run from the board owner account with the lead handover. The queue immediately
+Run from the board owner account with the lead seat. The queue immediately
 enrols `reviewer` and posts the brief. Keep the foreground command running.
 It forwards the predecessor's verified successful final report through the
 lead, then starts the queued command with its original inbox. The forwarded
@@ -805,7 +805,7 @@ malak recipe worker-start reviewer --board team --prepared \
   -- some-agent 'Read your Malak inbox'
 ```
 
-Both prepared commands use the original brief and handover. Re-queue waits for
+Both prepared commands use the original brief and seat. Re-queue waits for
 the same predecessor enrolment. Its verified final report remains usable after
 the predecessor is revoked. Ctrl-C cancels before handoff. The owner can also
 cancel by revoking the queued enrolment. A predecessor that stops without its
@@ -822,7 +822,7 @@ forwards the message to the recipient's canonical inbox.
 # Worker
 malak send --kind note relay/researcher - < message.txt
 
-# Lead, with the board's lead handover
+# Lead, with the board's lead seat
 malak read relay/researcher
 malak recipe forward --board team relay/researcher 1
 malak ack relay/researcher 1
@@ -835,9 +835,9 @@ recipient must be enrolled. The default target comes from `relay/<name>`.
 For other channels, supply the enrolled name, as in
 `malak recipe forward lead 42 writer`. Use `malak recipe forward --board team ...` for a named board
 or `malak recipe forward --config /path/to/board.toml ...` for another config.
-The recipe checks a supplied handover against the selected board before
-sending. If `MALAK_HANDOVER` is unset, it uses the board's default lead
-handover. Acknowledge the original
+The recipe checks a supplied seat against the selected board before
+sending. If `MALAK_SEAT` is unset, it uses the board's default lead
+seat. Acknowledge the original
 once forwarding succeeds.
 
 Relay traffic uses its own channels and leaves the number of messages
@@ -896,7 +896,7 @@ body has more than one line ending in `?`, send each question with its own
 `malak recipe ask`.
 
 ```sh
-# Worker, with its own handover
+# Worker, with its own seat
 malak recipe ask --blocks "the migration" --option "run it now" --option "wait for review" \
     --recommend "wait for review" <<'EOF'
 Should the migration run before the review is done?
@@ -944,7 +944,7 @@ is worked out from the stored messages, so it survives a restart. A manager
 can send a question on to its parent board instead of answering it:
 
 ```sh
-# Manager: MALAK_HANDOVER is the manager's handover on the parent board
+# Manager: MALAK_SEAT is the manager's seat on the parent board
 malak recipe forward --board review questions 3
 ```
 
@@ -1012,7 +1012,7 @@ review to get unboxed text for a pipe.
 
 ## Agent tool hooks
 
-Set `MALAK_HANDOVER` to the agent's private participant file,
+Set `MALAK_SEAT` to the agent's private participant file,
 `MALAK_HOOK_INBOX` to its inbox channel and `MALAK_HOOK_STATE` to an
 absolute private directory outside its workspace. Put `malak` on the
 hook's PATH.
@@ -1046,7 +1046,7 @@ inbox and its pending receipt alone. Each probe acknowledgement has a
 `send,read,ack` on that channel. For a manually enrolled worker, the
 owner creates it with `malak channel create selftest/<id>` and adds
 `selftest/<id>:send,read,ack` to the worker's full grant with
-`malak grant`. For a lead handover, create `selftest/lead-hook` with
+`malak grant`. For a lead seat, create `selftest/lead-hook` with
 `malak channel create selftest/lead-hook`.
 
 For Claude Code, merge these events into the agent's settings.
@@ -1194,7 +1194,7 @@ out only the server entry it added.
 
 The reminder appears once per chat, on the first submitted prompt or
 first eligible agent or background tool event. A starting subagent can
-receive its own reminder. A worker's inherited `MALAK_HANDOVER` identifies
+receive its own reminder. A worker's inherited `MALAK_SEAT` identifies
 its board. For a lead, the hook matches the chat to the session recorded on
 the board's latest lead message, including the self-test from `lead-up`.
 It compares agent session IDs when available and uses the OS process ID and
@@ -1203,7 +1203,7 @@ visible as `lead_session` in `malak board status --json`. A fresh chat gets
 general guidance. Workers get commands for their own inbox and for reporting
 to the lead.
 
-When a chat uses a guest handover and a reply is waiting, the reminder gives
+When a chat uses a guest seat and a reply is waiting, the reminder gives
 the commands to read it and acknowledge it after handling it.
 
 For a recognized lead, submitted prompts and tool calls trigger a reminder
@@ -1230,7 +1230,7 @@ settings. `malak uninstall` also removes this integration.
 
 ## Wrap a worker with no tools
 
-Set `MALAK_WORKER_HANDOVER` to that worker's private handover, set
+Set `MALAK_WORKER_SEAT` to that worker's private seat, set
 `MALAK_REPORT_ID` to the ID for this result, and set `MALAK_WRAPPER_STATE`
 to an existing private directory. Pass the executable and its arguments
 after `malak recipe wrapper`. The worker should write its final
@@ -1244,7 +1244,7 @@ local result path and the exit status for retrying with the original ID.
 ## Start and stop workers from the host
 
 The `malak-supervise` crate starts a local worker with `start_worker`.
-Give it a `Report` with the private worker handover, a stable ID, an
+Give it a `Report` with the private worker seat, a stable ID, an
 empty starter-private directory and the absolute path to the checkout’s
 [`report.sh`](../crates/malak/recipes/report.sh).
 Hold the returned `Worker` in the starter. Use `try_finish` to poll,
@@ -1342,11 +1342,11 @@ note. To stop the old agent, the owner uses its stop handle.
 
 Open the worker stderr file printed by `malak recipe worker-start` to
 check login or hook setup. If the process exits successfully while
-reporting a missing task, look for `result.*/err` alongside its handover.
+reporting a missing task, look for `result.*/err` alongside its seat.
 The launch probe uses a synthetic event. A task-specific report verifies
 that the native CLI delivered the brief.
 
-During uninstall, the board summary counts worker handovers and demo
+During uninstall, the board summary counts worker seats and demo
 workspaces. Use `malak uninstall --dry-run --delete-data --verbose` to
 see the individual managed paths that deletion would remove.
 
@@ -1358,8 +1358,8 @@ enrolment and reposts the brief with the new inbox address.
 malak recipe worker-start researcher --again --board team -- some-agent 'Read your Malak inbox'
 ```
 
-If the command started and exited, use the retained handover and inbox
-for its task. Export `MALAK_HANDOVER` with the handover path. If the hook
+If the command started and exited, use the retained seat and inbox
+for its task. Export `MALAK_SEAT` with the seat path. If the hook
 already acknowledged the brief, use
 `malak get --agent INBOX POSITION` and compare its creation ID with the
 hook header. If the task is still due, read it and acknowledge it once
@@ -1480,7 +1480,7 @@ Use actual creation IDs from `get --json` and the receipt's position. The
 [examples guide](EXAMPLES.md#malak-calls) has runnable setup and command examples.
 `raise` and a local `merge` require that board's lead; `level`, `decide`, `relay`
 and cross-board merges require the top board's lead. No writer uses another
-lead's handover. A decision is an ordinary proven `Type: decision` note on the
+lead's seat. A decision is an ordinary proven `Type: decision` note on the
 top board's `calls`, with `Link: [board,"questions",creation,position]` and
 `Decided by: top lead` or `Decided by: owner, relayed by top lead`, then a blank
 line and its words. `call-level` has `Link:`, `Level:` and optional `Topic:`;
@@ -1550,7 +1550,7 @@ malak --board top recipe top add candidate --session 12345
 Use the running candidate's session PID. In the unseated owner's interactive
 shell, `malak --board top recipe top add candidate --claim-self` seats that session
 and records `Type: ramp` / `Step: seated` immediately. Otherwise give that
-candidate the printed private handover and have it set `MALAK_HANDOVER`, then:
+candidate the printed private seat and have it set `MALAK_SEAT`, then:
 
 ```sh
 malak --board top recipe top ramp --step seated
@@ -1564,29 +1564,29 @@ The candidate is registered through `recipe guest` and bound to its own session.
 On the top board it can send only to `top/ramp`, `lead` and `questions`; it can
 read/get `rail`, `briefs`, `calls`, `questions`, `top/ramp` and its own inbox,
 and acknowledge its own inbox. Every lead board supplies a separate read/get-only
-T3 seat. A copied handover cannot attach from another session or home board.
+T3 seat. A copied seat cannot attach from another session or home board.
 Leads see `Step: asking` through their registered top seats and write their own
-handover with `malak recipe brief put --title Handover --kind handover`.
+seat with `malak recipe brief put --title Seat --kind seat`.
 The outgoing top lead writes `--kind exit` on the top board.
 
 After the configured ramp window, record absent briefs and proceed from the
-available artifacts. The candidate never writes another lead's handover.
+available artifacts. The candidate never writes another lead's seat.
 
 ```sh
 malak --board top recipe top ramp --step gaps
 malak --board top recipe top ramp --step ready
 ```
 
-`gaps` records `Step: gap LEAD` for every missing handover, and
+`gaps` records `Step: gap LEAD` for every missing seat, and
 `Step: exit-brief missing` when an outgoing top lead did not leave an exit brief.
-`ready` refuses until every active lead has a current handover or a recorded
+`ready` refuses until every active lead has a current seat or a recorded
 gap, and the exit brief has arrived or been recorded missing. It posts the
 linked ready report on `questions`, addressed to the owner, and records
 `Step: ready` on `top/ramp`. Retries reuse the logical step's message ID.
 A seated candidate's ready report is a call at the configured ready level
 (default orange); outgoing `call-level` changes cannot alter it. It remains in
 the owner's mailbox. Pulse computes “onboarding: N of M leads briefed”, yellow
-overdue handovers, and ramp-up overdue directly from authenticated messages and
+overdue seats, and ramp-up overdue directly from authenticated messages and
 current briefs. Forged ramp lines remain ordinary text.
 
 Inspect the current fingerprint with `malak --board top board status --json`,
@@ -1602,13 +1602,13 @@ seat is revoked, then its T3 seats are replaced and the old top lead's seats
 revoked. A partial switch reports completed boards and can be run again.
 The new top lead publishes `Type: rail` / `Event: top lead switched` from its
 own session. Old-agent calls print “your seat moved to the new chief of staff”.
-A lead promoted to top lead uses a second handover for that role; its original
+A lead promoted to top lead uses a second seat for that role; its original
 lead board continues independently.
 
 Switch retry state is stored privately in `state/org/switch.json`. Re-run the
 same candidate and original expected fingerprint after a partial failure; the
 result names completed boards. The new lead key is installed at both the old
-candidate handover path and the standard lead path, so an MCP connection can
+candidate seat path and the standard lead path, so an MCP connection can
 reopen the same path. The bound lead claim drives discovery before its first
 SEND updates the board's older sent-session metadata. If the interrupted
 candidate ends, the owner may seat a replacement; this retires the retry record
@@ -1685,7 +1685,7 @@ loaded, and save them on the next roster update.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `ramp_minutes` | `10` | Minutes before an absent exit/handover can be recorded as missing. |
+| `ramp_minutes` | `10` | Minutes before an absent exit/seat can be recorded as missing. |
 | `ramp_overdue_minutes` | `30` | Minutes from seating without ready before pulse shows ramp-up overdue. |
 | `active_limits.top_lead` | `1` | Maximum active top leads. A candidate replaces a top lead at switch. |
 | `active_limits.lead` | `10` | Maximum active leads in the organisation roster. |

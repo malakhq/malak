@@ -248,7 +248,7 @@ fn a_mechanism_written_outside_the_core_proves_callers_and_vetoes_a_channel() {
         ends: None,
     };
 
-    let handover = mechanism
+    let seat = mechanism
         .enrol(
             &id,
             &Enrolment {
@@ -258,7 +258,7 @@ fn a_mechanism_written_outside_the_core_proves_callers_and_vetoes_a_channel() {
         )
         .unwrap();
     assert!(matches!(
-        mechanism.step(&session, &handover.contents).unwrap(),
+        mechanism.step(&session, &seat.contents).unwrap(),
         Step::Proven { .. }
     ));
     assert!(matches!(

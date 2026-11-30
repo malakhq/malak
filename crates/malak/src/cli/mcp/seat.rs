@@ -32,10 +32,10 @@ struct Returned {
     calls: std::collections::BTreeMap<String, String>,
 }
 
-/// `text` with the handover's path replaced, so no output points at the file.
-pub(super) fn scrub_handover(text: &str, handover: Option<&str>) -> String {
-    match handover {
-        Some(path) if !path.is_empty() => text.replace(path, "MALAK_HANDOVER"),
+/// `text` with the seat's path replaced, so no output points at the file.
+pub(super) fn scrub_seat(text: &str, seat: Option<&str>) -> String {
+    match seat {
+        Some(path) if !path.is_empty() => text.replace(path, "MALAK_SEAT"),
         _ => text.to_owned(),
     }
 }
@@ -48,15 +48,15 @@ pub(super) struct Seat {
     lead: bool,
     pub(super) config: Option<PathBuf>,
     board: crate::cli::config::Board,
-    handover: Option<String>,
-    pub(super) handover_path: PathBuf,
+    seat: Option<String>,
+    pub(super) seat_path: PathBuf,
 }
 
 impl Seat {
-    /// Attach with the handover `MALAK_HANDOVER` or the board names, as the CLI does.
+    /// Attach with the seat `MALAK_SEAT` or the board names, as the CLI does.
     pub(super) fn open(config: Option<PathBuf>) -> Result<Self, Error> {
-        let handover_path = participant::handover_path(config.clone())?;
-        let id = participant::preview_handover(config.clone())?.id().clone();
+        let seat_path = participant::seat_path(config.clone())?;
+        let id = participant::preview_seat(config.clone())?.id().clone();
         let session = Session::open(config.clone())?;
         Ok(Self {
             session: Mutex::new(session),
@@ -65,12 +65,12 @@ impl Seat {
             lead: id.is_lead(),
             board: Config::read(config.clone())?.board,
             config,
-            handover: handover_path.to_str().map(str::to_owned),
-            handover_path,
+            seat: seat_path.to_str().map(str::to_owned),
+            seat_path,
         })
     }
 
-    /// Attach again with the handover as the file is now, keeping what this
+    /// Attach again with the seat as the file is now, keeping what this
     /// server already returned when the participant is the same.
     pub(super) fn reattach(&self) -> Result<Self, Error> {
         let fresh = Self::open(self.config.clone())?;
@@ -91,9 +91,9 @@ impl Seat {
         self.lead
     }
 
-    /// Text that names no handover file, so no tool output points at one.
+    /// Text that names no seat file, so no tool output points at one.
     pub(super) fn scrub(&self, text: &str) -> String {
-        scrub_handover(text, self.handover.as_deref())
+        scrub_seat(text, self.seat.as_deref())
     }
 
     /// Run one tool. `send_id` is the message ID a tool that sends uses unless
