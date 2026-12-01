@@ -1,15 +1,81 @@
 //! Project lead-authored rail notes and merge them by time.
 
 use super::{records, seats::Reader, typed};
-use malak::Error;
+use crate::cli::participant::{Command, Session};
+use malak::{Error, Kind};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod dependencies;
 pub(in crate::cli) use dependencies::{open_waits, read as reader_projection};
 
 pub(super) fn valid_link(link: &Value) -> bool {
     dependencies::valid(link)
+}
+
+/// Publish a qualified link without declaring a lifecycle event.
+pub(in crate::cli) fn publish_link(
+    session: &mut Session,
+    subject: &str,
+    link: &Value,
+) -> Result<(), Error> {
+    if subject.is_empty() || subject.contains(['\n', '\r']) || !valid_link(link) {
+        return Err(Error::refused(
+            "a published rail link needs a one-line subject and a qualified address",
+        ));
+    }
+    let body = format!("Type: rail\nSubject: {subject}\nLink: {link}\n");
+    let digest: String = Sha256::digest(body.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let id = format!("rail-{digest}");
+    Command::Send {
+        channel: "rail".into(),
+        id: Some(id),
+        kind: Kind::Note,
+        reply_to: Vec::new(),
+        content_type: None,
+        max_bytes: None,
+        trace: None,
+        json: true,
+        body: None,
+    }
+    .execute_reply(session, Some(body.into_bytes()))?;
+    Ok(())
+}
+
+/// Explicit local links published by the proven lead, including plain notes.
+pub(in crate::cli) fn published_links<'a>(
+    messages: impl Iterator<Item = &'a Value>,
+    board: &str,
+    unique_name: Option<&str>,
+) -> BTreeSet<(String, String, u64)> {
+    let mut links = BTreeSet::new();
+    for record in messages.filter(|record| record["channel"] == "rail") {
+        let Some(fields) = typed::fields(record, "rail", "lead") else {
+            continue;
+        };
+        for field in ["Link", "Work link"] {
+            let Some(link) = fields
+                .get(field)
+                .and_then(|link| serde_json::from_str::<Value>(link).ok())
+            else {
+                continue;
+            };
+            if valid_link(&link)
+                && (link[0] == board || unique_name.is_some_and(|name| link[0] == name))
+            {
+                links.insert((
+                    link[1].as_str().unwrap().into(),
+                    link[2].as_str().unwrap().into(),
+                    link[3].as_u64().unwrap(),
+                ));
+            }
+        }
+    }
+    links
 }
 
 const EVENTS: &[&str] = &[

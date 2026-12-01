@@ -5,7 +5,7 @@ use malak::{Action, Grant, ParticipantId};
 use malak_fs::Directory;
 use std::sync::Arc;
 
-pub(in crate::cli) const CHANNELS: [&str; 4] = ["calls", "questions", "briefs", "rail"];
+pub(in crate::cli) const CHANNELS: [&str; 5] = ["calls", "questions", "briefs", "rail", "orders"];
 
 pub(in crate::cli) fn grant() -> Grant {
     let mut grant = Grant::default();

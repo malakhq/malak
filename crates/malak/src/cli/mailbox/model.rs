@@ -70,6 +70,10 @@ pub(super) struct ClaimEvent {
 }
 
 impl Participant {
+    #[cfg(feature = "mcp")]
+    pub fn can_read(&self, channel: &str) -> bool {
+        self.allows(GrantAction::Read, channel)
+    }
     pub fn can_get(&self, channel: &str) -> bool {
         self.allows(GrantAction::Get, channel)
     }
@@ -236,6 +240,7 @@ impl Event {
 }
 
 pub(super) struct Preview {
+    pub headers: serde_json::Value,
     pub proven: bool,
     pub sender: String,
     pub sender_trace: Option<Sender>,
@@ -416,6 +421,8 @@ pub(super) struct Grant(Option<(bool, u64, u32)>, Vec<(String, u8)>);
 #[derive(Clone, Copy)]
 pub(super) enum GrantAction {
     Send = 1,
+    #[cfg(feature = "mcp")]
+    Read = 2,
     Get = 4,
 }
 

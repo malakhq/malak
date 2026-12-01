@@ -54,6 +54,7 @@ fn set_body(model: &mut Model, position: u64, text: &str, trace: Option<&str>) {
     model.fetch_result(
         message.address().unwrap(),
         Some(Preview {
+            headers: Default::default(),
             proven: true,
             sender: "lead".into(),
             sender_trace: None,

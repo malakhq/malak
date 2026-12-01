@@ -355,6 +355,7 @@ mod tests {
 
     fn preview(sender: &str, reply_to: Option<Address>) -> Preview {
         Preview {
+            headers: Default::default(),
             proven: true,
             sender: sender.to_owned(),
             sender_trace: None,

@@ -167,8 +167,13 @@ const RECIPES: &[(&str, &str, Script)] = &[
     ),
     (
         "order",
-        "Record what the lead can decide in your absence.",
+        "Give or withdraw a standing direction to the level below.",
         script!("order"),
+    ),
+    (
+        "task",
+        "Create a task, optionally linked to an order.",
+        script!("task"),
     ),
     (
         "rail",
@@ -410,6 +415,15 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             return Ok(ExitCode::SUCCESS);
         }
         Some("calls") => return super::org::calls::recipe(arguments, config),
+        Some("order") => return super::org::orders::recipe(arguments, config),
+        Some("task") => return super::org::orders::task_recipe(arguments, config),
+        Some("__order-check") => return super::org::orders::check_recipe(arguments, config),
+        Some("__order-answer") => return super::org::orders::answer_recipe(arguments, config),
+        Some("__owner-order-seat") if arguments.is_empty() => {
+            let config = config.map_or_else(super::config::default_path, Ok)?;
+            super::org::orders::owner::setup(&config)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Some("__answer-decision") => return super::org::calls::record_recipe(arguments, config),
         Some("__calls-watch") if arguments.is_empty() => {
             let reader = super::org::seats::Reader::open(config)?;

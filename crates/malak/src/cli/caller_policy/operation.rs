@@ -31,6 +31,8 @@ operations! {
     Grant => ("grant", Changes),
     Recover => ("recover", Changes),
     CreateBoard => ("create board", Changes),
+    OwnerOrder => ("owner order", Changes),
+    OwnerOrderSeat => ("owner order seat", Changes),
 }
 
 #[cfg(test)]

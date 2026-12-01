@@ -122,7 +122,13 @@ fn pin(
 fn scope(action: &Action) -> Scope {
     if matches!(
         action.operation.as_str(),
-        "board start" | "board stop" | "recover" | "upgrade" | "uninstall" | "upgrade finish"
+        "board start"
+            | "board stop"
+            | "recover"
+            | "upgrade"
+            | "uninstall"
+            | "upgrade finish"
+            | "owner order seat"
     ) || action.participant == "lead"
         && matches!(
             action.operation.as_str(),
@@ -174,6 +180,7 @@ pub(super) fn issue(
                 | "trim"
                 | "worker exit"
                 | "upgrade finish"
+                | "owner order seat"
         ) {
             let error = Error::refused("unsupported compound owner action");
             audit(request, &caller.snapshot, false, &error.to_string())?;

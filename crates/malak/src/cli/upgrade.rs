@@ -111,6 +111,8 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     let root = board_list::directory()?;
     let seat_changes = seats::pending(explicit.clone())?;
     let guest_changes = guests::pending(explicit.clone())?;
+    let owner_order_changes = super::org::orders::owner::pending(explicit.clone())?;
+    let order_access_changes = super::org::orders::upgrade::pending(explicit.clone())?;
     let mut boards = collect_boards(
         &root,
         explicit.clone(),
@@ -138,6 +140,8 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         && !refresh_agents
         && !seat_changes
         && !guest_changes
+        && !owner_order_changes
+        && !order_access_changes
         && !options.rekey
     {
         caller.confirm()?;
@@ -189,6 +193,11 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     };
     if !installing && !options.rekey {
         seats::run(explicit.clone())?;
+        super::org::orders::owner::upgrade(explicit.clone())?;
+        report_order_access(super::org::orders::upgrade::apply(
+            explicit.clone(),
+            &proof.caller,
+        )?)?;
     }
     let exe = std::env::current_exe()
         .and_then(|path| path.canonicalize())
@@ -718,6 +727,8 @@ fn complete_inner(
     } else if !guest_summaries.is_empty() && matches!(completion, Completion::Pending) {
         failed |= publish_notices(&mut restarted, None, build)?;
     }
+    super::org::orders::owner::upgrade(None)?;
+    report_order_access(super::org::orders::upgrade::apply(None, caller)?)?;
     if hooks_changed {
         output::result(HOOK_REVIEW)?;
     }
@@ -730,6 +741,13 @@ fn complete_inner(
         return Err(Error::unavailable("some upgrade steps failed"));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn report_order_access(count: usize) -> Result<(), Error> {
+    if count > 0 {
+        output::result(&format!("Added order access to {count} seats."))?;
+    }
+    Ok(())
 }
 
 fn publish_notices(

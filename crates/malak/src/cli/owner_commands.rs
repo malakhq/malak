@@ -871,6 +871,46 @@ pub(super) fn grant_end(person: &Value) -> Option<u64> {
         .checked_add(stamp[2].as_u64()? / 1_000_000)
 }
 
+/// Rebuild the complete native grant from the owner's structured status.
+pub(in crate::cli) fn grant_from_json(value: &Value) -> Result<Grant, Error> {
+    type Encoded = (Option<(bool, u64, u32)>, Vec<(String, u8)>);
+    let (end, rules): Encoded = serde_json::from_value(value.clone()).map_err(|_| invalid())?;
+    let mut grant = Grant::default();
+    if let Some((before, seconds, nanos)) = end {
+        if nanos >= 1_000_000_000 {
+            return Err(invalid());
+        }
+        let span = Duration::new(seconds, nanos);
+        grant.set_end(Some(
+            if before {
+                std::time::UNIX_EPOCH.checked_sub(span)
+            } else {
+                std::time::UNIX_EPOCH.checked_add(span)
+            }
+            .ok_or_else(invalid)?,
+        ));
+    }
+    for (pattern, mask) in rules {
+        if mask == 0 || mask & !31 != 0 {
+            return Err(invalid());
+        }
+        grant.allow(
+            pattern.parse()?,
+            [
+                (malak::Action::Send, 1),
+                (malak::Action::Read, 2),
+                (malak::Action::Get, 4),
+                (malak::Action::Ack, 8),
+                (malak::Action::Create, 16),
+            ]
+            .into_iter()
+            .filter(|(_, bit)| mask & bit != 0)
+            .map(|(action, _)| action),
+        );
+    }
+    Ok(grant)
+}
+
 fn person_state(person: &Value, now: u64) -> &'static str {
     if person["revoked"].as_bool() == Some(true) {
         "Revoked"

@@ -37,6 +37,8 @@ pub(super) struct Board {
     #[serde(default)]
     pub calls: super::org::calls::settings::Options,
     #[serde(default)]
+    pub orders: super::org::orders::Options,
+    #[serde(default)]
     pub active_limits: super::org::activation::BoardOptions,
     #[serde(default)]
     pub caller_policy: super::caller_policy::Options,

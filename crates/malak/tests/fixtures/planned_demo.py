@@ -33,7 +33,7 @@ try:
     caller.use_reader(config,'owner')
     process=board.current_session()
     viewer=json.loads(board.malak('--config',config,'enrol','owner-reader','--reader-seat','--session',str(process['pid']),
-        '--grant','**:get','--grant','rail:read','--grant','briefs:read','--grant','calls:read','--grant','questions:read',
+        '--grant','**:get','--grant','rail:read','--grant','briefs:read','--grant','calls:read','--grant','questions:read','--grant','orders:read',
         '--json','--out',config.parent/'owner.seat').stdout)
     ids.append(viewer['id']);os.environ['MALAK_SEAT']=viewer['seat']
     command=[board.MALAK_EXE,'--config',str(config),'recipe','worker-start','first','--unbound','--detach','--no-watcher','--','printf','done']

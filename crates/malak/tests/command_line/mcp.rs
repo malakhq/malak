@@ -945,6 +945,54 @@ fn delegate_with_the_same_id_stores_the_task_once() {
 }
 
 #[test]
+fn delegate_links_an_order_and_replays_existing_work_after_withdrawal() {
+    let board = Fixture::new();
+    start_stub_worker(&board, "builder");
+    let body = board.socket.path().join("order-body");
+    fs::write(&body, "Use serial checks.").unwrap();
+    run(board
+        .without_seat(&["recipe", "order"])
+        .env("MALAK_SEAT", board.lead())
+        .stdin(fs::File::open(&body).unwrap()));
+
+    runtime().block_on(async {
+        let mut seat = Seat::take(&board, &board.lead()).await;
+        let task =
+            json!({"agent":"builder","task":"Run the checks.","id":"order-retry","order":"1"});
+        let first = seat.ok("delegate", task.clone()).await;
+        run(board
+            .without_seat(&["recipe", "order", "--withdraw", "1"])
+            .env("MALAK_SEAT", board.lead()));
+        let again = seat.ok("delegate", task).await;
+        assert_eq!(again.value()["duplicate"], true);
+        assert_eq!(again.value()["position"], first.value()["position"]);
+        let new = seat
+            .call(
+                "delegate",
+                json!({"agent":"builder","task":"New work.","order":"1"}),
+            )
+            .await;
+        assert!(new.failed());
+        assert!(new.text().contains("withdrawn"), "{}", new.text());
+    });
+    let task = super::messages(&call(
+        &board.lead(),
+        &["get", &worker_inbox(&board, "builder"), "1", "--json"],
+    ))
+    .remove(0);
+    assert!(task["headers"]["x-order"].as_str().unwrap().ends_with(":1"));
+    let rail = super::messages(&call(&board.lead(), &["read", "rail", "--json"]));
+    assert_eq!(
+        rail.iter()
+            .filter(|record| record["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Type: rail\nSubject: ")))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn delegate_without_an_id_still_sends_each_call() {
     let board = Fixture::new();
     start_stub_worker(&board, "builder");

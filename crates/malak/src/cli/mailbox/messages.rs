@@ -318,6 +318,7 @@ fn preview_record(record: ParticipantRecord, address: &Address) -> Result<Previe
     let sent_at = sent_at(&label).ok_or_else(field)?;
     let reply_to = reply_to(&label);
     Ok(Preview {
+        headers: label.get("headers").cloned().unwrap_or_default(),
         proven: label["grade"] == "proven",
         sender: label["sender"].as_str().ok_or_else(field)?.into(),
         sender_trace: Sender::from_label(&label),

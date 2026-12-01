@@ -35,16 +35,24 @@ enum Tab {
     Pulse,
     Briefs,
     Rail,
+    Orders,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Calls, Self::Pulse, Self::Briefs, Self::Rail];
+    const ALL: [Self; 5] = [
+        Self::Calls,
+        Self::Pulse,
+        Self::Briefs,
+        Self::Rail,
+        Self::Orders,
+    ];
     fn label(self) -> &'static str {
         match self {
             Self::Calls => "Calls",
             Self::Pulse => "Pulse",
             Self::Briefs => "Briefs",
             Self::Rail => "Rail",
+            Self::Orders => "Orders",
         }
     }
 }
@@ -108,6 +116,7 @@ impl Default for View {
 struct Model {
     calls: calls::Projection,
     pulse: BTreeMap<String, Value>,
+    orders: Vec<Value>,
     rails: BTreeMap<String, Vec<Value>>,
 }
 
@@ -222,6 +231,15 @@ fn project(
         calls,
         pulse: rows,
         rails,
+        orders: {
+            let mut index = crate::cli::org::orders::Index {
+                roster: roster.cloned(),
+                facts: facts.clone(),
+                ..Default::default()
+            };
+            index.project(8);
+            index.owner_items(now)
+        },
     })
 }
 
@@ -331,6 +349,35 @@ fn items(
         return items;
     }
     match view.tab {
+        Tab::Orders => {
+            for order in &model.orders {
+                if scope.is_some_and(|scope| {
+                    !snapshots
+                        .iter()
+                        .any(|(path, board)| path == scope && order["board"] == board.id)
+                }) {
+                    continue;
+                }
+                items.push(Item {
+                    text: format!(
+                        "From {} · audience {} · {} at {} · {} tasks\n{}",
+                        order["sender"].as_str().unwrap_or(""),
+                        order["audience"].as_str().unwrap_or(""),
+                        order["state"].as_str().unwrap_or(""),
+                        order["end"],
+                        order["tasks"],
+                        order["text"].as_str().unwrap_or("")
+                    ),
+                    link: Some(json!([
+                        order["board"],
+                        "orders",
+                        order["creation"],
+                        order["position"]
+                    ])),
+                    colour: String::new(),
+                });
+            }
+        }
         Tab::Calls => {
             let name = scope
                 .and_then(|path| snapshots.iter().find(|(p, _)| p == path))
@@ -731,7 +778,7 @@ pub(super) fn run(
             KeyCode::Char('q') => break,
             KeyCode::Char('?') => view.help = !view.help,
             KeyCode::Tab | KeyCode::BackTab => view.boards_focus = !view.boards_focus,
-            KeyCode::Char('1'..='4') => {
+            KeyCode::Char('1'..='5') => {
                 let KeyCode::Char(ch) = key.code else {
                     unreachable!()
                 };

@@ -77,7 +77,7 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     // Attach the original preview Seat before advertising readiness.
     // The auxiliary calls read must not widen the gap before that attachment.
     let mut _registration = plain::register_lead_watcher(&settings);
-    if print_calls(&config, &shown, &mut output) {
+    if print_orders(&config, &shown, &mut output)? || print_calls(&config, &shown, &mut output) {
         return Ok(());
     }
     if view.catch_up(&initial, &shown, &mut output)? {
@@ -98,6 +98,9 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
         if now >= next_refresh {
             if view.model.viewer.as_deref() == Some("lead") {
                 let _ = crate::cli::org::lifecycle::on_command(config.clone());
+            }
+            if print_orders(&config, &shown, &mut output)? {
+                return Ok(());
             }
             if let Some(snapshot) = live_status(&mut reader, false, &settings)? {
                 if resuming {
@@ -133,6 +136,11 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
         });
         match rx.recv_timeout(wait) {
             Ok(Update::Event(event)) => {
+                if event.channel.as_deref() == Some("orders")
+                    && print_orders(&config, &shown, &mut output)?
+                {
+                    return Ok(());
+                }
                 if event.channel.as_deref() == Some("calls")
                     && print_calls(&config, &shown, &mut output)
                 {
@@ -252,6 +260,76 @@ struct View {
     previews: Option<LivePreviews>,
 }
 
+fn print_orders(
+    config: &Option<PathBuf>,
+    store: &Store,
+    output: &mut impl Write,
+) -> Result<bool, Error> {
+    let home = crate::cli::board_id::from_board(&Config::read(config.clone())?.board)?;
+    let Some(process) = malak_transport_unix::local_session_process() else {
+        return Ok(false);
+    };
+    let session = crate::cli::caller_policy::SessionIdentity {
+        pid: process.identity.pid,
+        start_time: process.identity.start_time,
+    };
+    store.update(|shown, _| {
+        let reset = shown.order_session != Some(session);
+        let mut states = shown.order_states.clone();
+        let items = match crate::cli::org::orders::watch::notices(
+            config.clone(),
+            &mut states,
+            &shown.upper_orders,
+            reset,
+        ) {
+            Ok(items) => items,
+            Err(error) if error.outcome() == malak::Outcome::Unavailable => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if !items.is_empty()
+            && !plain::write_plain(output, &crate::cli::org::orders::watch::text(&items))?
+        {
+            return Ok(true);
+        }
+        shown.order_states = states;
+        shown.order_session = Some(session);
+        shown.order_home = Some(home.clone());
+        Ok(!items.is_empty())
+    })
+}
+
+#[cfg(feature = "mcp")]
+pub(in crate::cli) fn order_seen(
+    config: Option<PathBuf>,
+) -> Result<std::collections::BTreeMap<String, u64>, Error> {
+    let (home, _) = crate::cli::org::seats::primary_home(config)?;
+    let settings = Config::read(Some(home))?.board;
+    state::upper_seen(&settings.state)
+}
+
+pub(in crate::cli) fn upper_order_seen(
+    home: &std::path::Path,
+    board: &str,
+    printed: Vec<(String, String, u64)>,
+) -> Result<(), Error> {
+    let settings = Config::read(Some(home.into()))?.board;
+    Store::open(&settings.state)?.update(|shown, _| {
+        for (channel, creation, position) in printed {
+            if channel != "orders" {
+                return Err(Error::refused(
+                    "only top-board orders have local seen acknowledgements",
+                ));
+            }
+            let through = shown
+                .upper_orders
+                .entry(format!("{board}:{creation}"))
+                .or_default();
+            *through = (*through).max(position);
+        }
+        Ok(())
+    })
+}
+
 impl View {
     fn open(config: &Option<PathBuf>, snapshot: &Status, started: u64) -> Self {
         let mut model = Model::new(snapshot.clone(), Some("lead".into()));
@@ -309,6 +387,10 @@ impl View {
             return Ok(false);
         };
         store.update(|shown, _| {
+            if shown.order_shown(&address) {
+                shown.advance(&address);
+                return Ok(false);
+            }
             if address.position <= shown.through(&address.channel, &address.creation) {
                 return Ok(false);
             }
@@ -375,7 +457,7 @@ impl<W: Write> History<'_, W> {
             }
             for pos in channel.floor.max(through.saturating_add(1))..channel.head {
                 let address = channel.address(pos);
-                let printed = self.print(&address)?;
+                let printed = self.print(&address, shown)?;
                 if printed != Some(false) {
                     shown.advance(&address);
                 }
@@ -401,7 +483,7 @@ impl<W: Write> History<'_, W> {
         if let Some(repeat_through) = shown.reminder_due(now_ms()) {
             let end = due.end.min(repeat_through.saturating_add(1));
             for pos in due.start..end {
-                match self.print(&channel.address(pos))? {
+                match self.print(&channel.address(pos), shown)? {
                     Some(false) => return Ok(true),
                     Some(true) => printed = true,
                     None => {}
@@ -413,7 +495,7 @@ impl<W: Write> History<'_, W> {
         }
         for pos in due.start.max(through.saturating_add(1))..due.end {
             let address = channel.address(pos);
-            match self.print(&address)? {
+            match self.print(&address, shown)? {
                 Some(false) => return Ok(true),
                 Some(true) => {
                     shown.mail_shown(&address, now_ms());
@@ -425,7 +507,10 @@ impl<W: Write> History<'_, W> {
         Ok(printed)
     }
 
-    fn print(&mut self, address: &Address) -> Result<Option<bool>, Error> {
+    fn print(&mut self, address: &Address, shown: &Shown) -> Result<Option<bool>, Error> {
+        if shown.order_shown(address) {
+            return Ok(None);
+        }
         let Some(preview) = self.previews.fetch(self.viewer, address)? else {
             return Ok(None);
         };

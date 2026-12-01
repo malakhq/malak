@@ -486,7 +486,7 @@ def enrol_demo_worker(config, state, name, enrolled, *, role, reader=False):
         caller.use_reader(config, role)
         if reader:
             grants = ["--grant", "**:get"]
-            for channel in ("calls", "questions", "briefs", "rail"):
+            for channel in ("calls", "questions", "briefs", "rail", "orders"):
                 grants.extend(("--grant", f"{channel}:read"))
             result = board_data.malak(
                 "--config", config, "enrol", "--json", "--out", seat,

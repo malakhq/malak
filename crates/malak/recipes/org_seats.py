@@ -117,9 +117,11 @@ def issue_target(top, roster, name, reader, session, old, target_name, config, i
     if is_top:
         grants = ["lead:send", "questions:send", "top/leads:send,read,get,ack",
                   "cos/ramp:read,get,ack", "top/ramp:read,get,ack", f"{issued['inbox']}:read,get,ack",
-                  "rail:read,get", "briefs:read,get", "calls:read,get"]
+                  "rail:read,get", "briefs:read,get", "calls:read,get", "orders:read,get"]
     else:
         grants = [f"{channel}:read,get" for channel in READ_CHANNELS]
+        if name.startswith(("top:", "chief_of_staff:")):
+            grants.append("orders:read,get")
     try:
         board.malak("--config", config, "grant", issued["id"], *grants)
     except (board.RecipeError, OSError, ValueError):

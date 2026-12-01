@@ -58,7 +58,7 @@ def main():
     if args.action == "setup":
         planned={"top":str(config),"leads":{name:{"config":str(board_config(name).absolute()),"active":True} for name in args.names},"seats":{}}
         caller.authorise(config,board_name(config),"org setup",["malak","recipe","org",*sys.argv[1:]],owner=True,
-                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned),actions=[caller.child_action(config,"board start",parameters={"lead_seat":None,"lead_account":None}),*caller.reader_actions(config,planned)],create_board="top" if not config.exists() else None)
+                         confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned),actions=[caller.child_action(config,"board start",parameters={"lead_seat":None,"lead_account":None}),caller.child_action(config,"owner order seat","owner"),*caller.reader_actions(config,planned)],create_board="top" if not config.exists() else None)
         board.start_board(config)
         status = board.board_status(config)
         if recorded_lead_session(status):
@@ -90,6 +90,7 @@ def main():
             for name in org_state.readers(roster):
                 org_seats.issue(config, roster, name)
         out.details(f"Organisation ready on {board_name(config)}.")
+        board.malak("--config", config, "recipe", "__owner-order-seat")
         return
     if args.action == "trim":
         if args.names:

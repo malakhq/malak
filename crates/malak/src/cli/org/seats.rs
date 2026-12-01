@@ -47,6 +47,8 @@ pub(in crate::cli) struct Roster {
     #[serde(alias = "chief_of_staff")]
     pub top_lead: Option<Value>,
     pub candidate: Option<Value>,
+    #[serde(default)]
+    pub owner: Option<OwnerSeat>,
     pub seats: BTreeMap<String, Vec<Seat>>,
     pub rail_age_days: u64,
     pub lead_silent_minutes: u64,
@@ -60,6 +62,12 @@ pub(in crate::cli) struct Roster {
     pub active_limits: ActiveLimits,
     #[serde(default)]
     pub calls: super::calls::settings::Options,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(in crate::cli) struct OwnerSeat {
+    pub id: String,
+    pub seat: PathBuf,
 }
 
 impl Roster {
@@ -337,6 +345,10 @@ impl Reader {
         Self::open_with(config, true)
     }
 
+    pub fn open_metadata(config: Option<PathBuf>) -> Result<Self, Error> {
+        Self::open_with(config, false)
+    }
+
     fn open_with(config: Option<PathBuf>, reconcile: bool) -> Result<Self, Error> {
         let (home, _) = primary_home(config)?;
         // Validate the caller's session before consulting its roster.
@@ -516,7 +528,10 @@ fn primary_seat(
     match inherited {
         // Resolve the home board from this pinned identity, then validate and
         // attach there. An unrelated or absent default config is irrelevant.
-        Some(path) => HandoverFile::read(path),
+        Some(path) => {
+            super::orders::owner::refuse_path(config.as_deref(), &path)?;
+            HandoverFile::read(path)
+        }
         None => HandoverFile::read(crate::cli::caller_policy::identity_seat(config)?),
     }
 }
