@@ -59,7 +59,7 @@ impl SenderTrace {
 pub struct SenderPeer {
     /// The provenance that accompanies a stored message.
     pub trace: SenderTrace,
-    /// Process identities observed below the session process, including the peer.
+    /// Verified parent chain from the peer, including ancestors above its session.
     pub ancestry: Vec<ProcessIdentity>,
 }
 

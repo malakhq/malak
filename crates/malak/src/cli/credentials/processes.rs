@@ -86,6 +86,53 @@ fn ancestors(mut pid: u32) -> Option<BTreeSet<u32>> {
     None
 }
 
+fn launch_descendants(root: ProcessIdentity) -> Vec<Observation> {
+    let Ok(output) = Command::new("/bin/ps")
+        .args(["-ax", "-o", "pid=,ppid="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let mut children = BTreeMap::<u32, Vec<u32>>::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let mut fields = line.split_whitespace();
+        if let (Some(pid), Some(parent)) = (
+            fields.next().and_then(|word| word.parse().ok()),
+            fields.next().and_then(|word| word.parse().ok()),
+        ) {
+            children.entry(parent).or_default().push(pid);
+        }
+    }
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::from([root.pid]);
+    let mut result = Vec::new();
+    while let Some(parent) = pending.pop() {
+        if observe(parent.pid)
+            .is_none_or(|actual| actual.identity != parent || actual.uid != geteuid().as_raw())
+        {
+            continue;
+        }
+        for pid in children.get(&parent.pid).into_iter().flatten() {
+            if !seen.insert(*pid) {
+                continue;
+            }
+            if let Some(child) = observe(*pid)
+                && child.parent == parent.pid
+                && child.uid == geteuid().as_raw()
+                && child.identity.start_time >= parent.start_time
+                && malak_transport_unix::process_identity(parent.pid) == Some(parent)
+            {
+                pending.push(child.identity);
+                result.push(child);
+            }
+        }
+    }
+    result
+}
+
 pub(super) fn plan(
     claim: &Value,
     evidence: Option<&Evidence>,
@@ -156,6 +203,15 @@ pub(super) fn plan(
             });
             let program = observe(pid).map_or_else(|| field.into(), |process| process.program);
             hints.insert(pid, (recorded, program, true));
+        }
+        if let Some((pid, start_time)) = anchor.zip(session["start_time"].as_u64()) {
+            let root = ProcessIdentity { pid, start_time };
+            for process in launch_descendants(root) {
+                hints.insert(
+                    process.identity.pid,
+                    (Some(process.identity.start_time), process.program, true),
+                );
+            }
         }
     }
     if hints.is_empty() {

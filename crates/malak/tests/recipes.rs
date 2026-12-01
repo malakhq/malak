@@ -29,6 +29,8 @@ mod calls;
 mod core_fixes;
 #[path = "fixtures/counted_lead.rs"]
 mod counted_lead;
+#[path = "recipes/launcher_child.rs"]
+mod launcher_child;
 #[path = "recipes/orders.rs"]
 mod orders;
 #[path = "recipes/org.rs"]

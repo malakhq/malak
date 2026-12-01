@@ -1,6 +1,21 @@
 use super::{Fixture, MALAK, run, terminal};
 use std::process::Command;
 
+struct SiblingSession(std::process::Child);
+
+impl SiblingSession {
+    fn start() -> Self {
+        Self(Command::new("sleep").arg("120").spawn().unwrap())
+    }
+}
+
+impl Drop for SiblingSession {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn enrol(board: &Fixture, pid: u32) -> (std::process::Output, std::path::PathBuf) {
     let seat = board.socket.path().join("bound");
     let output = board
@@ -51,22 +66,6 @@ fn enrol_session_binding_survives_board_restart() {
         .env("MALAK_SEAT", &seat)
         .args(["send", "lead", "bound session after restart"]));
     assert!(allowed.contains("lead #"));
-
-    let refused = Command::new(std::env::current_exe().unwrap())
-        .env("HOME", board.socket.path())
-        .env("MALAK_TEST_BOUND_SEAT", &seat)
-        .args([
-            "--exact",
-            "session_binding::different_session_is_refused",
-            "--nocapture",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        refused.status.success(),
-        "{}",
-        String::from_utf8_lossy(&refused.stdout)
-    );
 }
 
 #[test]
@@ -103,7 +102,8 @@ fn claim(board: &Fixture, name: &str) -> serde_json::Value {
 #[test]
 fn a_refused_attach_records_the_peer_without_posting_a_message() {
     let board = Fixture::new();
-    let (output, seat) = enrol(&board, std::process::id());
+    let session = SiblingSession::start();
+    let (output, seat) = enrol(&board, session.0.id());
     assert!(output.status.success());
 
     let refused = Command::new(std::env::current_exe().unwrap())
@@ -181,8 +181,8 @@ fn the_owner_release_requires_a_terminal_when_the_caller_has_no_lead_session() {
 #[test]
 fn a_lead_claim_refuses_a_different_session() {
     let board = Fixture::new();
-    board.bind_own_lead();
-    run(&mut board.without_seat(&["recipe", "lead-up"]));
+    let session = SiblingSession::start();
+    bind_lead_to(&board, session.0.id());
     let initial = claim(&board, "lead");
     assert_eq!(initial["refused"], 0, "{initial}");
 

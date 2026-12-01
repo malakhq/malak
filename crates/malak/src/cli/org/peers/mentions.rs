@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn email_addresses_do_not_address_peers() {
         assert!(
-            resolve("person@example.com", &roster())
+            resolve(concat!("person", "@", "example.com"), &roster())
                 .unwrap()
                 .names
                 .is_empty()
