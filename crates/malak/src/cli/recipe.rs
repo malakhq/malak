@@ -629,6 +629,7 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
         arguments,
         config.as_deref(),
         None,
+        None,
     )
     .map_err(io_error)
 }
@@ -647,7 +648,15 @@ fn observe_reminder(
 ) -> ExitCode {
     let mut input = Vec::new();
     if io::stdin().lock().read_to_end(&mut input).is_ok() && !quiet::nothing_to_say(&input) {
-        let _ = launch(name, description, script, arguments, config, Some(&input));
+        let _ = launch(
+            name,
+            description,
+            script,
+            arguments,
+            config,
+            Some(&input),
+            None,
+        );
     }
     ExitCode::SUCCESS
 }
@@ -679,15 +688,15 @@ pub(super) fn agents_installed(root: &Path) -> Result<bool, Error> {
     }
 }
 
-pub(super) fn agents_pending(root: &Path) -> Result<bool, Error> {
-    refresh_agent_integration(root, true)
+pub(super) fn agents_pending(root: &Path, executable: &Path) -> Result<bool, Error> {
+    refresh_agent_integration(root, executable, true)
 }
 
-pub(super) fn refresh_agents(root: &Path) -> Result<bool, Error> {
-    refresh_agent_integration(root, false)
+pub(super) fn refresh_agents(root: &Path, executable: &Path) -> Result<bool, Error> {
+    refresh_agent_integration(root, executable, false)
 }
 
-fn refresh_agent_integration(root: &Path, dry_run: bool) -> Result<bool, Error> {
+fn refresh_agent_integration(root: &Path, executable: &Path, dry_run: bool) -> Result<bool, Error> {
     if !agents_installed(root)? {
         return Ok(false);
     }
@@ -699,14 +708,24 @@ fn refresh_agent_integration(root: &Path, dry_run: bool) -> Result<bool, Error> 
     } else {
         REFRESHED_HOOKS
     };
-    match launch(name, description, script, &args, None, None).map_err(io_error)? {
+    match launch(
+        name,
+        description,
+        script,
+        &args,
+        None,
+        None,
+        Some(executable),
+    )
+    .map_err(io_error)?
+    {
         status if status == ExitCode::SUCCESS => Ok(false),
         status if status == ExitCode::from(expected) => Ok(true),
         _ => Err(Error::unavailable("the Malak agents recipe failed")),
     }
 }
 
-pub(super) fn notify_upgrade(root: &Path, notice: &str) -> Result<(), Error> {
+pub(super) fn notify_upgrade(root: &Path, executable: &Path, notice: &str) -> Result<(), Error> {
     if !agents_installed(root)? {
         return Ok(());
     }
@@ -716,7 +735,17 @@ pub(super) fn notify_upgrade(root: &Path, notice: &str) -> Result<(), Error> {
         "--notify-open".into(),
         format!("--upgrade-notice={notice}").into(),
     ];
-    if launch(name, description, script, &args, None, None).map_err(io_error)? != ExitCode::SUCCESS
+    if launch(
+        name,
+        description,
+        script,
+        &args,
+        None,
+        None,
+        Some(executable),
+    )
+    .map_err(io_error)?
+        != ExitCode::SUCCESS
     {
         return Err(Error::unavailable("the Malak agents recipe failed"));
     }
@@ -724,13 +753,23 @@ pub(super) fn notify_upgrade(root: &Path, notice: &str) -> Result<(), Error> {
 }
 
 /// Ask open Codex threads to reread their hooks after an upgrade changed them.
-pub(super) fn reload_codex_hooks(root: &Path) -> Result<(), Error> {
+pub(super) fn reload_codex_hooks(root: &Path, executable: &Path) -> Result<(), Error> {
     if !agents_installed(root)? {
         return Ok(());
     }
     let (name, description, script) = &AGENTS;
     let args = ["--yes".into(), "--upgrade-reload".into()];
-    if launch(name, description, script, &args, None, None).map_err(io_error)? != ExitCode::SUCCESS
+    if launch(
+        name,
+        description,
+        script,
+        &args,
+        None,
+        None,
+        Some(executable),
+    )
+    .map_err(io_error)?
+        != ExitCode::SUCCESS
     {
         return Err(Error::unavailable("the Malak agents recipe failed"));
     }
@@ -746,7 +785,7 @@ pub(super) fn remove_agents(home: &Path, dry_run: bool) -> Result<(), Error> {
     if dry_run {
         args.push("--dry-run".into());
     }
-    let status = launch(name, description, script, &args, None, None).map_err(io_error)?;
+    let status = launch(name, description, script, &args, None, None, None).map_err(io_error)?;
     if status != ExitCode::SUCCESS {
         return Err(Error::unavailable(
             "could not remove the Malak agent integration",
@@ -798,6 +837,7 @@ fn launch(
     // A hook payload already read from standard input. The recipe gets it as its input
     // and its error output is dropped.
     hook_input: Option<&[u8]>,
+    executable: Option<&Path>,
 ) -> io::Result<ExitCode> {
     struct PermitCleanup(Option<PathBuf>);
     impl Drop for PermitCleanup {
@@ -817,7 +857,10 @@ fn launch(
         extracted.set_permissions(Permissions::from_mode(0o700))?;
     }
 
-    let executable = env::current_exe()?.canonicalize()?;
+    let executable = match executable {
+        Some(path) => path.to_owned(),
+        None => env::current_exe()?.canonicalize()?,
+    };
     let bin = executable.parent().unwrap_or_else(|| Path::new("/"));
     let search_path = env::var_os("PATH").unwrap_or_default();
     let search_path =

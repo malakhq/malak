@@ -130,10 +130,15 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
             .show(true)?;
         return Ok(ExitCode::SUCCESS);
     }
+    // Keep the installed path before Cargo replaces this process's executable.
+    // On Linux current_exe() then names the unlinked inode with " (deleted)".
+    let exe = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(config::io_error)?;
     let refresh_agents = if installing {
         recipe::agents_installed(&root)?
     } else {
-        agents_need_attention(&root)
+        agents_need_attention(&root, &exe)
     };
     if !installing
         && boards.running.is_empty()
@@ -199,9 +204,6 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
             &proof.caller,
         )?)?;
     }
-    let exe = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
-        .map_err(config::io_error)?;
     let previous = board_version::build_at(&exe).map_err(config::io_error)?;
     if !installing {
         return finish_pending(
@@ -230,7 +232,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         if !options.rekey {
             boards.running.retain(|board| board.outdated);
         }
-        let refresh = refresh_agents && agents_need_attention(&root);
+        let refresh = refresh_agents && agents_need_attention(&root, &exe);
         return finish_pending(
             &exe,
             &installed,
@@ -341,10 +343,10 @@ fn up_to_date() -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn agents_need_attention(root: &Path) -> bool {
+fn agents_need_attention(root: &Path, executable: &Path) -> bool {
     // A failed inspection still needs reporting during completion. Other
     // boards can finish even if the agent integration needs manual repair.
-    recipe::agents_pending(root).unwrap_or(true)
+    recipe::agents_pending(root, executable).unwrap_or(true)
 }
 
 fn finish_pending(
@@ -670,7 +672,7 @@ fn complete_inner(
                 }))
             })
         } else {
-            board_list::directory().and_then(|root| recipe::refresh_agents(&root))
+            board_list::directory().and_then(|root| recipe::refresh_agents(&root, exe))
         };
         match result {
             Ok(changed) => hooks_changed = changed,
@@ -685,7 +687,7 @@ fn complete_inner(
     }
     if hooks_changed
         && let Err(error) =
-            board_list::directory().and_then(|root| recipe::reload_codex_hooks(&root))
+            board_list::directory().and_then(|root| recipe::reload_codex_hooks(&root, exe))
     {
         failed = true;
         output::details(
@@ -723,9 +725,9 @@ fn complete_inner(
         }
     }
     if let Completion::Upgrade(previous) = completion {
-        failed |= publish_notices(&mut restarted, previous.as_ref(), build)?;
+        failed |= publish_notices(exe, &mut restarted, previous.as_ref(), build)?;
     } else if !guest_summaries.is_empty() && matches!(completion, Completion::Pending) {
-        failed |= publish_notices(&mut restarted, None, build)?;
+        failed |= publish_notices(exe, &mut restarted, None, build)?;
     }
     super::org::orders::owner::upgrade(None)?;
     report_order_access(super::org::orders::upgrade::apply(None, caller)?)?;
@@ -754,6 +756,7 @@ fn report_order_access(changes: super::org::orders::upgrade::AccessChanges) -> R
 }
 
 fn publish_notices(
+    exe: &Path,
     boards: &mut [Restarted<'_>],
     previous: Option<&notice::Previous>,
     installed: &str,
@@ -798,7 +801,7 @@ fn publish_notices(
     if old != Some(installed) {
         let notice = notice::message(old, installed, notice::CHANGELOG, entry);
         if let Err(error) =
-            board_list::directory().and_then(|root| recipe::notify_upgrade(&root, &notice))
+            board_list::directory().and_then(|root| recipe::notify_upgrade(&root, exe, &notice))
         {
             failed = true;
             output::details(

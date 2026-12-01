@@ -671,6 +671,66 @@ fn an_upgrade_keeps_matching_hooks_and_skips_the_codex_trust_prompt() {
 }
 
 #[test]
+fn an_identical_local_install_keeps_matching_agent_integration() {
+    let fixture = upgrade_fixture();
+    cargo(&fixture, INSTALL);
+    let source = checkout(&fixture.home, VERSION);
+    let home = fixture.home.path();
+    fs::create_dir(home.join(".codex")).unwrap();
+    run(&mut command(&fixture, &["recipe", "agents", "--yes"]));
+    let paths = [
+        home.join(".malak/agents.json"),
+        home.join(".codex/hooks.json"),
+        home.join(".codex/skills/malak/SKILL.md"),
+    ];
+    let snapshot = || {
+        paths
+            .iter()
+            .map(|path| {
+                (
+                    fs::read(path).unwrap(),
+                    fs::metadata(path).unwrap().modified().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot();
+
+    let output = run(command(&fixture, &["upgrade", "--path"]).arg(source));
+
+    assert!(output.contains("already up to date"), "{output}");
+    assert_eq!(snapshot(), before);
+}
+
+#[test]
+fn an_identical_local_install_finishes_pending_agent_setup() {
+    let fixture = upgrade_fixture();
+    cargo(&fixture, INSTALL);
+    let source = checkout(&fixture.home, VERSION);
+    let home = fixture.home.path();
+    fs::create_dir(home.join(".codex")).unwrap();
+    run(&mut command(&fixture, &["recipe", "agents", "--yes"]));
+    let manifest = home.join(".malak/agents.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    state["complete"] = Value::from(false);
+    fs::write(&manifest, state.to_string()).unwrap();
+    let hooks = home.join(".codex/hooks.json");
+    fs::remove_file(&hooks).unwrap();
+
+    let output = run(command(&fixture, &["upgrade", "--path"]).arg(source));
+
+    assert!(output.contains("Finishing pending work"), "{output}");
+    assert!(output.contains(HOOK_REVIEW), "{output}");
+    assert!(
+        !output.contains("Could not ask open Codex threads to reload their hooks.\n"),
+        "{output}"
+    );
+    assert!(hooks.is_file());
+    let state: Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+    assert_eq!(state["complete"], true);
+}
+
+#[test]
 fn an_installed_release_finishes_pending_agent_setup_without_cargo() {
     let fixture = upgrade_fixture();
     let home = fixture.home.path();
