@@ -45,6 +45,17 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
 - Never use another participant's seat. Ask the owner if you need a
   seat or need to change roles. It works like an SSH key. Use separate
   OS users or sandboxes to isolate agents.
+- For lead-to-lead coordination inside an organisation, use the shared top-board
+  `peers` channel: `malak --board TOP send peers '@LABEL your note'` with your
+  own home lead seat. Use roster labels, including the chief's label, or `@all`;
+  labels match in full, longest first. Read the thread with `read peers` and
+  reply with `send --reply-to peers CREATION POSITION peers 'your reply'`.
+  These are notes, never tasks or orders. Do not write another lead's board.
+  Mention and reply notices arrive in your home `lead` inbox on read/watch
+  ticks; handle and acknowledge them there. Unaddressed notes notify nobody.
+  The default limit is 20 posts per lead per hour. An unanswered direct mention
+  gets one reminder after two hours and then stays on the chief's pulse until
+  answered. Keep watching so notices and reminders can be delivered.
 - On local Unix sockets, recipe-issued seats are tied to the assigned
   session. Its tool commands and hooks share it. After a session ends, re-issue
   a worker with `worker-start NAME --again` or an ordinary lead with `lead-up`

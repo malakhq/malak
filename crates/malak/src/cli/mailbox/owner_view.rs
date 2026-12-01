@@ -432,6 +432,9 @@ fn items(
                     });
                 }
             }
+            if !view.digest {
+                items.extend(peer_replies(snapshots, scope));
+            }
         }
         Tab::Pulse => {
             for (_, board) in selected {
@@ -511,6 +514,35 @@ fn items(
     }
     annotate(&mut items, snapshots, identities);
     items
+}
+
+fn peer_replies(snapshots: &[(PathBuf, Snapshot)], scope: Option<&PathBuf>) -> Vec<Item> {
+    snapshots
+        .iter()
+        .filter(|(path, _)| scope.is_none_or(|scope| scope == path))
+        .flat_map(|(_, board)| {
+            board.peer_replies.iter().rev().map(|pointer| {
+                let link = &pointer["link"];
+                let first = board
+                    .facts
+                    .iter()
+                    .find(|record| data::address(&board.id, record) == *link)
+                    .map(typed::text)
+                    .and_then(|text| text.lines().next().map(str::to_owned))
+                    .unwrap_or_else(|| "Open reply".into());
+                Item {
+                    text: format!(
+                        "Peer reply from {} · {} peers #{}\n{first}",
+                        pointer["sender"].as_str().unwrap_or("lead"),
+                        board.label,
+                        link[3],
+                    ),
+                    link: Some(link.clone()),
+                    colour: String::new(),
+                }
+            })
+        })
+        .collect()
 }
 
 fn annotate(items: &mut [Item], snapshots: &[(PathBuf, Snapshot)], identities: &identity::Index) {
@@ -941,6 +973,9 @@ fn plain_feed(
             .filter(|call| call["delivery"] != "digest")
         {
             text.push_str(&calls::render(call));
+        }
+        for reply in peer_replies(&snapshots, None) {
+            text.push_str(&format!("{}\nLink {}\n", reply.text, reply.link.unwrap()));
         }
         if text != previous {
             for line in text.lines() {

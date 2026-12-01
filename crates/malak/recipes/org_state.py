@@ -150,6 +150,16 @@ def readers(roster):
     return result
 
 
+def check_peer_label(roster, name, role):
+    if name == "all":
+        raise board.RecipeError("peer label 'all' is reserved for @all")
+    chief = roster.get("top_lead", roster.get("chief_of_staff"))
+    if role == "lead" and chief and chief["name"] == name:
+        raise board.RecipeError(f"peer label {name!r} collides: lead {name!r} and chief of staff {chief['name']!r}")
+    if role == "top" and roster.get("leads", {}).get(name, {}).get("active"):
+        raise board.RecipeError(f"peer label {name!r} collides: chief of staff {name!r} and lead {name!r}")
+
+
 def limits(roster):
     values = {"top_lead": 1, "lead": 10, "sub": 20, "sub_scope": "lead_board"}
     values.update(roster.get("active_limits", {}))

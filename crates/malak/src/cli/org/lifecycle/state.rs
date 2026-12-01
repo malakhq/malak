@@ -88,7 +88,7 @@ impl State {
     }
 
     pub(in crate::cli) fn save(&self) -> Result<(), Error> {
-        write(&self.folder, FILE, STAGED, &self.links)
+        super::super::state::write(&self.folder, FILE, STAGED, &self.links)
     }
 
     pub(super) fn folder(&self) -> &Directory {
@@ -98,23 +98,6 @@ impl State {
     pub(super) fn fresh(&self) -> bool {
         self.fresh
     }
-}
-
-pub(super) fn write(
-    folder: &Directory,
-    name: &str,
-    temporary: &str,
-    value: &impl serde::Serialize,
-) -> Result<(), Error> {
-    let mut staged = folder
-        .open_file(temporary, OFlag::O_WRONLY | OFlag::O_CREAT)
-        .map_err(io_error)?;
-    check_user_permissions(&staged, geteuid().as_raw(), true).map_err(io_error)?;
-    staged.set_len(0).map_err(io_error)?;
-    serde_json::to_writer(&mut staged, value).map_err(|error| io_error(error.into()))?;
-    malak_fs::sync(&staged).map_err(io_error)?;
-    folder.rename(temporary, name).map_err(io_error)?;
-    folder.sync().map_err(io_error)
 }
 
 fn key(event: &str, link: &Value) -> Value {

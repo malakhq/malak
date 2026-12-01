@@ -37,6 +37,26 @@ pub(super) fn organisation() -> (Fixture, Fixture, Fixture) {
     (top, a, b)
 }
 
+#[test]
+fn the_top_board_has_a_peers_channel() {
+    let (top, _, _) = organisation();
+    assert!(
+        top.status()["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|channel| channel["name"] == "peers")
+    );
+}
+
+#[test]
+fn a_leads_top_seat_can_read_peers() {
+    let (top, home, _) = organisation();
+    let mut command = top.owner(&["read", "peers"]);
+    home.recipe_environment(&mut command);
+    assert!(run(command).contains("No messages"));
+}
+
 fn top_notice() -> (Fixture, Fixture, Value) {
     let (top, home, _) = organisation();
     let roster: Value =

@@ -6,11 +6,13 @@ pub(in crate::cli) mod calls;
 pub(in crate::cli) mod inbox;
 pub(in crate::cli) mod lifecycle;
 pub(in crate::cli) mod orders;
+pub(in crate::cli) mod peers;
 pub(in crate::cli) mod pulse;
 pub(in crate::cli) mod rail;
 pub(in crate::cli) mod ramp;
 pub(in crate::cli) mod records;
 pub(in crate::cli) mod seats;
+mod state;
 pub(in crate::cli) mod switch;
 pub(in crate::cli) mod typed;
 

@@ -56,6 +56,9 @@ def main():
         config = Path(_board_query("recipe", "__board-config", "top", "--plan")) if args.action == "setup" else board_config("top")
     config = Path(config).absolute()
     if args.action == "setup":
+        for name in args.names:
+            org_state.check_peer_label({}, name, "lead")
+    if args.action == "setup":
         planned={"top":str(config),"leads":{name:{"config":str(board_config(name).absolute()),"active":True} for name in args.names},"seats":{}}
         caller.authorise(config,board_name(config),"org setup",["malak","recipe","org",*sys.argv[1:]],owner=True,
                          confirmation=board_name(config),prompt=f"Type {board_name(config)} to org setup: ",plan=caller.reader_plan(config,planned),actions=[caller.child_action(config,"board start",parameters={"lead_seat":None,"lead_account":None}),caller.child_action(config,"owner order seat","owner"),*caller.reader_actions(config,planned)],create_board="top" if not config.exists() else None)
@@ -69,7 +72,7 @@ def main():
                 "the owner-approved COS add/switch workflow"
             )
         # Starting the board leaves its lead credential unclaimed with the owner.
-        for channel in ("rail", "briefs", "calls", "top/leads", "cos/ramp", "top/ramp"):
+        for channel in ("rail", "briefs", "calls", "top/leads", "cos/ramp", "top/ramp", "peers"):
             board.malak("--config", config, "channel", "create", channel)
         with org_state.locked(config) as existing:
             if existing is not None:
@@ -113,9 +116,11 @@ def main():
             actions = [caller.child_action(org_state.config_for(seat),"revoke",seat["id"]) for role,seats in roster["seats"].items() for seat in seats if role == f"lead:{name}" or removed and org_state.identity(seat) == org_state.identity(removed)]
             caller.authorise(config,name,"org remove-lead",["malak","recipe","org",*sys.argv[1:]],owner=True,confirmation=name,prompt=f"Type {name} to remove-lead: ",plan=[],actions=actions)
         if args.action == "add-lead":
+            org_state.check_peer_label(roster, name, "lead")
             planned={**roster,"leads":{**roster["leads"],name:{"config":str(board_config(name).absolute()),"active":True}}}
             caller.authorise(config,name,"org add-lead",["malak","recipe","org",*sys.argv[1:]],owner=True,
                              confirmation=name,prompt=f"Type {name} to add-lead: ",plan=caller.reader_plan(config,planned),actions=caller.reader_actions(config,planned))
+            board.malak("--config", config, "channel", "create", "peers")
             entry = lead_entry(name)
             if entry["board_id"] == roster["top_board_id"]:
                 raise board.RecipeError("the top board cannot also be a lead board")
@@ -148,7 +153,8 @@ def main():
                 raise board.RecipeError(f"{name!r} is not an active reader on the roster")
             plan=[role for role in caller.reader_plan(config,roster) if role["role"] in matching]
             caller.authorise(config,name,"org reseat",["malak","recipe","org",*sys.argv[1:]],owner=True,
-                             confirmation=name,prompt=f"Type {name} to reseat: ",plan=plan,actions=caller.reader_actions(config,roster,matching,channels=False))
+                             confirmation=name,prompt=f"Type {name} to reseat: ",plan=plan,actions=[*caller.reader_actions(config,roster,matching,channels=False),caller.child_action(config,"channel create","peers")])
+            board.malak("--config", config, "channel", "create", "peers")
             for key in matching:
                 org_seats.issue(config, roster, key)
         org_state.save(config, roster)

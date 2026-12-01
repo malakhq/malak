@@ -317,6 +317,7 @@ pub(super) fn metadata(caller: &Caller, target: &Path) -> Result<Option<Metadata
                 "briefs",
                 "calls",
                 "top/leads",
+                "peers",
                 "top/ramp",
                 "cos/ramp",
             ]
@@ -799,6 +800,7 @@ fn expected(mode: &str, id: &ParticipantId) -> Result<Grant, Error> {
             "lead:send".into(),
             "questions:send".into(),
             "top/leads:send,read,get,ack".into(),
+            "peers:send,read,get".into(),
             "cos/ramp:read,get,ack".into(),
             "top/ramp:read,get,ack".into(),
             format!("{}:read,get,ack", id.inbox()),

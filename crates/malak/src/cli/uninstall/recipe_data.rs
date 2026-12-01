@@ -106,7 +106,9 @@ impl Folder {
                 | "rail-sync.tmp",
             ) => Some(Kind::PrivateFile),
             (Self::Organisation, name)
-                if organisation_seat(name) || HandoverTarget::manages_temporary(name) =>
+                if organisation_seat(name)
+                    || HandoverTarget::manages_temporary(name)
+                    || crate::cli::org::peers::manages_file(name) =>
             {
                 Some(Kind::PrivateFile)
             }

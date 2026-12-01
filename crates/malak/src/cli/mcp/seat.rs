@@ -174,6 +174,9 @@ impl Seat {
     /// One read of the inbox: the messages not yet returned by this process,
     /// the notes and answers that count as new, and how many repeats it left out.
     fn read_new(&self, args: &InboxArgs, wait: u64) -> Result<(String, Value, usize), Error> {
+        if self.lead {
+            let _ = crate::cli::org::peers::on_command(self.config.clone());
+        }
         let mut returned = self
             .returned
             .lock()

@@ -110,6 +110,7 @@ def switch(config, name, expected, new_seat=None):
         with org_state.locked(config) as roster:
             if roster is None:
                 raise board.RecipeError("run org setup on the top board first")
+            org_state.check_peer_label(roster, name, "top")
             state = load(config)
             replacement = (roster.get("candidate") or {}).get("retirement")
             if state and replacement and replacement.get("candidate") == state["candidate"]["name"] and replacement.get("step") == state["step"] and state["candidate"]["name"] != name:

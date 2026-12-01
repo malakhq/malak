@@ -30,7 +30,7 @@ def reader_actions(top, roster, roles=None, channels=True):
     targets = [Path(top), *(org_state.config_for(lead) for lead in roster["leads"].values() if lead["active"])]
     if channels:
         for target in dict.fromkeys(targets):
-            for channel in (("rail", "briefs", "calls", "top/leads", "cos/ramp", "top/ramp") if target == Path(top) else ("rail", "briefs", "calls")):
+            for channel in (("rail", "briefs", "calls", "top/leads", "cos/ramp", "top/ramp", "peers") if target == Path(top) else ("rail", "briefs", "calls")):
                 actions.append(child_action(target, "channel create", channel))
     for role, seats in roster.get("seats", {}).items():
         if roles is None or role in roles:

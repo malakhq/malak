@@ -1371,9 +1371,10 @@ chief of staff uses the owner-approved COS add/switch workflow.
 
 Each lead gets read/get-only seats on the other lead boards' `rail`, `briefs`,
 `calls`, `questions`, `lead`, `relay/*` and `to/*`. These seats cannot send or
-acknowledge. Its separate top-board seat can send to `lead`, `questions` and
-`top/leads`; messages on `top/leads` and `cos/ramp` reach the other leads' watchers and turn
-end reminders. Handle and acknowledge them from the home board's `lead` inbox.
+acknowledge. Its separate top-board seat can send to `lead`, `questions`,
+`top/leads` and `peers`. Messages on `top/leads` and `cos/ramp` reach the other
+leads' watchers and turn-end reminders. Handle and acknowledge them from the
+home board's `lead` inbox.
 
 ```sh
 malak --board top recipe org add-lead research
@@ -1437,6 +1438,79 @@ Each lead board keeps only published source links in its owner-only
 never recreates a trimmed lifecycle event. If that file is missing after a trim
 or cannot be read, publication pauses and prints a notice; the owner must restore
 its publication history. Pending facts remain on the board.
+
+## Peer notes between leads
+
+The organisation's top board has one shared `peers` channel. Every active
+lead and the chief of staff can read it; subs and workers have no access.
+Use your home lead seat with the top board selected:
+
+```sh
+malak --board top send peers '@build Can you check the shared contract?'
+malak --board top read peers
+malak --board top send --reply-to peers CREATION POSITION peers 'Checked.'
+```
+
+An unseated owner uses an interactive terminal and confirms the top board's
+name. Owner notes use a separate identity from the chief. An agent cannot
+select the owner's seat to post.
+
+Peer posts are notes. A mention uses the lead's label in the owner-written
+roster, such as `@build`. Labels
+are unique across leads and the chief; `all` is reserved. Unknown mentions
+are refused before posting. `@all` addresses every lead and the chief. A
+reply notifies the author of its parent note. Repeated mentions, and a
+mention combined with a reply to the same person, produce one notice.
+An unaddressed note produces none.
+
+Labels are matched in full, longest first, followed by the end of the note,
+whitespace or punctuation:
+`@my.board` and `@design team` work when those exact labels are on the roster.
+Notices show which label matched.
+
+Each recipient's own home read, hook poll or watcher tick fetches new peer
+notes with its top-board seat and puts pointer notices in its local `lead`
+inbox. No lead writes another lead's board. Notices contain the sender label
+and participant ID, matched recipient label, top board, peer position and first
+line. An oversized first line is shortened at a character boundary and ends in
+an ellipsis.
+The full note stays on `peers`; reply links and traces point back to it.
+Read and acknowledge notices normally with `malak read --ack lead`.
+Delivery waits while the recipient is not polling.
+
+Peer catch-up uses the existing `board.rail_sync.catchup_batch` budget and
+durable cursors. Pulse says `peers catching up` while its projection is behind;
+reminders wait until the recipient has checked the backlog for replies.
+The shared rate ledger uses the same budget. If it is behind, a new lead post
+is refused with `peers catching up; retry` and a hint to retry now to continue.
+Known accepted-ID retries keep their slot while catch-up continues. Owner
+posts bypass this ledger gate.
+Upgrade creates the channel and adds peer access to verified top-board seats
+and the owner identity. It lists unresolved roster roles and preserves their
+access. Owner-confirmed `org reseat LABEL` also creates the channel when needed
+and refreshes that lead's top-board grant.
+
+The top board's private `state/org/roster.json` accepts
+`peers_max_per_hour` (default 20) and `peers_nudge_after_ms` (default 7200000,
+two hours). The posting limit must be a positive integer; zero is invalid.
+The posting limit uses a rolling hour per lead and refusals give
+the next posting time; retries reuse their original slot. The owner's
+posts are exempt. A direct mention that has no reply from its recipient
+gets one reminder, then appears on the chief's pulse until that lead
+replies. Broadcasts receive no reminders. Peer history follows normal board
+retention.
+
+Replies to the owner's peer notes appear as qualified reply links in the
+owner mailbox. They do not notify the chief or change owner call counts.
+
+A local reminder's acknowledgement or trim does not hide its unanswered peer
+item: private bookkeeping keeps the accepted receipt address until a reply
+or retention removes the original peer note.
+
+Mention checks and the peer posting limit are enforced by Malak's client
+layer in this release. Leads are trusted participants: a client that sends
+raw wire requests remains subject to the board's ordinary participant call
+limits. It bypasses these peer conventions.
 
 ## Calls and decisions
 

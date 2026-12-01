@@ -1,4 +1,4 @@
-//! Open only the caller's lead Seat or its roster-issued read-only seats.
+//! Open only the caller's lead Seat or its own roster-issued seats.
 
 use crate::cli::{
     board_id, board_names,
@@ -62,6 +62,10 @@ pub(in crate::cli) struct Roster {
     pub active_limits: ActiveLimits,
     #[serde(default)]
     pub calls: super::calls::settings::Options,
+    #[serde(default = "super::peers::max_per_hour")]
+    pub peers_max_per_hour: usize,
+    #[serde(default = "super::peers::nudge_after_ms")]
+    pub peers_nudge_after_ms: u64,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -261,6 +265,11 @@ pub(in crate::cli) fn load(config: &Path) -> Result<Option<Roster>, Error> {
     }
     let mut roster: Roster =
         serde_json::from_value(value).map_err(|error| io_error(error.into()))?;
+    if roster.peers_max_per_hour == 0 {
+        return Err(Error::refused(
+            "invalid organisation configuration: peers_max_per_hour must be a positive integer",
+        ));
+    }
     let current = board_id::read(config)?;
     roster.top_source = config.to_owned();
     let top = roster.top_board_id.get_or_insert(current.clone());
@@ -521,19 +530,20 @@ impl Reader {
     }
 }
 
-fn primary_seat(
+pub(in crate::cli) fn primary_seat(
     config: Option<PathBuf>,
     inherited: Option<PathBuf>,
 ) -> Result<HandoverFile, Error> {
-    match inherited {
+    let path = match inherited {
         // Resolve the home board from this pinned identity, then validate and
         // attach there. An unrelated or absent default config is irrelevant.
-        Some(path) => {
-            super::orders::owner::refuse_path(config.as_deref(), &path)?;
-            HandoverFile::read(path)
-        }
-        None => HandoverFile::read(crate::cli::caller_policy::identity_seat(config)?),
-    }
+        Some(path) => path,
+        None => crate::cli::caller_policy::identity_seat(config.clone())?,
+    };
+    super::orders::owner::refuse_path(config.as_deref(), &path)?;
+    let seat = HandoverFile::read(path)?;
+    super::orders::owner::refuse_agent(config.as_deref(), &seat)?;
+    Ok(seat)
 }
 
 #[cfg(test)]
@@ -569,8 +579,8 @@ mod tests {
             &config,
             format!(
                 "[board]\nstate = {:?}\nsocket_folder = {:?}\n",
-                root.path(),
-                root.path()
+                root.path().join("state"),
+                root.path().join("sockets")
             ),
         )
         .unwrap();

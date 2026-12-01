@@ -7,7 +7,7 @@ use super::super::{
 use crate::cli::{
     board_group, board_names,
     config::{Config, io_error},
-    org::{calls::settings::Settings, rail, records, seats, typed},
+    org::{calls::settings::Settings, peers, rail, records, seats, typed},
     owner_commands, owner_for_board_quiet,
     participant::Session,
     reader_seats,
@@ -37,6 +37,7 @@ pub(super) struct Snapshot {
     pub older: bool,
     pub status: Value,
     pub facts: Arc<Vec<Value>>,
+    pub peer_replies: Arc<Vec<Value>>,
     pub roster: Option<seats::Roster>,
     pub settings: Settings,
     pub reader: Option<Arc<Reader>>,
@@ -57,6 +58,7 @@ impl Snapshot {
             older: false,
             status: Value::Null,
             facts: Arc::new(Vec::new()),
+            peer_replies: Arc::new(Vec::new()),
             roster: None,
             settings: Settings::default(),
             reader: None,
@@ -142,6 +144,7 @@ impl Cache {
         name: &str,
         name_unique: bool,
         status: &Value,
+        peer_replies: &[Value],
         session: &mut Session,
     ) -> Result<(), Error> {
         let channels = status["channels"]
@@ -181,6 +184,15 @@ impl Cache {
                     && position < known["head"].as_u64().unwrap_or(1)
             }) {
                 self.fetch(session, &channel, &creation, position)?;
+            }
+        }
+        for pointer in peer_replies {
+            let link = &pointer["link"];
+            if link[0] == id
+                && let (Some(channel), Some(creation), Some(position)) =
+                    (link[1].as_str(), link[2].as_str(), link[3].as_u64())
+            {
+                self.fetch(session, channel, creation, position)?;
             }
         }
         Ok(())
@@ -235,14 +247,21 @@ fn watch(
                 (current.name.clone(), current.name_unique)
             };
             let active = session.as_mut().unwrap();
-            cache.refresh(&id, &name, name_unique, &status, active)?;
             let roster = seats::find(path)?;
+            let peer_replies = match roster.as_ref().filter(|roster| roster.is_top(&id)) {
+                Some(roster) => peers::owner_replies(roster, &status)?,
+                None => Vec::new(),
+            };
+            cache.refresh(&id, &name, name_unique, &status, &peer_replies, active)?;
             let options = Settings::resolve(roster.as_ref().map(|r| &r.calls), &settings.calls)?;
             let facts: Vec<_> = cache.0.values().cloned().collect();
             let mut current = snapshot.lock().unwrap();
             current.id = id;
             if current.facts.as_ref() != &facts {
                 current.facts = Arc::new(facts);
+            }
+            if current.peer_replies.as_ref() != &peer_replies {
+                current.peer_replies = Arc::new(peer_replies);
             }
             current.issue = None;
             current.failure = None;

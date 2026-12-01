@@ -21,6 +21,7 @@ def confirm(config,name,action,expected=None):
     roster=org_state.load(config)
     if roster is None:
         raise board.RecipeError("run org setup on the top board first")
+    org_state.check_peer_label(roster, name, "top")
     role=f"candidate:{name}" if action=="add" else f"top:{name}"
     targets=[str(org_state.config_for(lead)) for lead in roster["leads"].values() if lead["active"]]
     if action=="add": targets.insert(0,str(config))
@@ -59,6 +60,7 @@ def add(config, name, session, claim_self):
     with org_state.locked(config) as roster:
         if roster is None:
             raise board.RecipeError("run org setup on the top board first")
+        org_state.check_peer_label(roster, name, "top")
         if candidate_active(config, roster.get("candidate")):
             raise board.RecipeError("a candidate already exists; only one candidate may be seated at a time")
         from top_switch import load as pending_switch
