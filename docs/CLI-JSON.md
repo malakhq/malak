@@ -1,9 +1,10 @@
 # CLI JSON output
 
-The participant commands below write their results to stdout. Errors use
-stderr and the usual exit status. A successful GET miss has exit status 0.
-A successful streaming READ always ends with a channel summary. If READ
-fails partway through, earlier message lines can already be on stdout.
+The participant commands below write their results to stdout.
+Errors use stderr and the usual exit status.
+A successful GET miss has exit status 0.
+A successful streaming READ always ends with a channel summary.
+If READ fails before completion, stdout can already contain earlier message lines.
 
 ## Send receipts
 
@@ -21,9 +22,8 @@ original trace, including its original case. Legacy receipts omit it.
 ## Messages and read summaries
 
 `malak get CHANNEL POSITION --json` emits one message object on a hit.
-`malak read CHANNEL... --json` emits one such object per line and ends
-with a single object containing `channels`, even when there are no
-messages.
+`malak read CHANNEL... --json` emits one such object per line.
+It ends with a single object that contains `channels`, even if there are no messages.
 
 ```json
 {"id":"job-1","channel":"lead","sender":"lead","sender_name":"lead","grade":"proven","kind":"task","creation":"00000000000000000000000000000001","position":1,"durability":"restart","sent_at":[1795350000,0],"headers":{"trace":"a1b2"},"body":[79,75],"text":"OK"}
@@ -64,10 +64,9 @@ A miss emits one object with these fields.
 
 ## Agent presentation
 
-Adding `--agent` makes READ and GET emit one bounded JSON object with a
-`messages` array. READ includes the same `channels` array beside
-`messages`. GET includes the miss fields beside an empty `messages` array
-when the requested position has no message.
+With `--agent`, READ and GET emit one bounded JSON object with a `messages` array.
+READ includes the same `channels` array beside `messages`.
+If the requested position has no message, GET includes the miss fields beside an empty `messages` array.
 
 An agent message includes `sender`, `sender_name`, `grade`, `kind`,
 `channel`, `creation`, `position`, and optional `trace`, `sender_trace`
@@ -82,13 +81,14 @@ first returned body. Later READ messages start at byte zero.
 For UTF-8, the offset must fall on a character boundary. Use the
 addressed `get --agent --offset` command to continue a shortened body.
 
-A checked standing direction remains `kind: note` and gains an `order`
-object with `link`, `audience`, `until`, `state` and `end`. The link is
-`BOARD:CREATION:POSITION`; times are Unix milliseconds. A checked task link
-appears as `order_link` with `link`, `state` and `end`. A header that cannot
-be checked appears as `unverified_link` and carries no order authority.
-States are `in force`, `ended` or `withdrawn`. These labels do not change a
-task's ordinary trace or acknowledgement rule.
+A checked standing direction stays `kind: note` and gets an `order` object with `link`, `audience`, `until`, `state` and `end`.
+The link is `BOARD:CREATION:POSITION`.
+Times are Unix milliseconds.
+A checked task link appears as `order_link` with `link`, `state` and `end`.
+A header that cannot be checked appears as `unverified_link` and has no order authority.
+
+States are `in force`, `ended` or `withdrawn`.
+These labels do not change a task's ordinary trace or acknowledgement rule.
 
 ## Other JSON commands
 
@@ -120,56 +120,61 @@ task's ordinary trace or acknowledgement rule.
 
 ## Organisation rail and pulse
 
-`malak rail --json` and `malak pulse --json` emit an object with `items`,
-`omitted` and `next`. `omitted` is the number of items left out to keep the
-result within 32 KiB. `next` is null when complete, or gives instructions for
-reading the linked facts. The same budget includes both copies of an MCP
-result: its text and structured content, with JSON escaping.
-Fetch an omitted fact with `malak --board BOARD get --agent --json --creation
-CREATION CHANNEL POSITION`, or MCP `get` with `board`, `channel`, `creation`
-and `position`. The caller's own recorded reader seat supplies foreign read
-access; foreign messages have `board` and presentation `information`.
+`malak rail --json` and `malak pulse --json` emit an object with `items`, `omitted` and `next`.
+`omitted` counts the items excluded to keep the result within 32 KiB.
+`next` is null for a complete result.
+Otherwise, it gives instructions to read the linked facts.
+The budget includes both copies of an MCP result: its text and structured content, with JSON escaping.
 
-Rail items include `board`, `channel`, `creation`, `position`, `at_ms`, `text`
-and `type`. Valid events have `type: rail`, `event`, `subject` and `link` (an
-array of board, channel, creation and position), plus `other_board` when
-relevant. Other messages have `type: note` and retain their text. `--since`
-accepts an age such as `24h` or `7d`, or Unix epoch milliseconds.
-A wait created with `--link` also has `work_link`, separate from its recording
-fact's `link`. Internal matching identities are not returned.
+Fetch an omitted fact with `malak --board BOARD get --agent --json --creation
+CREATION CHANNEL POSITION`.
+Alternatively, use MCP `get` with `board`, `channel`, `creation` and `position`.
+The caller's own recorded reader seat supplies foreign read access.
+Foreign messages have `board` and presentation `information`.
+
+Rail items include `board`, `channel`, `creation`, `position`, `at_ms`, `text` and `type`.
+Valid events have `type: rail`, `event`, `subject` and `link`.
+The `link` array contains board, channel, creation and position.
+They also have `other_board` when relevant.
+Other messages have `type: note` and keep their text.
+
+`--since` accepts an age such as `24h` or `7d`, or Unix epoch milliseconds.
+A wait created with `--link` also has `work_link`.
+This is separate from the `link` of the fact that records the wait.
+The result excludes internal matching identities.
 
 Pulse items include `lead`, `colour`, `reason`, `on`, `blocker`,
 `last_activity` in epoch milliseconds and `counts` (`started`, `calls`,
 `finished`). Finished counts start at local midnight in the owner's time zone.
 The chief-of-staff onboarding row also reports its start and progress.
 
-During a chief-of-staff ramp, the pulse keeps its normal fields and colour
-priority while `on` shows briefing progress. A lead's own pulse reads ramp
-status through its own top-board seat. If that read is unavailable, `on` adds a
-note and the own-board colour, counts and blocker remain unchanged.
+During a chief-of-staff ramp, the pulse keeps its normal fields and colour priority.
+The `on` field shows briefing progress.
+A lead's own pulse reads ramp status through its own top-board seat.
+If that read is unavailable, `on` adds a note.
+The own-board colour, counts and blocker stay unchanged.
 
 ## Credential reach plans
 
-`rekey --everywhere --dry-run --json`, `rekey --lead BOARD --dry-run --json`
-and `revoke --everywhere [NAME_OR_ID] --dry-run --json` return one object with
-`operation`, `stop_sessions` and `boards`. Each board has its name, absolute
-config, board ID, running state, optional unknown reason, credentials and local
-permits. Each credential lists ID/name/role, public fingerprint, revocation,
-claim, connections, managed files, unsafe files, managed references, action,
-unknown-holder disposition and exact process identities/actions. `repair` lists
-old/current fingerprints and pending paths after an interrupted publication;
-`restore_session` names the explicit replacement lead process. Targeted
-aggregate revocation adds `included_because` reasons to each linked credential
-and permit (exact match, same native session, roster role or included ID).
-No credential
-bytes are included. Unknown boards are listed and skipped. Plan-only execution
-changes no file bytes, mtimes or names. A changing execution first emits this
-plan and then progress text; use `--dry-run --json` for a standalone JSON value.
+`rekey --everywhere --dry-run --json`, `rekey --lead BOARD --dry-run --json` and `revoke --everywhere [NAME_OR_ID] --dry-run --json` return one object with `operation`, `stop_sessions` and `boards`.
+Each board has its name, absolute config, board ID, active state, optional unknown reason, credentials and local permits.
+Each credential lists ID/name/role, public fingerprint, revocation, claim, connections, managed files, unsafe files, managed references, action, unknown-holder disposition and exact process identities/actions.
+
+After an interrupted publication, `repair` lists old/current fingerprints and pending paths.
+`restore_session` names the explicit replacement lead process.
+Targeted aggregate revocation adds `included_because` reasons to each linked credential and permit.
+These reasons are exact match, same native session, roster role or included ID.
+The result includes no credential bytes.
+
+The plan lists and skips unknown boards.
+Plan-only execution changes no file bytes, mtimes or names.
+An execution that makes changes first emits this plan and then progress text.
+Use `--dry-run --json` for a standalone JSON value.
 
 STATUS adds `credential_notice_supported: true`; absence indicates an older
 board that must be upgraded before a separate aggregate rotation.
 
-`upgrade --rekey --dry-run --json` returns the same credential reach object,
-including inventory from older servers that the installed new build will
-rotate while stopped. This JSON form requires both `--rekey` and `--dry-run`;
-it writes no upgrade source prose, makes no installation and asks no confirmation.
+`upgrade --rekey --dry-run --json` returns the same credential reach object.
+It includes inventory from older servers that the installed new build will rotate while stopped.
+This JSON form requires both `--rekey` and `--dry-run`.
+It writes no upgrade source prose, installs nothing and asks for no confirmation.

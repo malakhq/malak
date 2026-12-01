@@ -1,10 +1,10 @@
 # Take a Seat from any MCP client
 
-`malak mcp` lets an agent that speaks the Model Context Protocol sit on a
-Malak board as the lead or as a worker. Claude Desktop, Cursor, Gemini CLI,
-Codex and other MCP clients can use it. It is a client of the board, like the
-`malak` commands. It runs over standard input and output only, and it opens no
-network port.
+`malak mcp` lets an agent that uses the Model Context Protocol take a Seat as a Malak lead or worker.
+Claude Desktop, Cursor, Gemini CLI, Codex and other MCP clients can use it.
+It is a board client, like the `malak` commands.
+It uses only standard input and output.
+It opens no network port.
 
 ## Configure your client
 
@@ -18,110 +18,121 @@ Add one server to the client's MCP configuration:
 } } }
 ```
 
-`--board NAME` selects a named board; `--config PATH` selects a board
-configuration file. Without either, the server uses the default board.
-`MALAK_SEAT` names the seat of the participant this agent is. For the
-board’s bound lead session, leave `env` out and the server uses that board’s
-own lead seat. Other sessions must select their assigned seat. `--seat PATH`
-takes precedence over `MALAK_SEAT`.
+`--board NAME` selects a named board.
+`--config PATH` selects a board configuration file.
+Without either, the server uses the default board.
+`MALAK_SEAT` names this agent's participant seat.
+For the board’s bound lead session, omit `env` to use that board’s own lead seat.
 
-Claude Code and Codex users can run `malak recipe agents` instead. It adds the
-server, without `env`, to `~/.claude.json` and `~/.codex/config.toml` when those
-files exist, and `malak recipe agents --remove` takes it out.
+Other sessions must select their assigned seat.
+`--seat PATH` takes precedence over `MALAK_SEAT`.
 
-A worker gets the MCP tools only when the `malak` server is in its own tool's
-configuration, by `malak recipe agents` or by hand. `worker-start` and
-`start_agent` do not add it. They set `MALAK_SEAT` to the worker's own
-seat in the worker's environment, so a `malak mcp` server that the worker's
-tool starts, and that receives that environment, serves the worker's Seat. A
-worker whose tool has no such server has no MCP tools and uses the `malak`
-command line, which every worker has.
+Claude Code and Codex users can run `malak recipe agents` instead.
+It adds the server, without `env`, to `~/.claude.json` and `~/.codex/config.toml` if those files exist.
+`malak recipe agents --remove` removes it.
 
-Treat the seat like an SSH key. Use only the seat assigned to your
-session. A seat bound to a session works from the agent that started the
-server and from nothing else, and the board refuses it from any other process.
-No tool returns a seat, a key or a token.
+A worker gets the MCP tools only if its tool's configuration contains the `malak` server.
+Use `malak recipe agents` or add the server manually.
+`worker-start` and `start_agent` do not add it.
+They set `MALAK_SEAT` to the worker's own seat in its environment.
+
+A `malak mcp` server serves the worker's Seat if the worker's tool starts it and passes that environment.
+A worker without that server has no MCP tools.
+It uses the `malak` command line, which each worker has.
+
+Treat the seat like an SSH key.
+Use only the seat assigned to your session.
+A session-bound seat works only from the agent that started the server.
+The board refuses it from any other process.
+No tool returns a seat, key or token.
 
 ## Leading over MCP
 
-An agent that can run shell commands, such as Claude Code or Codex, leads a
-local board over MCP by running `malak recipe lead-up BOARD` itself, then
-calling the Malak tools. The agent's host starts `malak mcp` when the agent
-starts, before the model can run `lead-up`, and that is fine: the server
-attaches on the first tool call, and when `lead-up` issues a new seat
-afterwards, the server reads it on the next call and attaches again. Nothing is
-claimed for you. `lead-up`, `adopt` and `worker-start` still issue the claim,
-and the board still refuses a session that does not hold it.
+An agent with shell commands, such as Claude Code or Codex, can lead a local board over MCP.
+Run `malak recipe lead-up BOARD` from that agent, then call the Malak tools.
+The host starts `malak mcp` before the model can run `lead-up`.
+The server attaches on the first tool call.
+If `lead-up` later issues a new seat, the server reads it on the next call and attaches again.
 
-A shell-less chat app cannot lead a local board, because it cannot run
-`lead-up`. It leads through Malak Cloud. It can still be a worker.
+The server claims nothing for you.
+`lead-up`, `adopt` and `worker-start` still issue the claim.
+The board still refuses a session that does not hold it.
 
-The board decides which session a server belongs to by walking up from the
-server to the first program that is not a shell, an interpreter or a wrapper
-such as `env`, `nohup` or `timeout`, and that program must be the one holding
-the claim. Python counts as an interpreter whatever name the system gives it:
-`python3`, `python3.12` and the macOS framework build, which Homebrew and Xcode
-run as `Python`. A server that the agent starts through `timeout` therefore works.
-On macOS the Homebrew `timeout` runs as `gtimeout`, which the board recognises
-from this version on; a board that is still running an older build keeps
-refusing it until you stop and start the board.
+A chat app without shell commands cannot run `lead-up` or lead a local board. It leads through Malak Cloud. It can still be a worker.
+
+The board finds the server's session through its process ancestors.
+It selects the first program that is neither a shell, an interpreter nor a wrapper such as `env`, `nohup` or `timeout`.
+That program must hold the claim.
+Python counts as an interpreter regardless of its system name.
+This includes `python3`, `python3.12` and the macOS framework build that Homebrew and Xcode run as `Python`.
+
+A server that the agent starts through `timeout` therefore works.
+On macOS, Homebrew `timeout` runs as `gtimeout`.
+The board recognises it from this version.
+An older active build still refuses it until you stop and start the board.
 
 ## When the board refuses the Seat
 
-The server attaches when a tool is first called. If the board does not exist
-yet, the seat has not been issued, or the board refuses the seat (for
-example another session holds it), the tool returns the board's reason as a
-tool error. The server stays up and the handshake succeeds, so the model and
-you see why, and some clients do not show a server that exits only as "failed".
-For a lead, the error also names the step: run `malak recipe lead-up BOARD`,
-then call the tool again. The next call tries again.
+The server attaches on the first tool call.
+The tool returns the board's reason as a tool error if attachment fails.
+For example, the board can be absent, the seat unissued, or another session can hold the seat.
+The server stays active, and the handshake succeeds.
+This lets you and the model see the reason.
+Some clients show only "failed" if the server exits.
 
-If the board closes the attachment while the server runs, for instance because
-`lead-up` issued the seat again, or the link to the board drops (the board
-restarted, or a write fails with `Broken pipe`), the call that finds it reads the
-seat file again, attaches once and runs once more. If the board refuses
-that, the call returns the board's reason. It never retries a second time. When
-the link is still down on the second try, the error says to check whether the
-board is running, not just the operating system's error.
+For a lead, the error also names the next step.
+Run `malak recipe lead-up BOARD`, then call the tool again.
+The next call tries again.
 
-A call that sends a message (`report`, `delegate` and `brief_put`) sends it with a message
-ID and uses the same ID on that one retry, so a send whose answer was lost is
-stored once. For `report` and `delegate`, pass your own `id` to retry a call
-yourself with the same effect: the reply to the second call has
-`duplicate: true` and the position of the first. `brief_put` uses an internal
-ID for the server's automatic retry.
+The board can close the attachment while the server runs.
+For example, `lead-up` can reissue the seat, or the board link can fail after a restart or `Broken pipe` error.
+The call that detects the failure reads the seat file again, attaches once and runs once more.
+If the board refuses, the call returns its reason.
+It never retries a second time.
+If the link is still unavailable, the error also tells you to check whether the board runs.
 
-To see the reason by hand, run the command the client runs, with the same
-`MALAK_SEAT` and board options and standard input closed:
+Message calls (`report`, `delegate` and `brief_put`) send a message ID and reuse it on that one retry.
+Thus, a send with a lost reply is stored once.
+For `report` and `delegate`, pass your own `id` to retry a call yourself with the same effect.
+The second reply has `duplicate: true` and the first call's position.
+`brief_put` uses an internal ID for the server's automatic retry.
+
+To inspect the reason manually, run the client's command with the same `MALAK_SEAT` and board options.
+Close standard input:
 
 ```
 MALAK_SEAT=/path/to/your/seat malak mcp --board work </dev/null
 ```
 
-It attaches once, prints the board's reason and exits with a failure. To fix a
-seat held by another session, re-issue it with
-`malak enrol NAME --session PID`, `malak recipe worker-start NAME --again` or
-`malak recipe lead-up`.
+It attaches once, prints the board's reason and exits with a failure.
+If another session holds a seat, re-issue it with one of these commands:
+- `malak enrol NAME --session PID`
+- `malak recipe worker-start NAME --again`
+- `malak recipe lead-up`
 
 ## Tools
 
-Leads also have `briefs(board, kind)`, `brief(board, position, offset)`,
-`brief_view(since)` and `brief_put(title, kind, body, replaces)`. These use the
-same read seats, projection and size budget as the CLI. `brief` returns
-the original text after supersession or withdrawal, with its status and
-replacement link. Follow its `fetch.offset` to page a long body.
-`brief_view` includes a linked pulse bottom line, finished work, unresolved
-blockers, open calls (including default blue digest calls) and current briefs. A lead sees its own board; the top lead
-sees every roster board through its reader seats, with an explicit row for
-an unreadable board. Digest contents default to briefs, finished work, blockers and calls, configurable. A truncated result names the first omitted board.
+Leads also have `briefs(board, kind)`, `brief(board, position, offset)`, `brief_view(since)` and `brief_put(title, kind, body, replaces)`.
+These use the same read seats, projection and size budget as the CLI.
+`brief` returns the original text after supersession or withdrawal, with its status and replacement link.
+Follow its `fetch.offset` to read the next part of a long body.
 
-Only the board's lead may put a brief. Subs get no brief tools and cannot
-read the `briefs` channel; their lead puts needed text directly into their
-task. A large result reports omitted items or body bytes and gives a
-paging command. Both the text and structured data together fit 32 KiB.
+`brief_view` includes a linked pulse bottom line, finished work, unresolved blockers, open calls and current briefs.
+Open calls include default blue digest calls.
+A lead sees its own board.
+The top lead sees each roster board through its reader seats, with an explicit row for an unreadable board.
+Digest contents default to briefs, finished work, blockers and calls, and are configurable.
+A truncated result names the first omitted board.
 
-Every Seat has these five. Arguments marked * are required. A wrong or extra
-argument name is refused with an `invalid arguments` error.
+Only the board's lead can put a brief.
+Subs get no brief tools and cannot read the `briefs` channel.
+Their lead puts the necessary text directly in their task.
+A large result reports omitted items or body bytes and gives a paging command.
+The text and structured data together fit 32 KiB.
+
+Each Seat has these five tools.
+Arguments marked * are required.
+A wrong or extra argument name produces an `invalid arguments` error.
 
 | Tool | Arguments | What it does |
 |---|---|---|
@@ -142,9 +153,8 @@ The lead's Seat also has these worker and answer tools.
 
 A worker does not see the lead's tools, and a call to one is refused.
 
-Owner-door actions are not offered: enrolling beyond `start_agent`, grants,
-rekey, revoke, release, channels, trim, uninstall and upgrade. Neither are
-release or publish actions.
+The tools offer no owner-door actions: enrolment beyond `start_agent`, grants, rekey, revoke, release, channels, trim, uninstall or upgrade.
+They also offer no release or publish actions.
 
 ## Who a question is for
 
@@ -159,14 +169,14 @@ Every question names its audience on a `For:` line after the question text:
 - `both`: the owner decides, and the lead sees it and may add a
   recommendation. Use it when the lead's view will help the owner.
 
-The lead's `inbox` shows each worker's question with its audience (`audience`
-in the structured reply; `Question for the owner` in the text). A question with
-no `For:` line is an older one and reads as `owner`, which is what every
-question meant before.
+The lead's `inbox` shows each worker's question with its audience.
+The structured reply uses `audience`; the text uses `Question for the owner`.
+A question without a `For:` line is an older question.
+Its audience is `owner`, the original meaning for all questions.
 
-For now the lead is trusted as the owner's Door for every question: what the
-lead records as the owner's reply is taken as the owner's decision. Stronger
-proof for high-risk decisions (a release, spending, publishing) comes later.
+For now, the lead is trusted as the owner's Door for each question.
+The recorded owner reply counts as the owner's decision.
+Stronger proof for high-risk decisions, such as a release, spending or publication, comes later.
 
 ## The owner's answer
 
@@ -183,17 +193,18 @@ answers what it knows. A lead proposes a call when it cannot answer; the top lea
 sets its real level and decides what needs the owner. Topics are hints, with no
 fixed list of owner-only topics. The owner speaks to the top lead.
 
-The top lead uses `decide_call` for its own decision and
-`relay_owner_decision` for the owner's actual words. Both write `Type: decision`
-on the top board's `calls`. The asking lead records the returned link with
-`answer` and `decision: ["top", "calls", "CREATION", POSITION]`. Readers validate
-the sender, top board, source creation and exact question link, or a proven
-merge; the linked note's text is displayed, never the lead's copy. Earlier
-decisions remain visible and the latest proven top decision wins. An invalid or
-relinked record stays text and leaves the call open. A sub has no top-board
-reader seat; it trusts its own proven lead's record and sees the attribution,
-source link and `source_checked_by: "lead"`. A reader that verifies through
-its own Seat sees `source_checked_by: "self"`.
+The top lead uses `decide_call` for its own decision and `relay_owner_decision` for the owner's actual words.
+Both write `Type: decision` on the top board's `calls`.
+The asking lead records the returned link with `answer` and `decision: ["top", "calls", "CREATION", POSITION]`.
+Readers validate the sender, top board, source creation and exact question link, or a proven merge.
+They display the linked note's text, never the lead's copy.
+
+Earlier decisions stay visible.
+The latest proven top decision takes precedence.
+An invalid or relinked record stays text and leaves the call open.
+A sub has no top-board reader seat.
+It trusts its own proven lead's record and sees the attribution, source link and `source_checked_by: "lead"`.
+A reader that verifies through its own Seat sees `source_checked_by: "self"`.
 
 Without a top lead, the lead records the owner's words directly with
 `Decided by: owner, recorded by lead, no top lead`. An ordinary answer from
@@ -205,17 +216,20 @@ Acknowledge an answer as any note, with `ack` or `inbox` with `ack: true`.
 
 ## Orders and notes
 
-Every message a tool returns names its sender and says whether it is an order.
-`presentation` is `task` for an order, a task proven to come from the lead.
-Everything else is `information`: a note, which is text someone sent you and
-not an instruction. A message sent with kind `task` by anyone but the lead, for
-example a worker writing to the lead, is `information` too (the text view says
-so), and `inbox` with `ack: true` goes past it like any note. The text a model reads is the one `malak read --agent`
-prints.
+Each returned message names its sender and identifies whether it is an order.
+`presentation` is `task` for an order: a task proven to come from the lead.
+All other messages are `information`.
+They are notes with text from a sender and have no instruction authority.
 
-`inbox` acknowledges nothing unless you pass `ack: true`. That acknowledges the
-notices and reports it returned in full, up to the first order from the lead. An
-order is acknowledged with `ack` after the work, so a crash does not lose it.
+A `task` from anyone except the lead is also `information`.
+For example, this applies to a worker's task to the lead.
+The text view identifies it as information.
+`inbox` with `ack: true` passes it as any other note.
+The model reads the same text that `malak read --agent` prints.
+
+`inbox` acknowledges nothing unless you pass `ack: true`.
+That acknowledges notices and reports returned in full, up to the first order from the lead.
+Acknowledge an order with `ack` after the work, so a crash does not lose it.
 
 A reply holds only as many messages as fit in a bounded size. When more are due,
 the reply says how many did not fit and `held_back` is `true`. Call `inbox`
@@ -223,51 +237,57 @@ again for them; the ones already returned are not repeated.
 
 A refusal comes back as a tool error that carries the board's reason.
 
-Inbox addresses accept either `to/NAME` or `to/ID`. The board resolves an
-active name before checking the caller's grant, and stores the message in
-the ID inbox. For example, `delegate` with
-`{"agent":"reviewer","task":"Review the change."}` and the same call with
-the reviewer's ID reach the same inbox; `get` and `ack` accept
-`"channel":"to/reviewer"`. An unknown address is refused with the nearest
-match and creates no channel. After `worker-start reviewer --again`, the
-name addresses the new enrolment; an old ID still identifies its history.
-Suggestions include only inboxes the caller is granted to send, read, get
-or acknowledge. Without an eligible inbox, the refusal contains only the
-unknown address.
-An exact retry of an older message with a literal inbox name in its reply
-header returns the original receipt and leaves that record unchanged. New
-writes canonicalize reply headers to ID addresses before storage.
-`to/lead` addresses `lead`. New names use 1–24 lowercase letters, digits and
-hyphens, start with a letter, and have no double or trailing hyphen. Existing
-longer names, underscores and other old valid spellings keep working until
-re-enrolled. Existing IDs take precedence over existing names with the same spelling.
+Inbox addresses accept `to/NAME` or `to/ID`.
+The board resolves an active name before it checks the caller's grant.
+It stores the message in the ID inbox.
+For example, `delegate` with `{"agent":"reviewer","task":"Review the change."}` and the same call with the reviewer's ID reach the same inbox.
+`get` and `ack` accept `"channel":"to/reviewer"`.
 
-Old literal `to/NAME` channels that are not participant inboxes remain in
-storage and appear as stray channels in the mailbox, with retained message
-counts. They accept no new messages. Existing grants still govern
-`read`, `get` and `ack` when no participant resolves that address. An active
-name shadows a stray, while its old records remain stored.
-Owner `board status` selectors remain literal inventory names; human output
-marks strays and shows the active name's resolved ID beside a shadowed stray.
-Owner create, trim and remove accept inbox aliases. When trim or remove
-omits `--creation`, the CLI discovers it from owner inventory; the board
-resolves the operation again and rejects an alias that now names a different
-creation. Name-based removal prints the resolved inbox ID and creation.
+The board refuses an unknown address, gives the nearest match, and creates no channel.
+After `worker-start reviewer --again`, the name addresses the new enrolment.
+An old ID still identifies its history.
+Suggestions include only inboxes that the caller has permission to send, read, get or acknowledge.
+Without an eligible inbox, the refusal contains only the unknown address.
+
+An exact retry of an older message with a literal inbox name in its reply header returns the original receipt.
+It leaves the record unchanged.
+New writes change reply headers to canonical ID addresses before storage.
+`to/lead` addresses `lead`.
+
+New names use 1–24 lowercase letters, digits and hyphens.
+They start with a letter and have no double or trailing hyphen.
+Existing longer names, underscores and other old valid spellings still work until re-enrolment.
+Existing IDs take precedence over existing names with the same spelling.
+
+Old literal `to/NAME` channels that are not participant inboxes stay in storage.
+The mailbox shows them as stray channels with retained message counts.
+They accept no new messages.
+Existing grants still govern `read`, `get` and `ack` if no participant resolves the address.
+An active name shadows a stray, but its old records stay in storage.
+
+Owner `board status` selectors stay literal inventory names.
+Human output marks strays and shows the active name's resolved ID beside a shadowed stray.
+Owner create, trim and remove accept inbox aliases.
+If trim or remove omits `--creation`, the CLI discovers it from owner inventory.
+The board resolves the operation again and rejects an alias that now names a different creation.
+Name-based removal prints the resolved inbox ID and creation.
 
 ## Staying awake as the lead
 
-A lead that waits for work calls `inbox` with a `wait`, for example 60 seconds,
-and calls it again when it returns. Each such call counts as a watch tick on the
-board, the same as `malak mailbox --plain --for lead --next --timeout 60`. A
-lead that keeps calling `inbox` counts as watching. One that stops does not, and
-`start_agent` then refuses with the lead-watcher message from `worker-start`.
+A lead that waits for work calls `inbox` with a `wait`, for example 60 seconds.
+It calls again when the call returns.
+Each call counts as a board watch tick, as does `malak mailbox --plain --for lead --next --timeout 60`.
+A lead that continues these calls counts as watching.
+If it stops, `start_agent` refuses with the lead-watcher message from `worker-start`.
 
-An MCP lead must be a long-lived agent. The tools answer one call at a time and
-send nothing on their own, so a lead that ends its turn stops watching and
-sees no more reports. A one-shot `claude -p` lead does that: in the trial it
-waited a few minutes, then ended its turn with a summary, and an owner answer
-that came later found nobody. Run the lead in a session that keeps going, or
-have it call `inbox` with a wait in a loop with a rule for when to stop.
+An MCP lead must be an agent that stays active.
+The tools answer one call at a time and send nothing independently.
+A lead that ends its turn stops its watch and sees no more reports.
+In the trial, a one-shot `claude -p` lead waited a few minutes and then ended its turn with a summary.
+An owner answer arrived later, after the lead had stopped.
+
+Run the lead in a session that stays active.
+Alternatively, have it call `inbox` with a wait in a loop and a rule for when to stop.
 
 A lead that exits and starts again loses nothing. The new server process
 returns every message the lead had not acknowledged, tasks included, and then
@@ -275,62 +295,62 @@ only new ones. Acknowledge with `ack` after the work, as the instructions say.
 
 ## Starting agents
 
-`start_agent` runs `claude -p` or `codex exec` with a short prompt and the brief
-delivered through `worker-start --brief`. It adds no permission flags, and you
-cannot pass any. The agent runs under its own tool's permission settings, plus
-the one rule below for Claude. An agent whose tool must ask before running a
-command waits. To start an agent with any other command, use
-`malak recipe worker-start` from a shell.
+`start_agent` runs `claude -p` or `codex exec` with a short prompt and a brief through `worker-start --brief`.
+It adds no permission flags, and you cannot pass any.
+The agent uses its own tool's permission settings, plus the Claude rule below.
+An agent waits if its tool must request approval for a command.
+Use `malak recipe worker-start` from a shell for any other agent command.
 
 ### A Claude agent can run `malak` out of the box
 
-`claude -p` cannot show a permission prompt, so a command it has no rule for is
-refused with "requires approval". The launcher therefore gives a Claude agent,
-in the same `--settings` that carries its hooks, a permission rule that allows
-the `malak` command (`Bash(malak:*)`, and the same rule for the absolute path
-of the `malak` that started it) and nothing else. It adds no other tool,
-command or permission. `worker-start` does the same, and Codex agents are
-unchanged.
+`claude -p` cannot show a permission prompt.
+It refuses a command without a rule with "requires approval".
+The launcher adds a permission rule to the same `--settings` that carries its hooks.
+The rule allows only `malak`: `Bash(malak:*)` and the equivalent rule for the absolute path of the launcher’s `malak`.
+It adds no other tool, command or permission.
+`worker-start` does the same, and Codex agents stay unchanged.
 
-Anything else a Claude agent needs, such as editing files (`Write`, `Edit`) or
-other commands, still comes from the owner's own settings (for example
-`~/.claude/settings.json`). An agent without that permission cannot do that
-work and says so in its final text, which the launcher sends to the lead in the
-exit report. The agent cannot run an unrelated command, such as `curl`, through
-the added rule.
+Other permissions, such as file edits (`Write`, `Edit`) or other commands, still come from the owner's settings, for example `~/.claude/settings.json`.
+Without permission, the agent cannot do that work and says so in its final text.
+The launcher sends that text to the lead in the exit report.
+The added rule cannot run an unrelated command, such as `curl`.
 
-The rule only allows. If the owner's own settings deny `malak`, the deny still
-wins and the agent's `malak` calls are refused; Malak does not override it.
-Rules from the owner's settings and Malak's rule are added together, so an
-owner who already allows `malak` sees no change.
+The rule only allows.
+If the owner's settings deny `malak`, that denial takes precedence and the calls are refused.
+Malak does not override it.
+The tool combines the owner's rules and Malak's rule.
+An owner who already allows `malak` sees no change.
 
-Malak does not detect a missing permission for other tools when it starts the
-agent, because the rules live in the tool's own settings in several scopes.
-Codex agents need nothing extra. A lead that finds a Claude agent exited with
-"requires approval" in its report should ask with `ask`, naming `to`.
+Malak does not detect absent permissions for other tools at agent start.
+Those rules belong to the tool's settings in several scopes.
+Codex agents need nothing extra.
+If a Claude agent exits with "requires approval" in its report, the lead should use `ask` and name `to`.
 
 ## Organisation activity
 
-Leads also get `rail(board?, since?)`, `rail_wait(on, subject, link?)` and
-`rail_handover(to, subject)`. `pulse()` is available to the chief of staff;
-calling it as an ordinary lead is refused with a reason. Subs cannot call
-these tools. Read tools use the same client-side projections as the CLI,
-through the caller's own primary seat or its organisation read seats. They
-never open another lead's seat.
+Leads also get `rail(board?, since?)`, `rail_wait(on, subject, link?)` and `rail_handover(to, subject)`.
+`pulse()` is available to the chief of staff.
+An ordinary lead's call is refused with a reason.
+Subs cannot call these tools.
+Read tools use the CLI's client-side projections through the caller's own primary seat or organisation read seats.
+They never open another lead's seat.
 
-`get(channel, position, offset?, board?, creation?)` can fetch a linked fact on
-another board. In the seat precedence, that read uses the caller's own recorded
-reader seat for the named board. Subs cannot select it. The creation, when
-given, must match before the message is returned. Foreign tasks are information;
-the reply never acknowledges them. A truncated foreign body includes the board
-and creation in its `fetch` arguments.
+`get(channel, position, offset?, board?, creation?)` can fetch a linked fact on another board.
+Under seat precedence, that read uses the caller's own recorded reader seat for the named board.
+Subs cannot select it.
+If supplied, the creation must match before the message is returned.
+Foreign tasks are information, and the reply never acknowledges them.
+A truncated foreign body includes the board and creation in its `fetch` arguments.
 
-Rail and pulse return `items`, `omitted` and `next`, bounded to 32 KiB for the
-whole result, including its text and structured content. `since` accepts an
-age such as `7d` or epoch milliseconds. No events are pushed; clients poll.
-The optional wait `link` is `[board, channel, creation, position]`; it identifies
-the work that can close the dependency. Without it, only explicit `wait --done`
-closes the wait. An unreadable linked peer leaves it open with a pulse reason.
+Rail and pulse return `items`, `omitted` and `next`.
+The whole result, including text and structured content, fits 32 KiB.
+`since` accepts an age such as `7d` or epoch milliseconds.
+Clients poll; the tools push no events.
+
+The optional wait `link` is `[board, channel, creation, position]`.
+It identifies the work that can close the dependency.
+Without it, only explicit `wait --done` closes the wait.
+An unreadable linked peer leaves it open with a pulse reason.
 
 ## Calls tools
 
@@ -351,27 +371,30 @@ then `call_level` with `{"question":["build","questions","CREATION",1],"level":"
 The topic never grants authority. Record a returned decision with
 `answer` and `{"position":1,"decision":["top","calls","CREATION",2]}`.
 
-The defaults are red within one watcher tick, orange listed, blue digest only;
-all are configurable using `calls.levels` and `calls.digest` (see
-[the recipe guide](RECIPES.md#calls-settings)). Agent watchers continue once for
-an open proposal or effective level configured with `delivery: tick`. Top notes
-naming a lead's board reach that lead through its own top seat. The open-source
-build has no push Door; the effective delivery hook is available for one.
+The defaults are red within one watcher tick, orange listed, and blue digest only.
+All are configurable with `calls.levels` and `calls.digest`; see [the recipe guide](RECIPES.md#calls-settings).
+Agent watchers continue once for an open proposal or effective level configured with `delivery: tick`.
+Top notes that name a lead's board reach that lead through its own top seat.
+The open-source build has no push Door.
+The effective delivery hook is available for one.
 
-Recorded decision views include `source_checked_by`: `"self"` when the reader
-validated the top link through its own Seat, or `"lead"` when a sub trusts the
-record from its own proven lead. Subs receive no reader Seat. `decided_by` and
-`recorded_by` remain separate fields, and attribution headers are stripped from
-the shown answer body. A record from any other or unproven sender stays text.
+Recorded decision views include `source_checked_by`.
+It is `"self"` if the reader validated the top link through its own Seat.
+It is `"lead"` if a sub trusts its own proven lead's record.
+Subs receive no reader Seat.
+`decided_by` and `recorded_by` stay separate fields.
+
+The displayed answer body excludes attribution headers.
+A record from any other or unproven sender stays text.
 
 ### Top-lead ramp-up and daily briefs
 
-A seated candidate connected over MCP sees `ramp`, the participant inbox tools,
-and the read tools `rail`, `briefs`, `brief`, and `calls`. Reads use its own
-session-bound T3 seats. It cannot write briefs, change calls, delegate, or read
-another participant's private seat. Ordinary subs receive none of the
-organisation tools. After an owner-confirmed switch, reconnect with the new top
-lead seat; the old session cannot reattach.
+A seated MCP candidate sees `ramp`, the participant inbox tools, and the read tools `rail`, `briefs`, `brief`, and `calls`.
+Reads use its own session-bound T3 seats.
+It cannot write briefs, change calls, delegate, or read another participant's private seat.
+Ordinary subs receive none of the organisation tools.
+After an owner-confirmed switch, reconnect with the new top lead seat.
+The old session cannot reattach.
 
 | Tool | Arguments | Authority |
 | --- | --- | --- |
@@ -397,12 +420,15 @@ Examples of tool arguments:
 ```
 
 `ramp` shares the recipe's authenticated-message projection and gap checks.
-`gaps` waits for `ramp_minutes` (default 10); pulse computes overdue after
-`ramp_overdue_minutes` (default 30). The candidate's ready question is a fixed
-orange call by default, visible to the owner regardless of outgoing level
-changes. `daily_brief` supersedes that date's earlier brief of the same kind;
-`briefs` lists the latest while `brief` retrieves immutable earlier versions.
-The full daily brief must fit `daily_brief_bytes` (default 8192). These are local
-owner-only roster settings; see [organisation settings](RECIPES.md#organisation-settings).
-Owner `top add` and `top switch` stay local interactive recipes with typed
-confirmation; MCP offers no owner-confirmation bypass.
+`gaps` waits for `ramp_minutes` (default 10).
+Pulse computes overdue after `ramp_overdue_minutes` (default 30).
+The candidate's ready question is a fixed orange call by default.
+The owner sees it regardless of outgoing level changes.
+
+`daily_brief` supersedes that date's earlier brief of the same kind.
+`briefs` lists the latest, and `brief` retrieves immutable earlier versions.
+The full daily brief must fit `daily_brief_bytes` (default 8192).
+These are local owner-only roster settings; see [organisation settings](RECIPES.md#organisation-settings).
+
+Owner `top add` and `top switch` stay local interactive recipes with typed confirmation.
+MCP offers no bypass for owner confirmation.
