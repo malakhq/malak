@@ -10,8 +10,10 @@ to keep agents apart.
 
 A seat works like an SSH key. Keep it private. On local Unix sockets,
 Malak binds seats issued by the worker, adoption, org and lead recipes
-to one process ID and start time. The session's commands and hooks can use
-the seat. A different session is refused at attachment, and the board
+to one process ID and start time. The session's commands, hooks and descendants
+can use the seat. This includes a native client started by a bound wrapper;
+Malak verifies its parent chain by process ID and start time. A different
+session is refused at attachment, and the board
 records the refusal in the participant's claim history.
 
 The binding rules cover accidental reuse. A program on the same OS account

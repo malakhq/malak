@@ -674,3 +674,27 @@ class ReleaseTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScanTests(unittest.TestCase):
+    """Check the private-material scan on in-memory files."""
+
+    def scan(self, text, allowed=frozenset()):
+        import sys
+        from pathlib import PurePosixPath
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import release_export
+        files = [(PurePosixPath("doc.md"), b"100644", text.encode("utf-8"))]
+        release_export.scan(files, AUTHOR_EMAIL.encode(), allowed)
+
+    def test_a_quoted_mention_label_is_not_an_email(self):
+        self.scan("Labels such as `@my.board` work when they are on the roster.\n")
+
+    def test_an_allowed_placeholder_passes_and_others_still_fail(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import release_export
+        placeholder = "person@" + "example.com"
+        self.scan(f'resolve("{placeholder}")\n', frozenset({placeholder.encode()}))
+        with self.assertRaises(release_export.ReleaseError):
+            self.scan(f'resolve("{placeholder}") and other@' + 'example.net\n', frozenset({placeholder.encode()}))

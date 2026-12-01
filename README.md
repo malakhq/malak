@@ -218,7 +218,9 @@ the inventory, including seats and permits linked by the same native session
 or a recorded roster role. The plan explains each inclusion. Omit the target
 to end all participant access. The owner types
 `revoke`. Malak-started processes receive SIGTERM when their recorded PID and
-start time still match. External sessions lose access and continue running;
+start time still match. The plan includes verified live launch descendants,
+including tool helpers in separate process groups. External sessions lose access
+and continue running;
 add `--stop-sessions` to signal those exact same-user sessions too. The calling
 process and its ancestors are protected. Malak never escalates to SIGKILL and
 reports processes still running after the grace period. Legacy process records

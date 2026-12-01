@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Let a worker launched through a wrapper use its bound seat from the native
+  client and its descendants. Revoke plans include verified live launch
+  descendants, including tool helpers in separate process groups, and signal
+  only the exact planned process identities.
+
 - Remove the guest recipe and open cross-board reply registration. Upgrade
   revokes positively recorded outsider seats and retains their messages;
   participants whose grants only resemble old guests keep access and are

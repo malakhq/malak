@@ -94,7 +94,9 @@ fn walk(
     for _ in 0..MAX_ANCESTORS {
         peer.ancestry.push(process.identity);
         if process.parent == 1 {
-            peer.trace.session = process.session();
+            if peer.trace.session.is_none() {
+                peer.trace.session = process.session();
+            }
             return;
         }
         let Some(parent) = read(process.parent) else {
@@ -102,17 +104,28 @@ fn walk(
         };
         if parent.identity.start_time > process.identity.start_time
             || peer.ancestry.contains(&parent.identity)
+            || read(process.identity.pid).is_none_or(|current| {
+                current.identity != process.identity || current.parent != process.parent
+            })
         {
             return;
         }
-        match parent.program.as_deref() {
-            Some(_) if parent.is_wrapper(&runs_interpreter) => process = parent,
-            Some(_) => {
-                peer.trace.session = parent.session();
-                return;
+        if peer.trace.session.is_none() {
+            match parent.program.as_deref() {
+                Some(_) if parent.is_wrapper(&runs_interpreter) => (),
+                Some(program) => {
+                    peer.trace.session = Some(SessionProcess {
+                        identity: parent.identity,
+                        program: program.into(),
+                    });
+                }
+                None => return,
             }
-            None => return,
         }
+        // A native client may itself be a child of the process worker-start
+        // bound before exec (for example npm's Node launcher). Keep that
+        // launch ancestry without changing the displayed/caller session.
+        process = parent;
     }
 }
 
@@ -163,6 +176,73 @@ mod tests {
         );
 
         assert_eq!(peer.trace.session.unwrap().identity.pid, 2);
+    }
+
+    #[test]
+    fn collects_the_launch_ancestors_above_the_native_client() {
+        let mut peer = SenderPeer::transport("unix");
+
+        walk(
+            &mut peer,
+            5,
+            |pid| match pid {
+                5 => Some(process(pid, 4, "malak")),
+                4 => Some(process(pid, 3, "sh")),
+                3 => Some(process(pid, 2, "codex")),
+                2 => Some(process(pid, 1, "node")),
+                _ => None,
+            },
+            |_| false,
+        );
+
+        assert_eq!(peer.trace.session.unwrap().identity.pid, 3);
+        assert_eq!(
+            peer.ancestry.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            [5, 4, 3, 2]
+        );
+    }
+
+    #[test]
+    fn an_unavailable_launch_ancestor_keeps_the_native_trace_session() {
+        let mut peer = SenderPeer::transport("unix");
+        walk(
+            &mut peer,
+            5,
+            |pid| match pid {
+                5 => Some(process(pid, 4, "malak")),
+                4 => Some(process(pid, 3, "codex")),
+                _ => None,
+            },
+            |_| false,
+        );
+
+        assert_eq!(peer.trace.session.unwrap().identity.pid, 4);
+        assert_eq!(
+            peer.ancestry.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            [5, 4]
+        );
+    }
+
+    #[test]
+    fn a_parent_newer_than_its_child_is_excluded_from_the_chain() {
+        let mut peer = SenderPeer::transport("unix");
+        walk(
+            &mut peer,
+            4,
+            |pid| match pid {
+                4 => Some(process(pid, 3, "malak")),
+                3 => Some(process(pid, 5, "codex")),
+                5 => Some(process(pid, 1, "node")),
+                _ => None,
+            },
+            |_| false,
+        );
+
+        assert_eq!(peer.trace.session.unwrap().identity.pid, 3);
+        assert_eq!(
+            peer.ancestry.iter().map(|p| p.pid).collect::<Vec<_>>(),
+            [4, 3]
+        );
     }
 
     #[test]

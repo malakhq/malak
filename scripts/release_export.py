@@ -24,7 +24,7 @@ class ReleaseError(Exception):
 
 
 VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
-EMAIL = re.compile(rb"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.I)
+EMAIL = re.compile(rb"[a-z0-9][a-z0-9.!#$%&'*+/=?^_`{|}~-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}", re.I)
 SIGNATURES = {
     "private specification reference": re.compile(
         rb"""
@@ -458,7 +458,7 @@ def carried_changes_in(files, changes, checkout, scratch, env):
     return tuple(reversed(present))
 
 
-def scan(files, author_email):
+def scan(files, author_email, allowed_emails=frozenset()):
     findings = []
     for path, mode, contents in files:
         encoded_path = os.fsencode(path)
@@ -476,7 +476,8 @@ def scan(files, author_email):
                 reasons.add("handover file")
             if basename in {"owner.credential", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}:
                 reasons.add("private key")
-        if any(email != author_email for item in items for email in EMAIL.findall(item)):
+        if any(email != author_email and email.lower() not in allowed_emails
+               for item in items for email in EMAIL.findall(item)):
             reasons.add("email address other than the author")
         if reasons:
             findings.append(f"  {str(path)!r}: {', '.join(sorted(reasons))}")
@@ -625,7 +626,7 @@ def publish_incremental(repo, branch, base, message, files, scratch, identity, e
 
 def export_release(tag, release, branch, fixes, allow_email, *, source_commit=None, lane_parent=None,
                    settings_file=None, check_log=None, public_base=None, text_patch=None,
-                   carried_changes=None):
+                   carried_changes=None, allowed_emails=frozenset()):
     # Inherited Git repository and index overrides must never redirect a command
     # from the build or release repository named by this script.
     local_vars = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True)
@@ -675,12 +676,12 @@ def export_release(tag, release, branch, fixes, allow_email, *, source_commit=No
             if text_patch is not None:
                 files, patched = apply_text_patch(files, text_patch, checkout, scratch, env)
             files = apply_carried_changes(files, carried, checkout, scratch, env)
-            scan(files, os.fsencode(identity[1]))
+            scan(files, os.fsencode(identity[1]), allowed_emails)
             check_export(checkout, message, files, scratch, identity, env, check_log)
             publish_incremental(release, branch, base, message, files, scratch, identity, env)
             print(f"Created {title} on {branch} in {release}.")
             return patched, [change.name for change in carried]
-        scan(files, os.fsencode(identity[1]))
+        scan(files, os.fsencode(identity[1]), allowed_emails)
         if not existing:
             git(build, "init", "--quiet", release, env=env)
         if publish(release, tag, files, scratch, identity, env):
