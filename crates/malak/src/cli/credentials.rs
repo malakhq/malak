@@ -12,6 +12,7 @@ mod links;
 mod plan;
 mod processes;
 mod sources;
+pub(in crate::cli) use sources::json_files;
 mod tokens;
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(transparent)]

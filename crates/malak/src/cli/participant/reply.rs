@@ -12,7 +12,7 @@ use std::io::{self, Write};
 
 pub(super) enum Output {
     Quiet,
-    Collected(Vec<super::GuestRecord>),
+    Collected(Vec<super::InboxRecord>),
     Receipt {
         id: String,
         channel: String,
@@ -283,7 +283,7 @@ impl Output {
                 ));
             }
             if let Some(board) = board {
-                header.insert("guest_board".into(), Value::String(board.clone()));
+                header.insert("board".into(), Value::String(board.clone()));
                 header.insert("presentation".into(), Value::String("information".into()));
             }
         }
@@ -315,7 +315,7 @@ impl Output {
                 Ok(())
             }
             Self::Collected(records) => {
-                records.push(super::GuestRecord {
+                records.push(super::InboxRecord {
                     label: std::mem::take(header),
                     body: body.to_vec(),
                 });
@@ -436,9 +436,9 @@ pub(in crate::cli) fn message_block(
         .unwrap_or_else(|| output::sender_name_or_id(sender));
     let grade = header.get("grade").and_then(Value::as_str);
     let kind = field(header, "kind")?;
-    let guest = header.get("guest_board").and_then(Value::as_str);
+    let source = header.get("board").and_then(Value::as_str);
     let label =
-        if kind == "task" && (guest.is_some() || sender != "lead" || grade != Some("proven")) {
+        if kind == "task" && (source.is_some() || sender != "lead" || grade != Some("proven")) {
             "Information (task label)"
         } else {
             kind_label(kind)
@@ -483,11 +483,11 @@ pub(in crate::cli) fn message_block(
     if let Some(lost) = &lost {
         fields.push(("Lost before this message", lost));
     }
-    let title = match guest {
+    let title = match source {
         Some(board) if matches!(channel, "top/leads" | "cos/ramp" | "top/ramp") => {
-            format!("{label} from {sender_name} in guest · {board} {channel} #{position}")
+            format!("{label} from {sender_name} in org · {board} {channel} #{position}")
         }
-        Some(board) => format!("{label} from {sender_name} in guest · {board} #{position}"),
+        Some(board) => format!("{label} from {sender_name} in org · {board} #{position}"),
         None => format!("{label} from {sender_name} in {channel} #{position}"),
     };
     let mut block = output::Format::stdout().message(&title, &fields, body);

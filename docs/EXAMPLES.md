@@ -233,34 +233,6 @@ malak revoke alice
 malak board status "$id"
 ```
 
-## Message another board's lead
-
-With both local boards running, the owner at an interactive terminal first
-creates the guest on `review`. Set `SENDING_SESSION_PID` to the sending lead's
-native session PID, and confirm the receiving board name when asked. Give the
-printed seat privately to that lead.
-
-```sh
-guest_seat="$HOME/.malak/team-to-review.seat"
-malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_seat"
-```
-
-The sending lead uses its assigned guest seat to send, then follows the
-printed `Watch` command for replies. It may register the seat on its own
-board with `recipe guest --register-home` to include replies in its lead inbox.
-
-```sh
-guest_seat="$HOME/.malak/team-to-review.seat"
-printf '%s\n' 'The team build is ready for review.' |
-    MALAK_SEAT="$guest_seat" malak send lead -
-```
-
-The owner revokes the guest after the exchange:
-
-```sh
-malak --board review revoke team-to-review
-```
-
 ## `malak channel create`
 
 ```sh
@@ -498,16 +470,6 @@ The demo prints the result and removes its board before returning. Pass
 id=$(malak enrol alice --out alice.key --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
 malak send lead "The build is ready."
 malak recipe forward lead 1 alice && malak get "to/$id" 1
-```
-
-## `malak recipe guest`
-
-Run this own-board registration as that board's bound lead. A cross-board
-sender asks the terminal owner to create its guest with `--session` first.
-
-```sh
-# Enrol a guest and print commands to send a note and watch for replies.
-malak recipe guest team-to-review --out team-to-review.seat
 ```
 
 ## `malak recipe handoff`

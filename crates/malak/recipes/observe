@@ -19,7 +19,7 @@ import adapters
 import hook_format
 import recipe_output as out
 from board_data import (
-    RecipeError, ack_command, board_status, channel_status, first_due, guest_command, guest_grant, malak,
+    RecipeError, ack_command, board_status, channel_status, first_due, malak,
 )
 from delegation import PREFIX as DELEGATION_PREFIX, reminder as delegation_reminder, starts_worker
 from question_hooks import async_replies, is_question, note_async_replies, record, translate
@@ -70,17 +70,9 @@ def worker_context(board, participant, config, seat, intro, review):
         command = f"malak {board_selector(config, name)}" if config else "malak"
         inbox = f"to/{participant}"
         channel = channel_status(status, inbox) if status else None
-        if person and not person["revoked"] and person["grant"] == guest_grant(inbox):
-            from lead_status import available, first_waiting
-
-            if channel and (pos := available(first_waiting, config, seat, channel, participant)):
-                command = guest_command(seat)
-                ack = ack_command(command, inbox, channel["creation"], pos)
-                lines.append(f"Guest reply waiting: `{command} read --limit 1 {inbox}`, handle, then `{ack}`.")
-        else:
-            if channel and first_due(channel, participant) < channel["head"]:
-                lines.append(f"Inbox waiting: `{command} read --ack {inbox}`")
-            lines.append(f"Report when done: `{command} send --kind report lead -`")
+        if channel and first_due(channel, participant) < channel["head"]:
+            lines.append(f"Inbox waiting: `{command} read --ack {inbox}`")
+        lines.append(f"Report when done: `{command} send --kind report lead -`")
     return lines
 
 

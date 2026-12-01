@@ -106,16 +106,6 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   `malak --board NAME read --ack CHANNEL`, which acknowledges exactly what it
   printed. Read a task with plain `read`, do the work, then `ack`: a task
   acknowledged on reading is not shown again after a crash.
-- For cross-board messages, have the unseated owner create your guest at an
-  interactive terminal with `malak --board RECEIVING recipe guest NAME
-  --session SENDING_SESSION_PID --out SEAT`, bound to your native session.
-  Use only that assigned seat to send as the guest. Run the printed `Watch`
-  command to read replies, handle each reply, then run the printed `Ack` command
-  with its creation and position. Have the owner revoke the guest when done.
-  If the seat is registered with your home board, your lead inbox and
-  watcher show these replies as `guest · BOARD #N`. Handle them and acknowledge
-  them from home with `malak --board HOME ack --creation CREATION lead POSITION`.
-  Register an existing guest with `malak --board HOME recipe guest --register-home SEAT`.
 - As lead, re-read this skill as soon as you receive a Malak upgrade note.
 - To bring a running {{names}} chat onto the board, use
   `malak --board NAME recipe adopt WORKER`, select its session and have the
@@ -152,7 +142,7 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
 ## Top lead and candidate
 
 The top lead (friendly name: chief of staff) holds the top board's lead seat.
-A candidate keeps its separate session-bound guest seat during ramp-up. The
+A candidate keeps its separate session-bound reader seat during ramp-up. The
 owner alone runs these from an interactive terminal and types the candidate name:
 
 ```sh

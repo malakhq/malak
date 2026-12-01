@@ -27,7 +27,7 @@ pub(super) struct Label {
     position: u64,
     creation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    guest_board: Option<String>,
+    board: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     lost_before: u64,
     /// The `trace` header, taken from the message's headers.
@@ -323,9 +323,9 @@ impl Message {
         )
     }
 
-    /// A merged guest read retains the board whose lead supplied its answer.
+    /// A merged organisation read retains the board whose lead supplied its answer.
     pub(super) fn answer_board(&self) -> Option<&str> {
-        self.answer.and(self.label.guest_board.as_deref())
+        self.answer.and(self.label.board.as_deref())
     }
 
     fn view(&self, offset: usize, length: usize) -> Result<View<'_>, Error> {
@@ -356,7 +356,7 @@ impl Message {
                 &*self.label.sender,
                 self.label.grade,
                 self.label.kind,
-                &self.label.guest_board,
+                &self.label.board,
             ) {
                 ("lead", Grade::Proven, Kind::Task, None) => Presentation::Task,
                 _ => Presentation::Information,
@@ -378,7 +378,7 @@ impl Message {
                 tool: "get",
                 board: self
                     .foreign_read
-                    .then_some(self.label.guest_board.as_deref())
+                    .then_some(self.label.board.as_deref())
                     .flatten(),
                 creation: self.foreign_read.then_some(self.label.creation.as_str()),
                 channel: &self.label.channel,
@@ -480,10 +480,10 @@ pub(super) fn text(
             Some(_) => rendered.push_str("Question for the owner\n"),
             None => {}
         }
-        if let Some(board) = &view.label.guest_board {
+        if let Some(board) = &view.label.board {
             writeln!(
                 rendered,
-                "guest · {} #{}",
+                "org · {} #{}",
                 super::output::display(board),
                 view.label.position
             )
@@ -515,8 +515,8 @@ pub(super) fn text(
         if let Some(fetch) = view.fetch {
             if let Some(board) = fetch.board {
                 writeln!(rendered, "Fetch more with malak --board {board} get --agent --creation {} --offset {} -- {} {}", view.label.creation, fetch.offset, fetch.channel, fetch.position).unwrap();
-            } else if view.label.guest_board.is_some() {
-                writeln!(rendered, "Read the full guest reply with malak read lead.").unwrap();
+            } else if view.label.board.is_some() {
+                writeln!(rendered, "Read the full org notice with malak read lead.").unwrap();
             } else {
                 writeln!(
                     rendered,

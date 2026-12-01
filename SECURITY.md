@@ -9,7 +9,7 @@ to keep agents apart.
 ## Handovers
 
 A seat works like an SSH key. Keep it private. On local Unix sockets,
-Malak binds seats issued by the worker, adoption, guest and lead recipes
+Malak binds seats issued by the worker, adoption, org and lead recipes
 to one process ID and start time. The session's commands and hooks can use
 the seat. A different session is refused at attachment, and the board
 records the refusal in the participant's claim history.

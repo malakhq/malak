@@ -8,6 +8,9 @@ use std::sync::Arc;
 #[path = "../fixtures/codex_notice.rs"]
 mod codex_notice;
 
+#[path = "upgrade_guests.rs"]
+mod guest_removal;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHANGELOG: &str = include_str!("../../lead-changes.md");
 const HOOK_REVIEW: &str = "For chats opened before this upgrade";
@@ -506,20 +509,14 @@ fn an_identical_local_install_finishes_pending_restarts() {
     assert_eq!(older.status()["board_build"], build(&fixture.exe));
 }
 
-#[test]
-fn upgrade_leaves_a_replacement_run_started_during_installation_alone() {
-    let fixture = upgrade_fixture();
-    change_build(&fixture);
-    let source = checkout(&fixture.home, VERSION);
-    let board = old_board(&fixture);
-    let before = board.status();
+fn install_that_replaces_the_board_run(fixture: &CargoInstall) {
     let owner = owner_actor::board_plan(Command::new(MALAK))
         .get_program()
         .to_string_lossy()
         .into_owned();
     let owner = format!("'{}'", owner.replace('\'', "'\\''"));
     cargo(
-        &fixture,
+        fixture,
         &format!(
             r#"
 old="$CARGO_INSTALL_ROOT/bin/malak"
@@ -529,6 +526,16 @@ old="$CARGO_INSTALL_ROOT/bin/malak"
 "#,
         ),
     );
+}
+
+#[test]
+fn upgrade_leaves_a_replacement_run_started_during_installation_alone() {
+    let fixture = upgrade_fixture();
+    change_build(&fixture);
+    let source = checkout(&fixture.home, VERSION);
+    let board = old_board(&fixture);
+    let before = board.status();
+    install_that_replaces_the_board_run(&fixture);
 
     let result = command(&fixture, &["upgrade", "--yes", "--path"])
         .arg(source)

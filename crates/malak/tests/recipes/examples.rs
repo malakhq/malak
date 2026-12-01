@@ -159,45 +159,6 @@ fn quit_mailbox(mut child: Watched, mut screen: TerminalOutput) {
     assert!(child.0.wait().unwrap().success());
 }
 
-#[test]
-fn a_guest_posts_to_the_receiving_lead_as_itself() {
-    let (_, section) = include_str!("../../examples.md")
-        .split_once("## Message another board's lead\n")
-        .unwrap();
-    let mut blocks = section
-        .split("\n```sh\n")
-        .skip(1)
-        .map(|block| block.split_once("\n```").unwrap().0);
-    let owner_setup = blocks.next().unwrap();
-    let send = blocks.next().unwrap();
-    let owner_cleanup = blocks.next().unwrap();
-    let sender = Example::running("send");
-    let receiver = sender.board.sibling("review", "r");
-    receiver.start();
-
-    let mut setup = sender.shell(owner_setup);
-    setup.env("SENDING_SESSION_PID", std::process::id().to_string());
-    run(owner_actor::command(setup, Some("review")));
-    run(sender.shell(send));
-    run(owner_actor::command(
-        sender.shell(owner_cleanup),
-        Some("review"),
-    ));
-
-    let status = receiver.status();
-    let guest = participant(&status, "team-to-review");
-    let notes = messages(&receiver.lead(&["read", "--json", "lead"]));
-    let notes = notes
-        .iter()
-        .filter(|note| note["sender"] == guest["id"])
-        .collect::<Vec<_>>();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0]["grade"], "proven");
-    assert_eq!(notes[0]["text"], "The team build is ready for review.\n");
-    assert_eq!(guest["revoked"], true);
-    assert!(sender.read("lead").is_empty());
-}
-
 macro_rules! examples {
     ($($test:ident: $name:literal [$setup:ident] |$example:ident| $check:block)*) => {
         const TESTED: &[&str] = &[$($name),*];
@@ -619,23 +580,6 @@ examples! {
         let output: Value = serde_json::from_str(&example.run()).unwrap();
         let context = output["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
         assert!(context.contains("If this chat already leads a board"), "{output}");
-    }
-
-    guest_prints_commands_to_send_and_watch: "recipe guest" [running] |example| {
-        let output = example.run();
-        let inbox = example.inbox("team-to-review");
-        let command = |label: &str| output.lines().find_map(|line| {
-            line.trim_start().strip_prefix(label).map(str::trim_start)
-        }).unwrap_or_else(|| panic!("missing {label} in {output}"));
-        run(example.shell(&format!("printf 'Build ready.' | {}", command("Send  "))));
-        let status = example.board.status();
-        let guest = participant(&status, "team-to-review");
-        let notes = example.read("lead");
-        let note = notes.iter().find(|note| note["sender"] == guest["id"]).unwrap();
-        assert_eq!(note["text"], "Build ready.");
-        example.board.lead(&["send", &inbox, "Reviewed."]);
-        let reply = run(example.shell(command("Watch  ")));
-        assert!(reply.contains("Reviewed."), "{reply}");
     }
 
     org_setup_creates_the_unclaimed_top_board: "recipe org" [stopped] |example| {

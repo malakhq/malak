@@ -5,7 +5,7 @@ import json
 import time
 
 from board_data import channel_status, first_due, get_message, malak
-from lead_status import available, can_get_lead, guest_label, guest_reply_ack, pending_guests
+from lead_status import available, can_get_lead, org_label, org_ack, pending_org
 from recipe_board import board_selector
 
 
@@ -62,16 +62,16 @@ def pending_calls(config, seat):
 
 def label(message, channel):
     sender = message.get("sender_name") or message.get("sender") or "unknown"
-    address = guest_label(message) if channel is None else f"{channel} #{message['position']}"
+    address = org_label(message) if channel is None else f"{channel} #{message['position']}"
     audience = message.get("audience")
     for_whom = {"owner": ", for the owner", "both": ", for the owner and the lead"}.get(audience, "")
     return f"{address} from {sender}, kind {message['kind']}{for_whom}"
 
 
-def signature(name, lead, agents, guests, calls=()):
+def signature(name, lead, agents, org_inbox, calls=()):
     pending = [("lead", m["creation"], m["position"]) for m in lead]
     pending += [("questions", m["creation"], m["position"]) for m in agents]
-    pending += [(m["guest_board"], m["creation"], m["position"]) for m in guests]
+    pending += [(m["board"], m["creation"], m["position"]) for m in org_inbox]
     work = hashlib.sha256(json.dumps([name, pending, calls], sort_keys=True).encode()).hexdigest()
     notes = [call for call in calls if call.get("type") == "note"]
     shown = hashlib.sha256(json.dumps(notes, sort_keys=True).encode()).hexdigest()
@@ -85,21 +85,21 @@ def body_text(message):
     return text
 
 
-def handover_text(name, command, lead, agents, guests, owner_open, reserved, calls=()):
+def handover_text(name, command, lead, agents, org_inbox, owner_open, reserved, calls=()):
     header = f"Malak board {json.dumps(name)}: {CONTINUE}"
     footer = ""
     if owner_open:
         noun = "question is" if owner_open == 1 else "questions are"
         footer = f"\n{owner_open} owner {noun} waiting on the owner; do not wait for it."
     entries = [("lead", m) for m in lead] + [("questions", m) for m in agents]
-    entries += [(None, m) for m in guests]
+    entries += [(None, m) for m in org_inbox]
     entries += [(m["channel"], m) for m in calls]
     room = BUDGET - reserved - len(header.encode()) - len(footer.encode())
     parts = []
     for index, (channel, message) in enumerate(entries):
         title = label(message, channel)
         if channel is None:
-            title += f"\nAfter handling, run `{guest_reply_ack(command, message)}`."
+            title += f"\nAfter handling, run `{org_ack(command, message)}`."
             fetch = f"{command} read lead"
         else:
             fetch = f"malak get {channel} {message['position']}"
@@ -128,14 +128,14 @@ def turn_end(name, config, seat, status, last, active, reserved):
     """Return (reply, signature to remember) for one lead board."""
     lead = pending_lead(config, seat, status)
     agents, owner_open = open_questions(config, seat, status)
-    guests = available(pending_guests, config, seat) or []
+    org_inbox = available(pending_org, config, seat) or []
     calls = available(pending_calls, config, seat) or []
-    if not lead and not agents and not guests and not calls:
+    if not lead and not agents and not org_inbox and not calls:
         return None, None
-    current = signature(name, lead, agents, guests, calls)
+    current = signature(name, lead, agents, org_inbox, calls)
     # A new top note must arrive even after its question closed. Once shown,
     # old notes alone never keep a lead alive or issue stale reminders.
-    notes_only = calls and not lead and not agents and not guests and all(call.get("type") == "note" for call in calls)
+    notes_only = calls and not lead and not agents and not org_inbox and all(call.get("type") == "note" for call in calls)
     if notes_only and last and last.rsplit(":", 1)[-1] == current.rsplit(":", 1)[-1]:
         return None, current
     # Without a remembered set, a Stop that already continued once must not continue again.
@@ -147,8 +147,8 @@ def turn_end(name, config, seat, status, last, active, reserved):
             parts.append(f"{len(agents)} agent question{'s' * (len(agents) != 1)} unanswered")
         if calls:
             parts.append(f"{len(calls)} call notifications waiting")
-        if guests:
-            parts.append(f"{len(guests)} guest repl{'y' if len(guests) == 1 else 'ies'} unacknowledged")
+        if org_inbox:
+            parts.append(f"{len(org_inbox)} org notice{'s' if len(org_inbox) != 1 else ''} unacknowledged")
         return {"systemMessage": REMINDER.format(summary=", ".join(parts))}, current
     command = f"malak {board_selector(config, name)}"
-    return {"decision": "block", "reason": handover_text(name, command, lead, agents, guests, owner_open, reserved, calls)}, current
+    return {"decision": "block", "reason": handover_text(name, command, lead, agents, org_inbox, owner_open, reserved, calls)}, current

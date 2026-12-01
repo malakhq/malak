@@ -113,17 +113,17 @@ def available(check, *args):
         return None
 
 
-def pending_guests(config, seat):
-    result = malak("--config", config, "recipe", "__guest-replies", seat=seat)
+def pending_org(config, seat):
+    result = malak("--config", config, "recipe", "__org-inbox", seat=seat)
     return json.loads(result.stdout)
 
 
-def guest_label(message):
+def org_label(message):
     channel = " " + message["channel"] if message.get("channel") in ("top/leads", "cos/ramp", "top/ramp") else ""
-    return f"guest · {message['guest_board']}{channel} #{message['position']}"
+    return f"org · {message['board']}{channel} #{message['position']}"
 
 
-def guest_reply_ack(command, message):
+def org_ack(command, message):
     return ack_command(command, "lead", message["creation"], message["position"])
 
 
@@ -144,6 +144,6 @@ def reminder_lines(name, config, seat, status, session):
             f"{worker_name} exited: read its final report with `{command} get lead {position}`, "
             "then merge or retire it."
         )
-    for message in available(pending_guests, config, seat) or ():
-        ack = guest_reply_ack(command, message)
-        yield f"{guest_label(message)} waiting: `{command} read lead`, handle, then `{ack}`."
+    for message in available(pending_org, config, seat) or ():
+        ack = org_ack(command, message)
+        yield f"{org_label(message)} waiting: `{command} read lead`, handle, then `{ack}`."

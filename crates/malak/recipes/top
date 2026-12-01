@@ -79,9 +79,8 @@ def add(config, name, session, claim_self):
         token = uuid.uuid4().hex
         path = org_state.folder(config) / f"candidate-{token}.seat"
         caller.use_reader(config,f"candidate:{name}")
-        guest = json.loads(board.malak("--config", config, "recipe", "guest", name,
-            "--out", path, "--session", str(process["pid"]), "--json", "--org-reader", "--defer-reader-grant").stdout)
-        candidate = {"name": name, "id": guest["id"], "session": process, "seat": str(path)}
+        issued = org_seats.enrol_reader(config, name, path, process)
+        candidate = {"name": name, "id": issued["id"], "session": process, "seat": str(path)}
         if retirement:
             candidate["retirement"] = retirement
         roster["candidate"] = candidate
@@ -89,11 +88,11 @@ def add(config, name, session, claim_self):
         if retirement:
             (org_state.folder(config) / "switch.json").unlink(missing_ok=True)
         grants = ["top/ramp:send,read,get", "lead:send", "questions:send,read,get",
-                  "rail:read,get", "briefs:read,get", "calls:read,get", f"{guest['inbox']}:read,get,ack"]
+                  "rail:read,get", "briefs:read,get", "calls:read,get", f"{issued['inbox']}:read,get,ack"]
         try:
-            board.malak("--config", config, "grant", guest["id"], *grants)
+            board.malak("--config", config, "grant", issued["id"], *grants)
         except (board.RecipeError, OSError, ValueError):
-            board.malak("--config",config,"revoke",guest["id"])
+            board.malak("--config",config,"revoke",issued["id"])
             path.unlink(missing_ok=True)
             raise
         org_seats.issue(config, roster, f"candidate:{name}")

@@ -504,7 +504,7 @@ impl Reader {
             board: name.to_owned(),
             config,
             id: key.id().clone(),
-            session: Session::open_guest(key, Duration::from_secs(2))?,
+            session: Session::open_reader(key, Duration::from_secs(2))?,
         })
     }
 }

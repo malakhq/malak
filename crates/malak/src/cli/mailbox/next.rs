@@ -9,7 +9,7 @@ use super::{
 use crate::cli::{
     client_transport::link_failed,
     config::{Config, io_error},
-    guest_inbox,
+    org::inbox,
     participant::{check_preview_board, message_block},
 };
 use malak::Error;
@@ -83,7 +83,7 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     if view.catch_up(&initial, &shown, &mut output)? {
         return Ok(());
     }
-    if print_guest(&config, &shown, &mut output)? {
+    if print_org(&config, &shown, &mut output)? {
         return Ok(());
     }
     let mut resuming = false;
@@ -121,7 +121,7 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
             if print_calls(&config, &shown, &mut output) {
                 return Ok(());
             }
-            if print_guest(&config, &shown, &mut output)? {
+            if print_org(&config, &shown, &mut output)? {
                 return Ok(());
             }
             next_refresh = Instant::now() + REFRESH;
@@ -213,13 +213,13 @@ fn print_calls(config: &Option<PathBuf>, store: &Store, output: &mut impl Write)
     snapshot().unwrap_or(false)
 }
 
-fn print_guest(
+fn print_org(
     config: &Option<PathBuf>,
     store: &Store,
     output: &mut impl Write,
 ) -> Result<bool, Error> {
-    for guest in guest_inbox::for_lead(config) {
-        let records = guest.read(None);
+    for inbox in inbox::for_lead(config) {
+        let records = inbox.read(None);
         if records.is_empty() {
             continue;
         }
@@ -227,13 +227,13 @@ fn print_guest(
             for record in records {
                 let key = format!(
                     "{}/{}",
-                    guest.key(),
+                    inbox.key(),
                     record.label["channel"].as_str().unwrap_or("")
                 );
                 let (creation, position) = record.address()?;
-                if shown.guests.is_new(&key, creation, position) {
+                if shown.org.is_new(&key, creation, position) {
                     if plain::write_plain(output, &message_block(&record.label, &record.body)?)? {
-                        shown.guests.advance(&key, creation, position);
+                        shown.org.advance(&key, creation, position);
                     }
                     return Ok(true);
                 }

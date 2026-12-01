@@ -99,34 +99,6 @@ fn worker_cannot_setup_org_to_issue_reader_seats() {
 }
 
 #[test]
-fn guest_reuse_cannot_succeed_with_a_different_requested_session() {
-    let board = Fixture::new();
-    board.start();
-    let seat = board.home.path().join("guest");
-    let mut first = board.recipe("guest");
-    first.args(["sender", "--out"]).arg(&seat);
-    first.args(["--session", &std::process::id().to_string()]);
-    run(first);
-    let mut session_command = Command::new("sleep");
-    session_command.arg("30");
-    let mut other_session = RunningWorker(session_command.spawn().unwrap());
-    let pid = other_session.0.id();
-    let mut repeat = board.recipe("guest");
-    repeat.args(["sender", "--out"]).arg(&seat);
-    repeat.args(["--session", &pid.to_string()]);
-
-    let result = output(repeat);
-    other_session.0.kill().unwrap();
-    other_session.0.wait().unwrap();
-    let claim = participant(&board.status(), "sender")["claim"].clone();
-
-    assert!(
-        !result.status.success(),
-        "guest reported success for requested pid {pid}, but saved claim={claim}"
-    );
-}
-
-#[test]
 fn worker_text_cannot_create_a_lead_reissue_field() {
     let board = Fixture::new();
     board.start();

@@ -2,8 +2,8 @@ use super::{
     client_transport::{ClientTransport, LINK_DROPPED, link_failed, link_io_error, reconnect},
     config::{Config, io_error},
     examples,
-    guest_inbox::{self, GuestInbox},
     mailbox::REFRESH,
+    org::inbox::{self, Inbox},
     output, owner_commands, owner_for_board_quiet, presentation,
 };
 use clap::Subcommand;
@@ -144,14 +144,14 @@ impl Command {
         {
             if matches!(self, Self::Read { ack: true, .. }) {
                 return Err(Error::refused(
-                    "cross-board reads never acknowledge; use your home inbox to acknowledge guest messages",
+                    "cross-board reads never acknowledge; handle top-board notices through your home inbox",
                 ));
             }
             let (output, header) =
                 self.exchange_context(&mut seat.session, None, Some(&seat.board))?;
             return output.ok(&header, false);
         }
-        let guests = match &self {
+        let inboxes = match &self {
             Self::Read {
                 channels, limit, ..
             } if *limit != Some(0)
@@ -159,13 +159,13 @@ impl Command {
                     .iter()
                     .any(|channel| matches!(channel.as_str(), "lead" | "to/lead")) =>
             {
-                guest_inbox::for_lead(&config)
+                inbox::for_lead(&config)
             }
             Self::Ack {
                 channel,
                 creation: Some(_),
                 ..
-            } if matches!(channel.as_str(), "lead" | "to/lead") => guest_inbox::for_lead(&config),
+            } if matches!(channel.as_str(), "lead" | "to/lead") => inbox::for_lead(&config),
             _ => Vec::new(),
         };
         let mut session = Session::new(config);
@@ -193,18 +193,18 @@ impl Command {
             creation: Some(creation),
             ..
         } = &mut self
-            && !guests.is_empty()
+            && !inboxes.is_empty()
             && session.current_creation("lead".parse()?).ok() != Some(*creation)
-            && let Some((remote, inbox)) = guests
+            && let Some((remote, inbox)) = inboxes
                 .iter()
-                .find_map(|guest| guest.for_creation(*creation))
+                .find_map(|inbox| inbox.for_creation(*creation))
         {
             session = remote;
             *channel = inbox.to_string();
         }
         let mut remote = Vec::new();
-        let (mut output, header) = if matches!(self, Self::Read { .. }) && !guests.is_empty() {
-            let (mut output, header) = self.read_with_guests(&mut session, &guests, &mut remote)?;
+        let (mut output, header) = if matches!(self, Self::Read { .. }) && !inboxes.is_empty() {
+            let (mut output, header) = self.read_with_org(&mut session, &inboxes, &mut remote)?;
             resolve_answers(&mut output, &session, None)?;
             (output, header)
         } else {
@@ -228,7 +228,7 @@ impl Command {
             let mut local = Vec::new();
             for (channel, creation, position) in printed {
                 match remote.iter().find(|(_, key)| key == &creation) {
-                    Some((guest, _)) => guest.acknowledge(&creation, position, human)?,
+                    Some((inbox, _)) => inbox.acknowledge(&creation, position, human)?,
                     None => local.push((channel, creation, position)),
                 }
             }
@@ -237,11 +237,11 @@ impl Command {
         Ok(())
     }
 
-    fn read_with_guests<'a>(
+    fn read_with_org<'a>(
         &self,
         session: &mut Session,
-        guests: &'a [GuestInbox],
-        remote: &mut Vec<(&'a GuestInbox, String)>,
+        inboxes: &'a [Inbox],
+        remote: &mut Vec<(&'a Inbox, String)>,
     ) -> Result<(Output, Map<String, Value>), Error> {
         let Self::Read {
             channels,
@@ -253,7 +253,7 @@ impl Command {
             ..
         } = self
         else {
-            unreachable!("only lead reads include guests");
+            unreachable!("only lead reads include inboxes");
         };
         let deadline = Instant::now() + Duration::from_secs(*wait).min(Limits::default().read_wait);
         let mut interval = Duration::ZERO;
@@ -261,16 +261,16 @@ impl Command {
             let (mut output, header) = session.read_command(channels, interval, *limit, || {
                 Output::messages(*json, *agent, offset.unwrap_or(0))
             })?;
-            for guest in guests {
+            for inbox in inboxes {
                 let remaining =
                     limit.map(|limit| limit.saturating_sub(output.message_count() as u64));
                 if remaining == Some(0) {
                     break;
                 }
-                for mut record in guest.read(remaining) {
+                for mut record in inbox.read(remaining) {
                     let (creation, _) = record.address()?;
                     if remote.last().is_none_or(|(_, key)| key != creation) {
-                        remote.push((guest, creation.to_owned()));
+                        remote.push((inbox, creation.to_owned()));
                     }
                     output.message(&mut record.label, &record.body)?;
                 }
@@ -597,12 +597,12 @@ pub(super) struct ParticipantRecord {
     pub preview_cut: bool,
 }
 
-pub(super) struct GuestRecord {
+pub(super) struct InboxRecord {
     pub label: Map<String, Value>,
     pub body: Vec<u8>,
 }
 
-impl GuestRecord {
+impl InboxRecord {
     pub fn address(&self) -> Result<(&str, u64), Error> {
         Ok((
             field(&self.label, "creation")?,
@@ -667,7 +667,7 @@ impl Session {
         Ok(session)
     }
 
-    pub(super) fn open_guest(seat: HandoverFile, wait: Duration) -> Result<Self, Error> {
+    pub(super) fn open_reader(seat: HandoverFile, wait: Duration) -> Result<Self, Error> {
         let source_config = super::caller::source(&seat);
         let mechanism = mechanism(&seat)?;
         let (client, _) = ClientTransport::connect(|transport| {
@@ -681,12 +681,12 @@ impl Session {
         Ok(session)
     }
 
-    pub(super) fn read_guest(
+    pub(super) fn read_inbox(
         &mut self,
         inbox: &str,
         limit: Option<u64>,
         wait: Duration,
-    ) -> Result<Vec<GuestRecord>, Error> {
+    ) -> Result<Vec<InboxRecord>, Error> {
         let frame = encode_frame(
             2,
             "READ",
@@ -699,7 +699,7 @@ impl Session {
             client.send_frame(frame, wait)
         })?;
         let Output::Collected(records) = output else {
-            unreachable!("guest reads collect records")
+            unreachable!("inbox reads collect records")
         };
         Ok(records)
     }

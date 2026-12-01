@@ -148,7 +148,7 @@ def notices(config, participant, caller, previous=None, seat=None):
     return values
 
 
-def authorise(config, name, recipe, command, org_reader=False, owner=False, confirmation=None, prompt=None, plan=None, top=False, planned_root=None, actions=None, create_board=None, additional_grants=()):
+def authorise(config, name, recipe, command, owner=False, confirmation=None, prompt=None, plan=None, top=False, planned_root=None, actions=None, create_board=None, additional_grants=()):
     config = Path(config).absolute()
     key = str(config)
     if key in _AUTHORISED:
@@ -167,9 +167,9 @@ def authorise(config, name, recipe, command, org_reader=False, owner=False, conf
         if permit:=proof.get("permits",{}).get("registration"):
             os.environ["MALAK_CALLER_PERMIT"]=permit
         return proof
-    request={"operation":recipe,"name":name,"owner":owner,"top":top,"reader":org_reader,
+    request={"operation":recipe,"name":name,"owner":owner,"top":top,"reader":False,
              "confirmation":confirmation or board_name(config),"prompt":prompt or f"Type {board_name(config)} to start {name}: ","command":command,
-             "plan":plan if plan is not None else ([] if org_reader else [{"role":"registration","boards":[key],"name":name,"reader":recipe=="guest","additional_grants":list(additional_grants)}]),
+             "plan":plan if plan is not None else [{"role":"registration","boards":[key],"name":name,"reader":False,"additional_grants":list(additional_grants)}],
              "planned_root":str(Path(planned_root).absolute()) if planned_root else None,"actions":actions or [],"create_board":create_board}
     # This child inherits the terminal; subprocess.run's captured stdin would
     # otherwise turn an owner confirmation into non-interactive input.
@@ -240,7 +240,6 @@ def selection(words):
     name = None
     selected_board = None
     selected_path = None
-    org_reader = False
     index = 0
     before = words[:words.index("--")] if "--" in words else words
     while index < len(before):
@@ -254,19 +253,16 @@ def selection(words):
             else: selected_path = Path(before[index+1])
             index += 2
             continue
-        if word == "--org-reader": org_reader = True
         if not word.startswith("-") and name is None: name = word
-        if word.startswith("--") and word not in ("--claim-self","--org-reader","--defer-reader-grant","--json","--detach","--again","--prepared","--unbound","--no-watcher") and "=" not in word:
+        if word.startswith("--") and word not in ("--claim-self","--json","--detach","--again","--prepared","--unbound","--no-watcher") and "=" not in word:
             index += 1
         index += 1
-    return (selected_config(selected_board,selected_path) or board_config()).absolute(), name or "registration", org_reader
+    return (selected_config(selected_board,selected_path) or board_config()).absolute(), name or "registration"
 
 
 def preflight(recipe, words):
-    if recipe == "guest" and "--register-home" in words:
-        return None
-    config, name, org_reader = selection(words)
-    proof = authorise(config,name,recipe,["malak","recipe",recipe,*words],org_reader=org_reader)
+    config, name = selection(words)
+    proof = authorise(config,name,recipe,["malak","recipe",recipe,*words])
     if proof["authority"] == "owner terminal" and any(word == "--brief" or word.startswith("--brief=") for word in words):
         reason = "the board lead must post the task; owner-confirmed starts with --brief cannot borrow its lead key"
         audit(config,name,recipe,proof["caller"],False,reason)

@@ -48,7 +48,7 @@ def workers(connection, name):
         elif evidence.get("phase") == "adopted":
             state = "adopted"
         elif evidence.get("phase") == "guest":
-            state = "guest"
+            state = "reader"
         else:
             state = "running" if live else "exited"
         unread = connection.unread(person["id"]) if state == "exited" else None

@@ -82,7 +82,7 @@ impl Sources {
             let Some(id) = record["id"].as_str() else {
                 continue;
             };
-            if public_pin(&record["board_key"]).as_deref() != Some(pin) {
+            if board_id::public_pin(&record["board_key"]).as_deref() != Some(pin) {
                 continue;
             }
             self.add(
@@ -162,7 +162,7 @@ impl Sources {
         if let Some(guests) = managed_seats::read::<Vec<Value>>(&guest_path)? {
             for guest in guests {
                 let (Some(target), Some(id), Some(path)) = (
-                    public_pin(&guest["pin"]),
+                    board_id::public_pin(&guest["pin"]),
                     guest["inbox"]
                         .as_str()
                         .and_then(|inbox| inbox.strip_prefix("to/")),
@@ -232,7 +232,7 @@ impl Sources {
     }
 }
 
-pub(super) fn json_files(path: &Path) -> Result<Vec<PathBuf>, Error> {
+pub(in crate::cli) fn json_files(path: &Path) -> Result<Vec<PathBuf>, Error> {
     let Some(directory) = config::open_owned_directory(path, true).map_err(config::io_error)?
     else {
         return Ok(Vec::new());
@@ -249,15 +249,6 @@ pub(super) fn json_files(path: &Path) -> Result<Vec<PathBuf>, Error> {
     }
     paths.sort();
     Ok(paths)
-}
-
-fn public_pin(value: &Value) -> Option<String> {
-    let bytes: Vec<u8> = value
-        .as_array()?
-        .iter()
-        .map(|byte| u8::try_from(byte.as_u64()?).ok())
-        .collect::<Option<_>>()?;
-    (bytes.len() == 32).then(|| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn record_pin(value: &Value, id: &str, path: &str) -> Result<String, Error> {

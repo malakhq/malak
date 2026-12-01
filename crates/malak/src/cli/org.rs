@@ -3,6 +3,7 @@
 pub(in crate::cli) mod activation;
 pub(in crate::cli) mod bounded;
 pub(in crate::cli) mod calls;
+pub(in crate::cli) mod inbox;
 pub(in crate::cli) mod lifecycle;
 pub(in crate::cli) mod pulse;
 pub(in crate::cli) mod rail;

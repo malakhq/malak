@@ -6,7 +6,7 @@ struct Organisation {
     lead: Fixture,
     other: Fixture,
     chief: Fixture,
-    guest: PathBuf,
+    sender: PathBuf,
 }
 
 impl Organisation {
@@ -31,8 +31,8 @@ impl Organisation {
             "relay/*:read,get",
             "to/*:read,get",
         ];
-        let guest = other.enrol("reader-lead", &grants);
-        let chief_guest = other.enrol("reader-chief", &grants);
+        let sender = other.enrol("reader-lead", &grants);
+        let chief_sender = other.enrol("reader-chief", &grants);
         let seat = |path: &Path| {
             json!({
                 "board":"other", "config":other.config,
@@ -46,7 +46,7 @@ impl Organisation {
                 "other":{"config":other.config,"active":true},
             },
             "chief_of_staff":{"name":"chief"}, "candidate":null,
-            "seats":{"lead:malak":[seat(&guest)],"chief_of_staff:chief":[seat(&chief_guest)]},
+            "seats":{"lead:malak":[seat(&sender)],"chief_of_staff:chief":[seat(&chief_sender)]},
             "rail_age_days":30,"lead_silent_minutes":60,"work_stale_minutes":30,"ramp_minutes":10,
         });
         let folder = chief.state.join("org");
@@ -59,7 +59,7 @@ impl Organisation {
             lead,
             other,
             chief,
-            guest,
+            sender,
         }
     }
 
@@ -118,7 +118,7 @@ fn a_brief_read_seat_cannot_send_to_the_other_board() {
     let org = Organisation::new();
 
     let output = output(participant_command(
-        &org.guest,
+        &org.sender,
         &["send", "briefs", "Forged"],
     ));
 

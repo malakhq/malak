@@ -58,6 +58,16 @@ const MALAK_BLOCK_START: &str =
     "<!-- malak:begin (managed by malak recipe agents-md; remove with --remove) -->";
 const MALAK_BLOCK_END: &str = "<!-- malak:end -->";
 
+#[test]
+fn the_guest_recipe_is_unavailable() {
+    let board = Fixture::new();
+    let mut command = board.recipe("guest");
+    command.arg("--help");
+    let result = output(command);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown shipped recipe"));
+}
+
 struct Fixture {
     home: Rc<BoardHome>,
     config: PathBuf,
@@ -3670,27 +3680,6 @@ fn inbox_names_worker_start_refuses_new_underscore_names_before_enrolling() {
 }
 
 #[test]
-fn inbox_names_guest_refuses_new_underscore_names_before_enrolling() {
-    let board = Fixture::new();
-    board.start();
-    let mut guest = board.recipe("guest");
-    guest
-        .args(["old_guest", "--out"])
-        .arg(board.home.path().join("new-guest"));
-
-    let result = output(guest);
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("1 to 24"));
-    assert!(
-        !board.status()["participants"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|person| person["name"] == "old_guest")
-    );
-}
-
-#[test]
 fn forwarding_refuses_a_manager_handover_for_another_board() {
     let parent = Fixture::new();
     parent.start();
@@ -4473,8 +4462,6 @@ mod queue;
 
 #[path = "recipes/examples.rs"]
 mod examples;
-#[path = "recipes/guest.rs"]
-mod guest;
 #[path = "fixtures/terminal.rs"]
 mod terminal;
 

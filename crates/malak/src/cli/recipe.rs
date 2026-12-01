@@ -35,8 +35,7 @@ const BOARD_CONFIG: &str = "__board-config";
 const AUDIENCE_DEFAULT: &str = "__audience-default";
 const BOARD_NAME: &str = "__board-name";
 const BOARD_LIST: &str = "__board-list";
-const REGISTER_GUEST: &str = "__register-guest";
-const GUEST_REPLIES: &str = "__guest-replies";
+const ORG_INBOX: &str = "__org-inbox";
 const SESSION_PROCESS: &str = "__session-process";
 const WORKER_EXIT: &str = "__worker-exit";
 const WORKER_STARTED: &str = "malak-worker-started\n";
@@ -145,11 +144,6 @@ const RECIPES: &[(&str, &str, Script)] = &[
         "forward",
         "Pass a message through the lead with its source.",
         script!("forward"),
-    ),
-    (
-        "guest",
-        "Enrol a cross-board guest with a reply inbox.",
-        script!("guest"),
     ),
     (
         "handoff",
@@ -426,22 +420,10 @@ pub(super) fn run(args: Args, config: Option<PathBuf>) -> Result<ExitCode, Error
             return Ok(ExitCode::SUCCESS);
         }
         Some("brief") => return super::briefs::put_recipe(arguments, config),
-        Some(REGISTER_GUEST) => {
-            let [board, seat] = arguments else {
-                return Err(Error::refused(
-                    "supply the receiving board name and guest seat",
-                ));
-            };
-            let board = board
-                .to_str()
-                .ok_or_else(|| Error::refused("use a UTF-8 board name"))?;
-            super::guest_inbox::register(config, board, Path::new(seat))?;
-            return Ok(ExitCode::SUCCESS);
-        }
-        Some(GUEST_REPLIES) if arguments.is_empty() => {
-            let records: Vec<_> = super::guest_inbox::for_lead(&config)
+        Some(ORG_INBOX) if arguments.is_empty() => {
+            let records: Vec<_> = super::org::inbox::for_lead(&config)
                 .into_iter()
-                .flat_map(|guest| guest.read(None))
+                .flat_map(|inbox| inbox.read(None))
                 .map(|record| participant::json_message(record.label, &record.body))
                 .collect();
             output::line(format_args!("{}", serde_json::Value::Array(records)))?;
@@ -774,7 +756,6 @@ fn help_before_recipe_position(name: &str, arguments: &[OsString]) -> bool {
             | ("agents-md", "--remove")
             | ("answer", "--task")
             | ("demo", "--yes" | "--keep")
-            | ("guest", "--json")
             | ("lead-up", "--list" | "--tree")
             | ("queue", "--prepared" | "--no-watcher")
             | (
