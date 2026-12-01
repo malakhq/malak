@@ -37,3 +37,18 @@ class ReaderSeatNamesTests(unittest.TestCase):
         self.assertEqual(second, "org-" + "d" * 20)
         for name in (first, second):
             org_seats.board.check_new_participant_name(name)
+
+
+class PeerLabelTests(unittest.TestCase):
+    def test_all_is_reserved_for_broadcasts(self):
+        with self.assertRaisesRegex(org_state.board.RecipeError, "reserved"):
+            org_state.check_peer_label({}, "all", "lead")
+
+    def test_a_chief_label_cannot_collide_with_a_lead(self):
+        roster = {"leads": {"same": {"active": True}}}
+        with self.assertRaisesRegex(org_state.board.RecipeError, "chief of staff 'same' and lead 'same'"):
+            org_state.check_peer_label(roster, "same", "top")
+
+    def test_a_lead_label_cannot_collide_with_the_chief(self):
+        with self.assertRaisesRegex(org_state.board.RecipeError, "lead 'same' and chief of staff 'same'"):
+            org_state.check_peer_label({"top_lead": {"name": "same"}}, "same", "lead")

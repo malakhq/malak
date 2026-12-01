@@ -115,7 +115,7 @@ def issue_target(top, roster, name, reader, session, old, target_name, config, i
         old.remove(prior)
     org_state.save(top, roster)
     if is_top:
-        grants = ["lead:send", "questions:send", "top/leads:send,read,get,ack",
+        grants = ["lead:send", "questions:send", "top/leads:send,read,get,ack", "peers:send,read,get",
                   "cos/ramp:read,get,ack", "top/ramp:read,get,ack", f"{issued['inbox']}:read,get,ack",
                   "rail:read,get", "briefs:read,get", "calls:read,get", "orders:read,get"]
     else:

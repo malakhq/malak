@@ -149,6 +149,7 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
     let timing = timing(Some(roster), now)?;
     let mut top = reader.open_board(None)?;
     let ramp = records::retained(&top.config, &mut top.session, &["top/ramp", "cos/ramp"])?;
+    let peers = super::peers::projection(roster, &mut top)?;
     let (seated, ready) = super::ramp::status(
         roster
             .candidate
@@ -190,7 +191,7 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
                 && now.saturating_sub(start) >= roster.ramp_minutes.saturating_mul(60_000)
         });
         let events = rail::reader_projection(reader, name, &messages);
-        rows.push(row(
+        let mut lead_row = row(
             name,
             &messages,
             &events,
@@ -199,9 +200,19 @@ pub(in crate::cli) fn view(reader: &Reader, now: u64) -> Result<Vec<Value>, Erro
             reachable,
             overdue,
             &timing,
-        ));
+        );
+        super::peers::pulse(&mut lead_row, &top.board, roster, name, &peers, &messages)?;
+        rows.push(lead_row);
     }
-    let mut chief = own(reader, now)?;
+    let (mut chief, own_messages) = own_with_messages(reader, now)?;
+    super::peers::pulse(
+        &mut chief,
+        &top.board,
+        roster,
+        &reader.name,
+        &peers,
+        &own_messages,
+    )?;
     if let Some(start) = seated.filter(|_| !ready) {
         chief = ramp_row(
             chief,
@@ -278,6 +289,10 @@ fn ramp_row(
 
 /// The brief view's own-board pulse; this does not grant the pulse API to leads.
 pub(in crate::cli) fn own(reader: &Reader, now: u64) -> Result<Value, Error> {
+    own_with_messages(reader, now).map(|(row, _)| row)
+}
+
+fn own_with_messages(reader: &Reader, now: u64) -> Result<(Value, Vec<Value>), Error> {
     let mut seat = reader.open_board(None)?;
     let messages = records::retained(
         &seat.config,
@@ -324,7 +339,7 @@ pub(in crate::cli) fn own(reader: &Reader, now: u64) -> Result<Value, Error> {
             result["on"].as_str().unwrap_or("idle")
         ));
     }
-    Ok(result)
+    Ok((result, messages))
 }
 
 fn midnight_ms(

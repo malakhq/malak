@@ -10,6 +10,10 @@ For foreign `get` and `read`, a lead home seat resolves only its own recorded
 T3/T4 reader seat; that path never sends or acknowledges. Subs and directly
 selected owner reader seats remain board-local. The owner mailbox keeps each
 board’s own reader leased to its mailbox process.
+Peer sends are a separate client convention: an active lead uses its own
+registered T4 seat to post notes on the organisation's top-board `peers`
+channel. Mention and rate checks live in that client layer. Recipients publish
+pointer notices only on their own home board; no foreign lead writer is opened.
 `MALAK_HANDOVER` and `--handover` are refused with the new spelling.
 `malak upgrade` renames existing seat files and client path records, and updates
 only generated agent configuration proven by Malak’s installation manifest.

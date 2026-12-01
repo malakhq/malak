@@ -32,6 +32,7 @@ operations! {
     Recover => ("recover", Changes),
     CreateBoard => ("create board", Changes),
     OwnerOrder => ("owner order", Changes),
+    OwnerPeer => ("owner peer note", Changes),
     OwnerOrderSeat => ("owner order seat", Changes),
 }
 

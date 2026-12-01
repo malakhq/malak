@@ -296,6 +296,7 @@ fn reconcile(settings: &config::Board) {
                 .is_ok_and(|config| config.board.socket_folder == settings.socket_folder)
         })
     {
+        let _ = crate::cli::org::peers::on_command(Some(entry.path.clone()));
         let _ = crate::cli::org::lifecycle::on_command(Some(entry.path));
     }
 }

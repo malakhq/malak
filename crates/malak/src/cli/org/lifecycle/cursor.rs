@@ -346,7 +346,7 @@ impl Cursor {
     }
 
     pub(super) fn save(&self, folder: &Directory) -> Result<(), Error> {
-        state::write(folder, "rail-sync.json", "rail-sync.tmp", self)
+        super::super::state::write(folder, "rail-sync.json", "rail-sync.tmp", self)
     }
 }
 

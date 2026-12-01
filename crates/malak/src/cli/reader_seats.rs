@@ -113,6 +113,7 @@ pub(super) fn valid(grant: &Grant, id: Option<&ParticipantId>) -> bool {
                     // T4: a lead's registered top-board seat.
                     2 => match pattern {
                         "lead" | "questions" => action == Action::Send,
+                        "peers" => matches!(action, Action::Send | Action::Read | Action::Get),
                         "top/leads" => matches!(
                             action,
                             Action::Send | Action::Read | Action::Get | Action::Ack

@@ -743,9 +743,12 @@ fn complete_inner(
     Ok(ExitCode::SUCCESS)
 }
 
-fn report_order_access(count: usize) -> Result<(), Error> {
-    if count > 0 {
-        output::result(&format!("Added order access to {count} seats."))?;
+fn report_order_access(changes: super::org::orders::upgrade::AccessChanges) -> Result<(), Error> {
+    if changes.orders > 0 {
+        output::result(&format!("Added order access to {} seats.", changes.orders))?;
+    }
+    if changes.peers > 0 {
+        output::result(&format!("Added peer access to {} seats.", changes.peers))?;
     }
     Ok(())
 }

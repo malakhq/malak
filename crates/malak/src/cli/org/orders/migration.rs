@@ -25,6 +25,12 @@ pub(super) fn read(config: &Path) -> Result<Option<Roles>, Error> {
         skipped_ids: BTreeSet::new(),
         skipped: BTreeSet::new(),
     };
+    if !roles.top_verified
+        && let Some(id) = roster["owner"]["id"].as_str()
+    {
+        roles.skipped_ids.insert(id.into());
+        roles.skipped.insert(format!("owner ({id})"));
+    }
     for (name, lead) in roster["leads"].as_object().into_iter().flatten() {
         if lead["active"] == true && board_id::from_record(lead, "board_id", "config").is_none() {
             roles.skipped.insert(format!("lead:{name}"));
@@ -53,7 +59,7 @@ pub(super) fn read(config: &Path) -> Result<Option<Roles>, Error> {
 pub(super) fn report(config: &Path, skipped: &BTreeSet<String>) -> Result<(), Error> {
     for role in skipped {
         output::details(
-            "Skipped unresolved order role.",
+            "Skipped unresolved organisation role.",
             &[
                 ("Config", &config.to_string_lossy()),
                 ("Role", role),

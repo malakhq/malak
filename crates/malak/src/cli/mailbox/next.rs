@@ -39,6 +39,7 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     let started = now_ms();
     check_preview_board(config.clone())?;
     let _ = crate::cli::org::lifecycle::on_command(config.clone());
+    let _ = crate::cli::org::peers::on_command(config.clone());
     let settings = Arc::new(Config::read(config.clone())?.board);
     let (mut reader, _) = owner_for_board(&settings)?;
     let shown = Store::open(&settings.state)?;
@@ -98,6 +99,7 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
         if now >= next_refresh {
             if view.model.viewer.as_deref() == Some("lead") {
                 let _ = crate::cli::org::lifecycle::on_command(config.clone());
+                let _ = crate::cli::org::peers::on_command(config.clone());
             }
             if print_orders(&config, &shown, &mut output)? {
                 return Ok(());
@@ -369,7 +371,7 @@ impl View {
 
     fn is_lead_event(&self, event: &Event) -> bool {
         event.event == "stored"
-            && event.id.as_deref() != Some("lead")
+            && (event.id.as_deref() != Some("lead") || event.channel.as_deref() == Some("lead"))
             && matches!(
                 event.channel.as_deref(),
                 Some("lead" | "questions" | "orders")
@@ -395,6 +397,10 @@ impl View {
                 return Ok(false);
             }
             plain::ensure_preview(&mut self.model, event, self.previews.as_mut());
+            if event.id.as_deref() == Some("lead")
+                && !matches!(self.model.preview(&address), super::model::PreviewState::Ready(preview) if preview.peer_notice()) {
+                return Ok(false);
+            }
             if plain::write_plain(output, &render::plain_event(&self.model, event))? {
                 if address.channel == "lead" {
                     shown.mail_shown(&address, now_ms());
@@ -514,7 +520,7 @@ impl<W: Write> History<'_, W> {
         let Some(preview) = self.previews.fetch(self.viewer, address)? else {
             return Ok(None);
         };
-        if preview.sender == "lead" {
+        if preview.sender == "lead" && !preview.peer_notice() {
             return Ok(None);
         }
         let event = Event::historical(address, &preview);

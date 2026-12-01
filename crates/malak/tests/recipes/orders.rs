@@ -406,13 +406,6 @@ fn an_unseated_owner_task_refusal_does_not_open_the_owner_order_key() {
 #[test]
 fn a_roster_reader_cannot_send_work_through_the_task_recipe() {
     let (top, _, _) = org::organisation();
-    let before = top.status()["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|channel| channel["name"] == "lead")
-        .unwrap()["head"]
-        .clone();
     let roster: Value =
         serde_json::from_slice(&fs::read(top.state.join("org/roster.json")).unwrap()).unwrap();
     let reader = roster["seats"][format!("lead:{BOARD}")]
@@ -430,14 +423,13 @@ fn a_roster_reader_cannot_send_work_through_the_task_recipe() {
     assert!(!result.status.success());
     let reason = String::from_utf8_lossy(&result.stderr);
     assert!(reason.contains("only a lead"), "{reason}");
-    assert_eq!(
-        top.status()["channels"]
-            .as_array()
-            .unwrap()
+    // Board notices may land on `lead` meanwhile, so check for this task's text, not the head.
+    let posted = messages(&top.lead(&["read", "--json", "lead"]));
+    assert!(
+        posted
             .iter()
-            .find(|channel| channel["name"] == "lead")
-            .unwrap()["head"],
-        before
+            .all(|message| message["text"] != "No task authority."),
+        "{posted:?}"
     );
 }
 
@@ -482,6 +474,10 @@ fn upgrade_adds_only_order_ack_to_existing_managed_workers_once() {
 }
 
 fn without_order_access(board: &Fixture, id: &str) {
+    without_channel_access(board, id, "orders");
+}
+
+pub(super) fn without_channel_access(board: &Fixture, id: &str, channel: &str) {
     use malak::{Action, Grant};
     use malak_core::{LocalClient, OwnerCredential};
     use malak_transport_unix::UnixTransport;
@@ -498,7 +494,7 @@ fn without_order_access(board: &Fixture, id: &str) {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|rule| rule[0] != "orders")
+        .filter(|rule| rule[0] != channel)
     {
         let mask = rule[1].as_u64().unwrap();
         old.allow(

@@ -161,6 +161,7 @@ pub(in crate::cli) fn ensure(config: &Path) -> Result<(), Error> {
         let destination = settings.state.join("owner.seat");
         let grant = crate::cli::grant(&[
             "orders:send,read,get".into(),
+            "peers:send,get".into(),
             "lead:get".into(),
             "to/*:get".into(),
         ])?;
@@ -177,6 +178,7 @@ pub(in crate::cli) fn ensure(config: &Path) -> Result<(), Error> {
         )?;
         registry.record(&id, Path::new(&file))?;
         owner_commands::create_channel_quiet(client, "orders")?;
+        owner_commands::create_channel_quiet(client, "peers")?;
         roster["owner"] = json!({"id":id.as_str(),"seat":destination});
         managed_seats::write(&path, &roster)
     };
@@ -188,16 +190,20 @@ pub(in crate::cli) fn ensure(config: &Path) -> Result<(), Error> {
 }
 
 pub(super) fn open(config: &Path) -> Result<(Session, String), Error> {
-    caller_policy::command(
-        Some(config.into()),
-        Operation::OwnerOrder,
-        "owner",
-        Scope::OwnerOnly,
-    )?;
+    open_for(config, Operation::OwnerOrder)
+}
+
+pub(in crate::cli) fn open_peer(config: &Path) -> Result<(Session, String), Error> {
+    open_for(config, Operation::OwnerPeer)
+}
+
+fn open_for(config: &Path, operation: Operation) -> Result<(Session, String), Error> {
+    caller_policy::command(Some(config.into()), operation, "owner", Scope::OwnerOnly)?;
     if !std::io::stdin().is_terminal() {
-        return Err(Error::refused(
-            "owner order commands require an interactive terminal",
-        ));
+        return Err(Error::refused(format!(
+            "{} commands require an interactive terminal",
+            operation.policy().0
+        )));
     }
     let roster = seats::load(config)?
         .ok_or_else(|| Error::refused("owner orders require the top board's organisation setup"))?;

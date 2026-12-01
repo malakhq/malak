@@ -261,6 +261,19 @@ pub(super) struct Body {
 }
 
 impl Preview {
+    pub fn peer_notice(&self) -> bool {
+        self.proven
+            && self.sender == "lead"
+            && self.kind == "note"
+            && self
+                .reply_to
+                .as_ref()
+                .is_some_and(|reply| reply.channel == "peers")
+            && self.text.as_deref().is_some_and(|text| {
+                text.starts_with("Peer notice from ") || text.starts_with("Peer reminder from ")
+            })
+    }
+
     pub fn at_ms(&self) -> u64 {
         let [seconds, nanos] = self.sent_at;
         seconds

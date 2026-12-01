@@ -138,6 +138,12 @@ impl Command {
     }
 
     pub(super) fn execute(mut self, config: Option<PathBuf>) -> Result<(), Error> {
+        if matches!(&self, Self::Send { channel, .. } if channel == "peers")
+            && super::org::peers::selected_top(&config)?.is_some()
+        {
+            return super::org::peers::send(self, config);
+        }
+        let _ = super::org::peers::on_command(config.clone());
         let _ = super::org::lifecycle::on_command(config.clone());
         if matches!(self, Self::Read { .. } | Self::Get { .. })
             && let Some(mut seat) = super::org::seats::foreign(&config)?
@@ -281,6 +287,7 @@ impl Command {
         let deadline = Instant::now() + Duration::from_secs(*wait).min(Limits::default().read_wait);
         let mut interval = Duration::ZERO;
         loop {
+            let _ = super::org::peers::on_command(session.config());
             let (mut output, header) = session.read_command(channels, interval, *limit, || {
                 Output::messages(*json, *agent, offset.unwrap_or(0))
             })?;
@@ -311,6 +318,17 @@ impl Command {
         body: Option<Vec<u8>>,
     ) -> Result<Value, Error> {
         self.execute_reply(session, body).map(|(_, value)| value)
+    }
+
+    pub(in crate::cli) fn execute_on(
+        self,
+        session: &mut Session,
+        body: Vec<u8>,
+        accepted: impl FnOnce(&Map<String, Value>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let (output, header) = self.exchange(session, Some(body))?;
+        accepted(&header)?;
+        output.ok(&header, false)
     }
 
     /// Run the command for a tool: the text a model reads, and the same facts as JSON.
@@ -389,6 +407,16 @@ impl Command {
         board: Option<&str>,
         extensions: &std::collections::BTreeMap<String, String>,
     ) -> Result<(Output, Map<String, Value>), Error> {
+        let reads_peers = match &self {
+            Self::Get { channel, .. } => channel == "peers",
+            Self::Read { channels, .. } => channels.iter().any(|channel| channel == "peers"),
+            _ => false,
+        };
+        if reads_peers
+            && let Some(roster) = super::org::peers::selected_top(&session.source_config)?
+        {
+            super::org::peers::check_read(&session.source_config, &roster)?;
+        }
         let (frame, output, wait) = match self {
             Self::Send {
                 channel,
@@ -609,6 +637,7 @@ pub(super) fn read_for_hook(
     channel: String,
     config: Option<PathBuf>,
 ) -> Result<Option<(String, presentation::Message)>, Error> {
+    let _ = super::org::peers::on_command(config.clone());
     let command = Command::Read {
         channels: vec![channel],
         limit: Some(1),
@@ -1411,7 +1440,10 @@ fn random_number() -> Result<u128, Error> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-fn read_body(argument: Option<&str>, maximum: Option<usize>) -> Result<Vec<u8>, Error> {
+pub(in crate::cli) fn read_body(
+    argument: Option<&str>,
+    maximum: Option<usize>,
+) -> Result<Vec<u8>, Error> {
     let maximum = maximum
         .unwrap_or(usize::MAX)
         .min(Limits::default().body_bytes);

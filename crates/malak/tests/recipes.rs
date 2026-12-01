@@ -35,6 +35,8 @@ mod orders;
 mod org;
 #[path = "recipes/owner_commands.rs"]
 mod owner_commands;
+#[path = "recipes/peers.rs"]
+mod peers;
 #[path = "recipes/reader_issue.rs"]
 mod reader_issue;
 #[path = "fixtures/retained.rs"]
