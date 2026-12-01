@@ -9,7 +9,7 @@ use super::{
 use crate::cli::{
     board::OWNER_FOLDER,
     config::{self, io_error},
-    guest_inbox::{self, GuestShown},
+    org::inbox::{self, Shown as OrgShown},
     output::{self, now_ms},
     participant::{Session, message_block},
 };
@@ -84,7 +84,7 @@ pub(super) fn run(
     let mut reader = Some(reader);
     let mut output = io::stdout().lock();
     let mut loading = true;
-    let mut guest_shown = GuestShown::default();
+    let mut org_shown = OrgShown::default();
     let title = format!("{title} ({})", output::local_zone(now_ms()));
     let mut heading = output::Format::stdout().details(&title, &[]);
     for row in summary::lines(model, now_ms(), usize::MAX) {
@@ -109,7 +109,7 @@ pub(super) fn run(
             if !loading
                 && watch.is_some()
                 && model.viewer.as_deref() == Some("lead")
-                && !print_guests(settings, &mut guest_shown, &mut output)?
+                && !print_org(settings, &mut org_shown, &mut output)?
             {
                 return Ok(());
             }
@@ -189,16 +189,16 @@ pub(super) fn run(
     }
 }
 
-fn print_guests(
+fn print_org(
     settings: &config::Board,
-    shown: &mut GuestShown,
+    shown: &mut OrgShown,
     output: &mut impl Write,
 ) -> Result<bool, Error> {
-    for guest in guest_inbox::for_board(settings) {
-        for record in guest.read(None) {
+    for inbox in inbox::for_board(settings) {
+        for record in inbox.read(None) {
             let key = format!(
                 "{}/{}",
-                guest.key(),
+                inbox.key(),
                 record.label["channel"].as_str().unwrap_or("")
             );
             let (creation, position) = record.address()?;

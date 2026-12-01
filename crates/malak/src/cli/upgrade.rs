@@ -10,7 +10,9 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
+mod guests;
 mod notice;
+pub(super) use guests::changelog;
 pub(super) mod rekey;
 mod seats;
 mod source;
@@ -60,6 +62,7 @@ struct Restart {
 }
 
 struct Restarted<'a> {
+    guest_summary: bool,
     name: &'a str,
     run: String,
     previous: Option<String>,
@@ -107,7 +110,12 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
     let installing = source.local() || target != current;
     let root = board_list::directory()?;
     let seat_changes = seats::pending(explicit.clone())?;
-    let mut boards = collect_boards(&root, explicit.clone(), !installing && !options.rekey)?;
+    let guest_changes = guests::pending(explicit.clone())?;
+    let mut boards = collect_boards(
+        &root,
+        explicit.clone(),
+        !installing && !options.rekey && !guest_changes,
+    )?;
     let rotation = if options.rekey {
         Some(super::credentials::prepare_upgrade(explicit.clone())?)
     } else {
@@ -129,6 +137,7 @@ pub(super) fn run(explicit: Option<PathBuf>, options: Options) -> Result<ExitCod
         && boards.running.is_empty()
         && !refresh_agents
         && !seat_changes
+        && !guest_changes
         && !options.rekey
     {
         caller.confirm()?;
@@ -337,7 +346,7 @@ fn finish_pending(
     caller: &serde_json::Value,
     rotation: Option<super::credentials::UpgradePlan>,
 ) -> Result<ExitCode, Error> {
-    if !refresh && boards.is_empty() && rotation.is_none() {
+    if !refresh && boards.is_empty() && rotation.is_none() && !guests::pending(None)? {
         return up_to_date();
     }
     complete(
@@ -599,21 +608,42 @@ fn complete_inner(
     }
     output::result(heading)?;
     let mut stopped = std::collections::BTreeMap::new();
+    let retiring_guests = guests::pending(boards.iter().map(|board| board.config.clone()))?;
+    if rotation.is_some() || retiring_guests {
+        // Guest retirement, like rotation, needs custody before mutation.
+        // Ordinary upgrades retain their existing per-board restart path.
+        for board in boards {
+            let previous = match stop(board, caller) {
+                Ok(previous) => previous,
+                Err(error) => {
+                    super::caller_policy::account::record(
+                        &board.config,
+                        "upgrade restart",
+                        &board.run,
+                        caller,
+                        Err(&error),
+                    )?;
+                    output::details(
+                        &format!("Could not restart {}.", board.name),
+                        &[
+                            ("Config", &board.config.to_string_lossy()),
+                            ("Reason", &error.to_string()),
+                        ],
+                    )?;
+                    return Err(Error::unavailable("some upgrade steps failed"));
+                }
+            };
+            stopped.insert(board.config.clone(), previous);
+        }
+    }
     if let Some(plan) = &rotation {
-        // Stop every planned running board before any credential save. On a
-        // failure leave the completed stops visible and require a fresh plan.
-        let result = (|| {
-            for board in boards {
-                stopped.insert(board.config.clone(), stop(board, caller)?);
-            }
-            super::credentials::execute_upgrade(plan, caller)
-        })();
-        result?;
+        super::credentials::execute_upgrade(plan, caller)?;
     }
     seats::run(None)?;
     for board in boards {
         seats::run(Some(board.config.clone()))?;
     }
+    let guest_summaries = guests::run(boards.iter().map(|board| board.config.clone()))?;
     let mut failed = false;
     let mut hooks_changed = false;
     if refresh {
@@ -665,7 +695,9 @@ fn complete_inner(
             result.as_ref().map(|_| ()),
         )?;
         match result {
-            Ok(board) => {
+            Ok(mut board) => {
+                board.guest_summary =
+                    guest_summaries.contains(&super::board_id::read(&plan.config)?);
                 restarted.push(board);
                 output::result(&format!("Restarted {}.", plan.name))?;
             }
@@ -683,6 +715,8 @@ fn complete_inner(
     }
     if let Completion::Upgrade(previous) = completion {
         failed |= publish_notices(&mut restarted, previous.as_ref(), build)?;
+    } else if !guest_summaries.is_empty() && matches!(completion, Completion::Pending) {
+        failed |= publish_notices(&mut restarted, None, build)?;
     }
     if hooks_changed {
         output::result(HOOK_REVIEW)?;
@@ -712,6 +746,11 @@ fn publish_notices(
             continue;
         }
         let board_entry = if old == previous_build { entry } else { None };
+        let board_entry = if board.guest_summary {
+            guests::notice_entry(board_entry)
+        } else {
+            board_entry
+        };
         if let Err(error) = owner_commands::post_upgrade_notice(
             &mut board.client,
             &board.run,
@@ -796,6 +835,7 @@ fn restart<'a>(
         ));
     }
     Ok(Restarted {
+        guest_summary: false,
         name: &plan.name,
         run: running,
         previous,

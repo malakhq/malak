@@ -37,6 +37,120 @@ pub(super) fn organisation() -> (Fixture, Fixture, Fixture) {
     (top, a, b)
 }
 
+fn top_notice() -> (Fixture, Fixture, Value) {
+    let (top, home, _) = organisation();
+    let roster: Value =
+        serde_json::from_slice(&fs::read(top.state.join("org/roster.json")).unwrap()).unwrap();
+    let seat = roster["seats"][&*format!("lead:{BOARD}")]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["top"] == true)
+        .unwrap();
+    let inbox = format!("to/{}", seat["id"].as_str().unwrap());
+    let receipt = serde_json::from_str(&top.lead(&[
+        "send",
+        "--json",
+        &inbox,
+        "A notice from the top board.",
+    ]))
+    .unwrap();
+    assert!(!home.state.join("guest-inboxes").exists());
+    (top, home, receipt)
+}
+
+fn notice_command(home: &Fixture, words: &[&str]) -> String {
+    let mut command = home.owner(words);
+    home.recipe_environment(&mut command);
+    run(command)
+}
+
+#[test]
+fn the_home_lead_reads_top_notices_from_its_roster_seat() {
+    let (_top, home, _) = top_notice();
+    let records = messages(&notice_command(&home, &["read", "--json", "lead"]));
+    let notice = records
+        .iter()
+        .find(|record| record["text"] == "A notice from the top board.")
+        .unwrap();
+    assert_eq!(notice["board"], "top");
+    assert_eq!(notice["presentation"], "information");
+}
+
+#[test]
+fn the_home_lead_acknowledges_top_notices_through_its_roster_seat() {
+    let (_top, home, receipt) = top_notice();
+    notice_command(&home, &["read", "lead"]);
+    notice_command(
+        &home,
+        &[
+            "ack",
+            "--creation",
+            receipt["creation"].as_str().unwrap(),
+            "lead",
+            &receipt["position"].to_string(),
+        ],
+    );
+    assert!(!notice_command(&home, &["read", "lead"]).contains("A notice from the top board."));
+}
+
+#[test]
+fn the_home_lead_watcher_surfaces_top_notices() {
+    let (_top, home, _) = top_notice();
+    let mut command = home.owner(&[
+        "mailbox",
+        "--plain",
+        "--for",
+        "lead",
+        "--next",
+        "--timeout",
+        "2",
+    ]);
+    home.recipe_environment(&mut command);
+    let watched = run(command);
+    assert!(
+        watched.contains("A notice from the top board."),
+        "{watched}"
+    );
+}
+
+#[test]
+fn upgrade_preserves_legacy_top_readers_with_a_stale_config_alias() {
+    let (top, _, _) = organisation();
+    let path = top.state.join("org/roster.json");
+    let mut roster: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let pin = roster["top_board_id"].clone();
+    let seat = roster["seats"][&*format!("lead:{BOARD}")]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|seat| seat["top"] == true)
+        .unwrap();
+    let id = seat["id"].as_str().unwrap().to_owned();
+    seat.as_object_mut().unwrap().remove("board_id");
+    seat["config"] = json!(top.home.path().join("old-missing-alias.toml"));
+    fs::write(&path, roster.to_string()).unwrap();
+    let limits_path = top.state.join("reader-grant-limits.json");
+    let mut limits: Value = serde_json::from_slice(&fs::read(&limits_path).unwrap()).unwrap();
+    limits.as_object_mut().unwrap().remove(&id);
+    fs::write(limits_path, limits.to_string()).unwrap();
+    fs::write(
+        top.state.join(format!("launches/{id}.json")),
+        json!({"id":id,"board":pin,"phase":"guest","ready":false}).to_string(),
+    )
+    .unwrap();
+    let command = top.owner(&["upgrade", "--version", env!("CARGO_PKG_VERSION")]);
+    run(owner_actor::command(command, Some("upgrade")));
+    let status = top.status();
+    let person = status["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id)
+        .unwrap();
+    assert_eq!(person["revoked"], false);
+}
+
 #[test]
 fn org_setup_leaves_the_top_lead_unclaimed() {
     let (top, _, _) = organisation();
@@ -84,7 +198,7 @@ fn foreign_reads_use_only_the_callers_recorded_reader_seat() {
     .unwrap();
     let message = &value["messages"][0];
     assert_eq!(message["presentation"], "information");
-    assert_eq!(message["guest_board"], "second");
+    assert_eq!(message["board"], "second");
     assert_eq!(message["fetch"]["board"], "second");
     assert_eq!(message["fetch"]["creation"], creation);
     let offset = message["fetch"]["offset"].to_string();
@@ -150,7 +264,7 @@ fn mcp_get_pages_foreign_facts_with_a_checked_creation() {
         assert_ne!(result.is_error, Some(true), "{result:?}");
         let value = result.structured_content.unwrap();
         assert_eq!(value["messages"][0]["presentation"], "information");
-        assert_eq!(value["messages"][0]["guest_board"], "second");
+        assert_eq!(value["messages"][0]["board"], "second");
         client.cancel().await.unwrap();
     });
 }

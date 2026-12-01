@@ -25,6 +25,16 @@ pub(super) fn valid(id: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+/// Decode a public board-key pin stored by the legacy client registry.
+pub(super) fn public_pin(value: &serde_json::Value) -> Option<String> {
+    let bytes: Vec<u8> = value
+        .as_array()?
+        .iter()
+        .map(|byte| u8::try_from(byte.as_u64()?).ok())
+        .collect::<Option<_>>()?;
+    (bytes.len() == 32).then(|| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 pub(super) fn same(left: &Path, right: &Path) -> bool {
     read(left)
         .ok()

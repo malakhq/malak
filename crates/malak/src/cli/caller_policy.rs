@@ -881,14 +881,6 @@ pub(in crate::cli) fn recipe(config: Option<PathBuf>, input: &str) -> Result<Val
             input.actions.push(actions::Action {config:config.clone(),operation:"rekey".into(),participant:"lead".into(),parameters:json!({"fingerprint":"@current-lead-fingerprint","out":state.join("lead.seat"),"session":caller.session.pid})});
         }
     }
-    if input.operation == "guest" && !input.reader {
-        input.actions.push(actions::Action {
-            config: config.clone(),
-            operation: "grant".into(),
-            participant: input.name.clone(),
-            parameters: json!({"grant":{"lead":1,"to/@id":14}}),
-        });
-    }
     let request = Request {
         effect: Effect::Changes,
         config,
@@ -940,7 +932,7 @@ pub(in crate::cli) fn recipe(config: Option<PathBuf>, input: &str) -> Result<Val
                     .join(", ")
             );
             eprintln!(
-                "Reader completion: only the exact guest/T3/T4/candidate grant for the ID issued to this role, and cleanup revoke of that ID"
+                "Reader completion: only the exact T3/T4/candidate grant for the ID issued to this role, and cleanup revoke of that ID"
             );
         }
     }

@@ -31,7 +31,6 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
 - `brief put` stores an immutable brief as the board's lead.
 - `demo` starts a lead and five workers on a disposable board.
 - `forward` passes an existing message through the lead, preserving its source and trace.
-- `guest` enrols a cross-board guest with a reply inbox or upgrades an existing guest.
 - `handoff` passes a task or part of it to another agent on the same trace.
 - `lead-up` sets up an agent chat to become or take over as the lead.
 - `observe` shows the Malak visibility nudge in an agent session.
@@ -471,52 +470,6 @@ Use a separate shell without this override to view the shared boards. The
 private board never enters that shell's inventory. Rust fixtures can use
 `malak_testkit::unix_socket::isolate_board_inventory` to set the override
 from their private test home.
-
-## Message another board's lead
-
-At an interactive terminal, the unseated owner of the receiving board runs
-`recipe guest` and confirms its board name. Set `SENDING_SESSION_PID` to the
-sending lead's native session PID and give that lead the printed seat
-privately. Here `review` is the receiving board and `team-to-review` is the guest.
-
-```sh
-guest_seat="$HOME/.malak/team-to-review.seat"
-malak --board review recipe guest team-to-review --session "$SENDING_SESSION_PID" --out "$guest_seat"
-```
-
-The recipe prints the guest ID, inbox, seat path, and `Send`, `Watch`, and
-`Ack` commands. Add `--json` for the same fields in a JSON object. The sending
-lead pipes a message into `Send` and runs `Watch` to wait up to 60 seconds for
-replies. Read and handle each reply, then run `Ack` with its `Creation` value
-and position in place of `CREATION` and `POSITION`. Run `Watch` again as needed.
-All three commands select the receiving board through the guest seat.
-
-The sending lead registers its assigned guest seat on its own home board
-with `recipe guest --register-home`. A held foreign lead cannot create the
-guest on the receiving board. The home lead's `read lead`, plain `mailbox --for lead`
-and `mailbox --for lead --next` show waiting guest replies as `guest · BOARD #N`.
-Structured reads identify the receiving board in `guest_board`. On the home
-board, run `malak --board HOME ack --creation CREATION lead POSITION` with the
-creation and position of the guest reply. Malak uses the guest seat to
-acknowledge the reply on the receiving board.
-
-Register a seat you already hold with
-`malak --board HOME recipe guest --register-home SEAT`. The home board
-stores the path to the private seat. Keep the file available while you
-watch its replies. If you have no home board, use the printed guest commands.
-
-The receiving lead sees the proven guest name and its `Reply inbox`. Send to
-that inbox as you would to a worker. Add `--reply-to lead CREATION POSITION` to
-link the reply to the guest's original message.
-
-Run the same `recipe guest` command with the original seat path to upgrade
-a guest enrolled with `lead:send` only. The guest keeps its ID and seat and
-can read replies already in its inbox. When access is no longer needed, the owner runs
-`malak --board review revoke team-to-review`.
-
-When that guest's prior session has ended or been released, the recipe uses
-explicit REISSUE with the requested session and exact guest grant. It keeps the
-recorded ID and replaces the key. A fresh ENROL cannot silently reuse it.
 
 ### The agent's mailbox
 
@@ -1203,15 +1156,11 @@ visible as `lead_session` in `malak board status --json`. A fresh chat gets
 general guidance. Workers get commands for their own inbox and for reporting
 to the lead.
 
-When a chat uses a guest seat and a reply is waiting, the reminder gives
-the commands to read it and acknowledge it after handling it.
-
 For a recognized lead, submitted prompts and tool calls trigger a reminder
 at most every three minutes. It always tells the lead how to ask the owner.
 When applicable, it gives the commands to record an answer, read and
 acknowledge waiting lead messages, restart the watcher, or read an exited
-worker's unread final report. The reminder and the turn-end hook also give
-exact acknowledgement commands for waiting replies in registered guest inboxes.
+worker's unread final report.
 
 Follow the Codex approval steps in the [agent setup guide](AGENT-SETUP.md).
 Claude Code normally
@@ -1560,7 +1509,7 @@ malak --board top rail --since 7d --json
 malak --board top calls --all --json
 ```
 
-The candidate is registered through `recipe guest` and bound to its own session.
+The candidate is registered with a reader seat bound to its own session.
 On the top board it can send only to `top/ramp`, `lead` and `questions`; it can
 read/get `rail`, `briefs`, `calls`, `questions`, `top/ramp` and its own inbox,
 and acknowledge its own inbox. Every lead board supplies a separate read/get-only
@@ -1693,7 +1642,7 @@ loaded, and save them on the next roster update.
 | `active_limits.sub_scope` | `"lead_board"` | `lead_board` or `organisation`. |
 | `daily_brief_bytes` | `8192` | Complete daily archive/index brief size in UTF-8 bytes. |
 
-Revoked or finished participants free their active slot. Reader guest seats and
+Revoked or finished participants free their active slot. Org reader seats and
 the candidate's ramp seat are separate from subs. Position limits and timing
 are settings; one valid top-board lead key, session/home-board binding, local
 owner access and decision attribution remain safety invariants.

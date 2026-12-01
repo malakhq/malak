@@ -573,11 +573,11 @@ fn json_message_includes_empty_text_for_an_empty_body() {
 #[test]
 fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
     let board = Fixture::new();
-    let (inbox, guest) = board.enrol("guest");
+    let (inbox, sender) = board.enrol("sender");
     let registry = board.socket.path().join(".malak/durative");
     std::fs::create_dir_all(&registry).unwrap();
     std::fs::copy(&board.config, registry.join("board.toml")).unwrap();
-    let receipt = call(&guest, &["send", "--json", "lead", "guest question"]);
+    let receipt = call(&sender, &["send", "--json", "lead", "sender question"]);
     let receipt: Value = serde_json::from_str(&receipt).unwrap();
     let creation = receipt["creation"].as_str().unwrap();
     let mut reply = Command::new("sh");
@@ -605,7 +605,7 @@ fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
         .unwrap();
 
     assert_empty_send_refused(output);
-    assert!(messages(&call(&guest, &["read", "--json", &inbox])).is_empty());
+    assert!(messages(&call(&sender, &["read", "--json", &inbox])).is_empty());
 
     let output = reply.arg("-").output().unwrap();
     assert!(
@@ -613,7 +613,7 @@ fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let received = messages(&call(&guest, &["read", "--json", &inbox]));
+    let received = messages(&call(&sender, &["read", "--json", &inbox]));
     assert_eq!(received.len(), 1);
     assert_eq!(received[0]["text"], "First line\nSecond line\n");
 }

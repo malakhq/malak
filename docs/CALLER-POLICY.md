@@ -57,7 +57,7 @@ The explicit `reissue` command also calls the shared check: a bound
 lead may reissue its own subs, while reissuing `lead` is owner-only. Each allowed
 or refused request records its caller. Registered reader grants must still
 match their complete template.
-An owner-confirmed guest/adopt recipe carries its single-use registration
+An owner-confirmed adopt recipe carries its single-use registration
 permit into REISSUE. The child resolves the existing ID to that same permitted
 name, board and reader classification, then consumes the existing permit through
 the shared checker. A registration permit cannot reissue the lead.
@@ -190,7 +190,7 @@ A held seat keeps its existing precedence and refusals. No flag grants authority
 | `upgrade` | Changes | No prompt only with no running boards, no held seat and no `--rekey`; rotation always requires typed `upgrade`. `--rekey --dry-run` is read-only; the ordinary upgrade preview retains its existing owner prompt. |
 | `uninstall` (including `--dry-run`) | Changes | Existing `uninstall` prompt and account preflight remain; dry-run does not bypass its operation policy. |
 | Private `upgrade finish` | Changes | Existing confirmation or exact checked child continuation. |
-| `recipe lead-up`, `guest`, `adopt`, `worker-start`, `queue` | Changes | Existing recipe confirmation/role plan; registration, seats or launch state change. |
+| `recipe lead-up`, `adopt`, `worker-start`, `queue` | Changes | Existing recipe confirmation/role plan; registration, seats or launch state change. |
 | `recipe org setup`, `add-lead`, `remove-lead`, `reseat` | Changes | Existing owner confirmation; writes roster/seats. |
 | `recipe top add`, `switch` | Changes | Existing candidate-name confirmation; changes seats/active lead. |
 | `recipe demo`, `demo --remove` | Changes | Existing planned-run/removal confirmation; creates or removes a demo board. |
@@ -336,8 +336,7 @@ No path borrows a lead key or gives a T3 reader mutation authority.
 
 A message body cannot generate reissue metadata or a notice deduplication key.
 Those require a proven board lifecycle identity matching its sender and named
-participant. CLI and MCP views share the check. Reusing a live guest with another
-requested PID/start time refuses and points to explicit `malak reissue`.
+participant. CLI and MCP views share the check.
 
 Orders require the proven lead and kind `note`, the exact kind emitted by
 `recipe order`. Their `Until` time, or the existing eight-hour default, still

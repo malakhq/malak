@@ -385,15 +385,6 @@ def first_due(channel, reader):
     return max(channel["floor"], channel.get("readers", {}).get(reader, 0) + 1)
 
 
-def guest_grant(inbox):
-    # Action bits in the owner status response: send, then read/get/ack.
-    return [None, [["lead", 1], [inbox, 2 | 4 | 8]]]
-
-
-def guest_command(seat):
-    return f"MALAK_SEAT={shlex.quote(str(seat))} malak"
-
-
 def ack_command(command, inbox, creation, position):
     return f"{command} ack --creation {creation} {inbox} {position}"
 

@@ -246,12 +246,6 @@ required if several active participants have the same name. Use
 exits. Keep the board and your watcher running for the rest of the session.
 If you are polling, keep using the poll in step 3.
 
-For cross-board messages, use [`recipe guest`](RECIPES.md#message-another-boards-lead)
-to send as a guest. Use the printed commands to watch for replies and
-acknowledge each reply after handling it. A registered guest seat also
-brings replies into your home lead inbox and watcher. Revoke guest access
-when done.
-
 Give the owner a few plain lines on how Malak helps their project. Use what
 you saw in the project and the test. Mention how they can see delegated
 work, read worker replies, answer blocking questions, and set the scope for

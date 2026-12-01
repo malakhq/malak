@@ -85,23 +85,29 @@ def issue_board(top, roster, name, target):
     issue_target(top, roster, name, reader, session, old, target, org_state.config_for(entry), False)
 
 
+def enrol_reader(config, name, path, session):
+    result = board.malak("--config", config, "enrol", name, "--out", path,
+                         "--session", str(session["pid"]), "--reader-seat", "--json")
+    issued = json.loads(result.stdout)
+    issued["inbox"] = f"to/{issued['id']}"
+    return issued
+
+
 def issue_target(top, roster, name, reader, session, old, target_name, config, is_top,prior=None):
     receiving_id = board_id(Path(config))
     key = hashlib.sha256(f"{name}:{receiving_id}".encode()).hexdigest()
     path = org_state.folder(top) / f"{key}.seat"
-    # guest is the one registration path. A fresh seat also makes a
-    # competing enrolment fail rather than reuse somebody else's seat.
+    # Each roster reader starts with an empty grant, completed only by its
+    # single-use role permit after its identity has been saved in the roster.
     path.unlink(missing_ok=True)
     if prior:
         person=next(person for person in board.board_status(config)["participants"] if person["id"]==prior["id"])
-        guest_name=person["name"]
+        reader_name=person["name"]
     else:
-        guest_name = available_name(config, name)
-    caller.use_reader(config,name,prior,guest_name,session,top)
-    result = board.malak("--config", config, "recipe", "guest", guest_name,
-                         "--out", path, "--session", str(session["pid"]), "--json", "--org-reader", "--defer-reader-grant")
-    guest = json.loads(result.stdout)
-    seat = {"board": target_name, "board_id": receiving_id, "config": str(config), "id": guest["id"],
+        reader_name = available_name(config, name)
+    caller.use_reader(config,name,prior,reader_name,session,top)
+    issued = enrol_reader(config, reader_name, path, session)
+    seat = {"board": target_name, "board_id": receiving_id, "config": str(config), "id": issued["id"],
             "seat": str(path), "top": is_top}
     # Persist each issued identity before granting, so interrupted runs can revoke it.
     old.append(seat)
@@ -110,14 +116,12 @@ def issue_target(top, roster, name, reader, session, old, target_name, config, i
     org_state.save(top, roster)
     if is_top:
         grants = ["lead:send", "questions:send", "top/leads:send,read,get,ack",
-                  "cos/ramp:read,get,ack", "top/ramp:read,get,ack", f"{guest['inbox']}:read,get,ack",
+                  "cos/ramp:read,get,ack", "top/ramp:read,get,ack", f"{issued['inbox']}:read,get,ack",
                   "rail:read,get", "briefs:read,get", "calls:read,get"]
     else:
         grants = [f"{channel}:read,get" for channel in READ_CHANNELS]
     try:
-        board.malak("--config", config, "grant", guest["id"], *grants)
-        if is_top:
-            board.malak("--config", reader["config"], "recipe", "guest", "--register-home", path)
+        board.malak("--config", config, "grant", issued["id"], *grants)
     except (board.RecipeError, OSError, ValueError):
         revoke_seat(seat)
         path.unlink(missing_ok=True)

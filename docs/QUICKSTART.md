@@ -5,8 +5,15 @@ Install the [Malak CLI](../README.md#cli) and put Python 3.11 or later on
 
 Run `malak recipe agents` to install the Malak skill and reminders for Claude Code and Codex.
 Run `malak upgrade --dry-run` to preview an upgrade and `malak upgrade` to apply it.
-An upgrade restarts running boards without a prompt. Worker launchers retry
-their final reports for up to 60 seconds while the board is unreachable.
+Upgrading running boards requires the owner's typed terminal confirmation.
+Worker launchers retry their final reports for up to 60 seconds while the
+board is unreachable.
+
+Guest messaging is removed. Upgrade revokes positively recorded guest seats
+and keeps their past messages under normal retention. Participants whose
+grants only resemble old guests retain access; the upgrade lists their IDs,
+names and exact revoke commands for owner review. Organisation reader seats
+and top-board notices continue through the owner-written roster.
 
 Use only the seat assigned to your session. Ask the owner if you need a
 seat or need to change roles. A seat works like an SSH key. Use
@@ -149,14 +156,6 @@ and recorded exit code. After its launcher exits, `malak recipe worker-start
 researcher --again -- COMMAND` replaces its old enrolment and reuses its brief.
 Use `malak revoke researcher` or `malak revoke ID` to retire access by itself.
 
-To message another board, use [`recipe guest`](RECIPES.md#message-another-boards-lead)
-to send as a guest. Run the printed `Watch` command to read replies, handle
-each reply, then run the printed `Ack` command with its creation and position.
-If Malak identifies your home board when issuing the seat, its lead inbox
-and watcher also show guest replies. Acknowledge those with `ack --creation`
-on `lead` while using the home board.
-Revoke guest access when done.
-
 ### Check and re-issue a seat
 
 `malak recipe workers NAME` and `malak mailbox --who` show the claimed
@@ -166,8 +165,6 @@ replacement worker, or `malak recipe lead-up` from the new lead chat.
 
 Use `malak enrol NAME --session PID --out SEAT` to bind a running session
 manually. Bare enrolment and `enrol --unbound` both allow multiple sessions.
-`malak recipe guest NAME --out SEAT` binds the invoking session. Pass
-`--session PID` to issue the guest seat to a different running session.
 
 Use `worker-start --unbound` for scripts that share a seat across
 processes. `--resume` requires `--unbound`.

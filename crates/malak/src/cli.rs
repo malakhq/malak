@@ -23,7 +23,6 @@ mod client_transport;
 mod config;
 mod credentials;
 mod examples;
-mod guest_inbox;
 mod help;
 mod hook;
 mod mailbox;
@@ -639,9 +638,9 @@ impl Args {
                     serde_json::json!({"lead_seat":lead_seat,"lead_account":lead_account}),
                     claims_unknown,
                 )?;
-                let (config, _) = board_for_start(self.config)?;
+                let (config, path) = board_for_start(self.config)?;
                 caller_policy::reserve_start(&config, &proof)?;
-                board::start(config, lead_seat, lead_account)
+                board::start(&path, config, lead_seat, lead_account)
             }
             Command::Board {
                 command: Board::Status { target, json },

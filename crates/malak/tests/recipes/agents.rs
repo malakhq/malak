@@ -83,11 +83,11 @@ fn installs_skills_and_hooks_for_existing_clients() {
 }
 
 #[test]
-fn a_worker_session_makes_no_refused_calls_when_a_guest_posts_to_lead() {
+fn a_worker_session_makes_no_refused_calls_when_a_sender_posts_to_lead() {
     let board = fixture();
     board.start();
     run(agents(&board, &["--yes"]));
-    let guest = board.enrol("guest", &["lead:send"]);
+    let sender = board.enrol("sender", &["lead:send"]);
     let root = board.home.path();
     let brief = root.join("brief");
     fs::write(&brief, "Check the mailbox").unwrap();
@@ -132,10 +132,10 @@ fn a_worker_session_makes_no_refused_calls_when_a_guest_posts_to_lead() {
         root.join("worker-mailbox-ready").is_file().then_some(())
     });
     run(participant_command(
-        &guest,
-        &["send", "--kind", "note", "lead", "Guest note"],
+        &sender,
+        &["send", "--kind", "note", "lead", "Sender note"],
     ));
-    let status = wait_for_event("the worker to see the guest note", || {
+    let status = wait_for_event("the worker to see the sender note", || {
         worker.0.try_wait().unwrap()
     });
     assert!(status.success(), "worker exited with {status}");

@@ -45,6 +45,6 @@ with log.open("w") as output, subprocess.Popen(
     try:
         wait_for_output(log, "Mailbox activity")
         Path("worker-mailbox-ready").touch()
-        wait_for_output(log, "guest sent a note to lead")
+        wait_for_output(log, "sender sent a note to lead")
     finally:
         mailbox.terminate()

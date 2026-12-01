@@ -94,7 +94,7 @@ struct Board {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     local_mechanism: std::sync::OnceLock<Arc<dyn Mechanism>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    upgrade_changelog: std::sync::OnceLock<&'static str>,
+    upgrade_changelog: std::sync::OnceLock<std::borrow::Cow<'static, str>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     stopped: std::sync::atomic::AtomicBool,
     retention_thread: Mutex<Option<std::thread::Thread>>,
@@ -254,8 +254,8 @@ impl Owner {
     /// notice lists no changes.
     #[doc(hidden)]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub fn set_upgrade_changelog(&self, changelog: &'static str) {
-        let _ = self.board.upgrade_changelog.set(changelog);
+    pub fn set_upgrade_changelog(&self, changelog: impl Into<std::borrow::Cow<'static, str>>) {
+        let _ = self.board.upgrade_changelog.set(changelog.into());
     }
 
     /// Issue a participant handle for the lead.
@@ -526,7 +526,11 @@ impl Board {
                 "upgrade notice requires different build IDs",
             ));
         }
-        let changelog = self.upgrade_changelog.get().copied().unwrap_or_default();
+        let changelog = self
+            .upgrade_changelog
+            .get()
+            .map(|text| text.as_ref())
+            .unwrap_or_default();
         let body = upgrade_notice::message(previous, installed, changelog, entry);
         let trace = run.to_string();
         let sender = RecordSender {

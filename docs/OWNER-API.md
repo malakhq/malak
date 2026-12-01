@@ -60,6 +60,13 @@ connection. Repeating the same request within the run uses the same message
 ID. The owner door refuses requests for other destinations, caller-supplied
 message content, and general `SEND`.
 
+Malak can add guest-removal and legacy-review counts from its private
+`upgrade/guest-removal.json` receipt. Its shape is `{"revoked_ids": [...],
+"at": "RFC3339"}` and its mode is 0600. The notice uses a fixed template plus
+counts; it includes no participant names, board content or agent text.
+Messages in retired guest channels remain available under normal retention.
+Retained channels continue to use normal board grants.
+
 Reopening a board with a stored notice requires a build that recognizes the
 owner sender in its journal.
 
@@ -108,7 +115,7 @@ event is `REISSUE` with the actual connection's sender trace.
 
 `REKEY` keeps its existing meaning: change the recorded ID's key/session while
 preserving its grant. Owner-reader slots continue to reuse their recorded IDs
-through REKEY. Guest and adopt recipes use REISSUE when explicitly reusing an
+through REKEY. Adopt recipes use REISSUE when explicitly reusing an
 existing participant; `worker-start --again` still revokes and enrols a new ID.
 
 ## Move or restore a local board
@@ -251,7 +258,7 @@ inaccessible times appear as a dash.
 
 ## CLI reader registration
 
-The stock org/guest/candidate and owner-reader registration code passes the
+The stock org/candidate and owner-reader registration code passes the
 hidden CLI flag `enrol --reader-seat`. The CLI stores the resulting participant
 ID in owner-only `state/reader-seats.json`; classification survives a restart
 and REKEY of that ID, with no flag or other action required on REKEY. Revocation

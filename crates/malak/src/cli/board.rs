@@ -301,6 +301,7 @@ fn step(text: &str) {
 }
 
 pub(super) fn start(
+    config_path: &Path,
     config: Board,
     lead_seat: Option<PathBuf>,
     lead_account: Option<String>,
@@ -383,7 +384,7 @@ pub(super) fn start(
         managed.record(&malak::ParticipantId::lead(), &lead_seat)?;
     }
     drop(managed);
-    board_owner.set_upgrade_changelog(super::upgrade::CHANGELOG);
+    board_owner.set_upgrade_changelog(super::upgrade::changelog(config_path, &config)?);
     step("store opened");
     for name in STANDARD_CHANNELS {
         board_owner.create_channel(name)?;

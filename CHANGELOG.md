@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Remove the guest recipe and open cross-board reply registration. Upgrade
+  revokes positively recorded outsider seats and retains their messages;
+  participants whose grants only resemble old guests keep access and are
+  listed for owner review. Roster-authorized org seats and top-board notices
+  remain. Foreign org read/get JSON uses `board` instead of `guest_board`.
+  The existing hidden upgrade-changelog setter accepts owned text so Malak can
+  add a fixed-template removal count without a wire or journal change.
+
 - Add owner-confirmed `rekey --everywhere`, `rekey --lead BOARD`,
   `revoke --everywhere [NAME_OR_ID]`, `revoke --stop-sessions` and opt-in
   `upgrade --rekey`, with read-only reach plans and interrupted publication repair.
@@ -26,8 +34,7 @@
   child-action permits preserve confirmed workflows. This CLI policy does not
   isolate same-user raw owner clients; use separate users or sandboxes for that
   boundary.
-- Refuse live guest reuse with a different requested session. Require
-  proven board lifecycle identity before generating reissue suggestions or
+- Require proven board lifecycle identity before generating reissue suggestions or
   suppressing duplicate notices in CLI/MCP views. Orders require the
   proven lead and kind `note`, matching the order recipe; expiry stays unchanged.
 
@@ -37,8 +44,8 @@
   retries retain their receipt. Fresh ENROL never revives an ended or released
   participant: use the explicit owner REISSUE operation (`malak reissue`) with
   its expected fingerprint and complete requested grant. Reissue saves that
-  grant before replacing the key/session and records its caller. Guest and
-  adoption reuse now use REISSUE; recorded owner readers continue using REKEY.
+  grant before replacing the key/session and records its caller.
+  Adoption reuse now uses REISSUE; recorded owner readers continue using REKEY.
 
 - Add owner-confirmed top-lead seating, candidate ramp progress, resumable
   fingerprint-checked switching, and daily archive/index briefs. New seats use
@@ -174,7 +181,7 @@
 
 - Add `malak recipe adopt` to bring a running Claude Code or Codex session
   onto a local board with its own inbox and session-bound handover.
-- Bind local worker, guest and lead handovers to their assigned sessions. Show
+- Bind local worker and lead handovers to their assigned sessions. Show
   claim status and refused attachments in the mailbox and `recipe workers`.
   Use `enrol --session PID` to bind a running session manually.
 - Make `mailbox --next` skip the lead's own messages and remember which messages
@@ -188,11 +195,6 @@
 - Record owner questions and quoted answers from supported Claude Code and
   Codex question tools on the chat's lead board. Show short, actionable
   reminders for leads and workers.
-- Print the guest inbox acknowledgement command from `recipe guest` and
-  show it in the reminder when a guest reply is waiting.
-- Show replies from registered guest handovers in the home lead inbox,
-  mailbox watcher and turn-end hook. Route acknowledgements back through
-  the guest handover. Register existing handovers with `recipe guest --register-home`.
 
 ## v0.1.1 (2026-11-24)
 

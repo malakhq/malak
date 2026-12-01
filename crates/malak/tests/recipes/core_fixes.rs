@@ -145,57 +145,6 @@ fn explicit_reissue_replaces_the_complete_grant_and_records_its_caller() {
 }
 
 #[test]
-fn an_ended_guest_is_reused_through_explicit_reissue() {
-    ended_guest_reissue(false);
-}
-
-#[test]
-fn a_confirmed_owner_can_reissue_an_ended_guest_without_another_prompt() {
-    ended_guest_reissue(true);
-}
-
-fn ended_guest_reissue(owner: bool) {
-    let board = Fixture::new();
-    board.start();
-    let mut session = RunningWorker(Command::new("sleep").arg("120").spawn().unwrap());
-    let seat = board.home.path().join("guest");
-    let mut command = board.recipe("guest");
-    command.args(["sender", "--out"]).arg(&seat);
-    command.args(["--session", &session.0.id().to_string()]);
-    run(if owner {
-        owner_actor::command(command, Some(BOARD))
-    } else {
-        command
-    });
-    let before = board.status();
-    let id = participant(&before, "sender")["id"].clone();
-    session.0.kill().unwrap();
-    session.0.wait().unwrap();
-    wait_for_event("the guest session to end", || {
-        (participant(&board.status(), "sender")["claim"]["state"] == "ended").then_some(())
-    });
-    let mut command = board.recipe("guest");
-    command.args(["sender", "--out"]).arg(&seat);
-    command.args(["--session", &std::process::id().to_string()]);
-
-    run(if owner {
-        owner_actor::command(command, Some(BOARD))
-    } else {
-        command
-    });
-
-    let after = board.status();
-    assert_eq!(participant(&after, "sender")["id"], id);
-    assert_eq!(participant(&after, "sender")["claim"]["state"], "bound");
-    let entries = fs::read_to_string(board.state.join("launches/attempts.jsonl")).unwrap();
-    assert!(
-        entries
-            .lines()
-            .any(|line| serde_json::from_str::<Value>(line).unwrap()["recipe"] == "reissue")
-    );
-}
-
-#[test]
 fn a_sub_cannot_reissue_through_the_owner_cli() {
     let board = Fixture::new();
     board.start();

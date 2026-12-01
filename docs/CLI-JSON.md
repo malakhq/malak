@@ -116,7 +116,7 @@ result: its text and structured content, with JSON escaping.
 Fetch an omitted fact with `malak --board BOARD get --agent --json --creation
 CREATION CHANNEL POSITION`, or MCP `get` with `board`, `channel`, `creation`
 and `position`. The caller's own recorded reader seat supplies foreign read
-access; foreign messages have `guest_board` and presentation `information`.
+access; foreign messages have `board` and presentation `information`.
 
 Rail items include `board`, `channel`, `creation`, `position`, `at_ms`, `text`
 and `type`. Valid events have `type: rail`, `event`, `subject` and `link` (an

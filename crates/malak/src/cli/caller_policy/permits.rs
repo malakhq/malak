@@ -127,6 +127,11 @@ pub(super) fn issue(
         if role.boards.is_empty() || result.contains_key(&role.role) {
             return Err(Error::refused("reader plan has an empty or duplicate role"));
         }
+        if role.reader && role.role == "registration" {
+            return Err(Error::refused(
+                "reader registration requires an organisation role",
+            ));
+        }
         if role.reader && !role.additional_grants.is_empty() {
             return Err(Error::refused("reader plans cannot add worker grants"));
         }
@@ -446,6 +451,15 @@ pub(super) fn child(
     if let Some(path) = std::env::var_os("MALAK_CALLER_PERMIT") {
         paths.push(path.into());
     }
+    child_with_paths(caller, request, actual, paths)
+}
+
+fn child_with_paths(
+    caller: &Caller,
+    request: &Request,
+    actual: &Value,
+    paths: Vec<PathBuf>,
+) -> Result<Option<Authorisation>, Error> {
     for path in paths {
         let Ok((mut file, mut permit)) = open(&path, caller) else {
             continue;
@@ -459,12 +473,12 @@ pub(super) fn child(
         };
         let id = id.parse::<ParticipantId>()?;
         let name = &permit.used[board];
+        // Old generic reader permits must never complete as worker permits.
+        if permit.role.role == "registration" && permit.role.reader {
+            continue;
+        }
         let mode = if permit.role.role == "registration" {
-            if permit.role.reader {
-                "guest"
-            } else {
-                "worker"
-            }
+            "worker"
         } else if permit.role.role.starts_with("candidate:") && same_board(board, &permit.issuer) {
             "candidate"
         } else if same_board(board, &permit.issuer) {
@@ -473,7 +487,6 @@ pub(super) fn child(
             "t3"
         };
         let final_grant = match mode {
-            "guest" => super::super::grant(&["lead:send".into(), format!("to/{id}:read,get,ack")])?,
             "worker" => {
                 let mut rules = vec![
                     "lead:send".into(),
@@ -732,6 +745,11 @@ fn registration(
     {
         return Err(Error::refused(
             "reader permit does not authorise this participant or registration type",
+        ));
+    }
+    if reader && permit.role.role == "registration" {
+        return Err(Error::refused(
+            "reader registration requires an organisation role",
         ));
     }
     if reader && permit.role.role != "registration" && !grant.rules().is_empty() {
@@ -1101,6 +1119,28 @@ mod tests {
         let request = fixture.request();
         permit.used.insert(fixture.config.clone(), "reader".into());
         assert!(registration(&permit, &request, true, &Grant::default()).is_err());
+    }
+
+    #[test]
+    fn a_retired_generic_reader_permit_cannot_grant_an_inbox() {
+        let fixture = Fixture::new();
+        let mut permit = fixture.permit();
+        let id = "0123456789abcdef0123456789abcdef";
+        permit.role.role = "registration".into();
+        permit.issued_ids.insert(fixture.config.clone(), id.into());
+        permit.used.insert(fixture.config.clone(), "reader".into());
+        fixture.save(&permit);
+        let mut request = fixture.request();
+        request.operation = "grant".into();
+        request.participant = id.into();
+        let grant =
+            crate::cli::grant(&["lead:send".into(), format!("to/{id}:read,get,ack")]).unwrap();
+        let actual = super::super::grant_parameters(&grant);
+        assert!(
+            child_with_paths(&fixture.caller, &request, &actual, vec![fixture.path])
+                .unwrap()
+                .is_none()
+        );
     }
     #[test]
     fn the_configured_permit_lifetime_is_bounded() {
