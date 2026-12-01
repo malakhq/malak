@@ -408,10 +408,11 @@ def load_carried_changes(build, env):
                 name = PurePosixPath(os.fsdecode(row.split(b"\t", 2)[2]))
                 parts = name.parts
                 allowed = (len(parts) >= 2 and parts[0] == ".github") or (
-                    len(parts) >= 4 and parts[0] == "crates" and parts[2] == "tests")
+                    len(parts) >= 4 and parts[0] == "crates" and parts[2] == "tests") or (
+                    len(parts) >= 3 and parts[:2] == ("scripts", "tests"))
                 if name.is_absolute() or ".." in parts or not allowed:
                     raise ReleaseError(f"carried change {path.name!r} touches a path outside .github/ "
-                                       f"or crates/*/tests/: {str(name)!r}")
+                                       f"or crates/*/tests/ or scripts/tests/: {str(name)!r}")
         changes.append(CarriedChange(path.name, introduced, patch))
     return tuple(changes)
 

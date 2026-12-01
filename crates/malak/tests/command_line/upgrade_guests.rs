@@ -42,12 +42,47 @@ impl Upgrade {
                 &json!({"id":id,"board":pin,"phase":"guest","name":"outside-sender","ready":false}),
             );
         }
-        Self {
+        let fixture = Self {
             install,
             source,
             board,
             inbox,
             seat,
+        };
+        fixture.wait_for_setup_witness();
+        fixture
+    }
+
+    fn wait_for_setup_witness(&self) {
+        // Readiness precedes the independent witness task. These setup
+        // authority changes are synced; finish their publication before
+        // upgrade inspects the journal without taking custody.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Ok(journal) =
+                malak_journal::ReadOnlyJournal::inspect(self.board.socket.path().join("st"))
+            {
+                let mut changed = 0;
+                let mut published = 0;
+                for (at, bytes) in journal.accepted_entries().unwrap() {
+                    let mut entry = minicbor::Decoder::new(bytes);
+                    entry.array().unwrap();
+                    assert_eq!(entry.u8().unwrap(), 1);
+                    match entry.u8().unwrap() {
+                        19 => (), // Handing off a witness does not trigger another.
+                        20 => published = published.max(entry.u64().unwrap()),
+                        _ => changed = at.sequence,
+                    }
+                }
+                if published >= changed {
+                    return;
+                }
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "setup witness did not catch up before upgrade"
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

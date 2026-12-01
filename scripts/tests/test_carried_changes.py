@@ -93,6 +93,62 @@ class CarriedChangeTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError, "outside .github/"):
             self.register(self.patch.replace(WORKFLOW.encode(), b"crates/example/src/clock.rs"))
 
+    def script_test_change(self, *, addition=False):
+        name = "scripts/tests/fixtures/runner.py"
+        path = self.repo / name
+        path.parent.mkdir(parents=True)
+        before = self.introduced
+        if not addition:
+            path.write_text("before\n")
+            before = self.commit("Original script fixture")
+        path.write_text("after\n")
+        introduced = self.commit("Correct the script fixture")
+        patch = self.command("diff", before, introduced, "--", name)
+        return before, introduced, self.register(patch, introduced)
+
+    def test_a_script_test_carry_is_accepted_and_applied(self):
+        before, introduced, changes = self.script_test_change()
+
+        active = carried_changes_for(self.repo, before, changes, self.env)
+        files = apply_carried_changes(self.files(before), active, self.repo, self.scratch, self.env)
+
+        self.assertEqual(files, self.files(introduced))
+
+    def test_a_script_test_introduction_gets_no_extra_patch(self):
+        _before, introduced, changes = self.script_test_change()
+
+        self.assertEqual(carried_changes_for(self.repo, introduced, changes, self.env), ())
+
+    def test_a_new_script_test_fixture_is_accepted_and_applied(self):
+        before, introduced, changes = self.script_test_change(addition=True)
+
+        active = carried_changes_for(self.repo, before, changes, self.env)
+        files = apply_carried_changes(self.files(before), active, self.repo, self.scratch, self.env)
+
+        self.assertEqual(files, self.files(introduced))
+
+    def test_an_unrelated_script_test_introduction_is_refused(self):
+        before, _introduced, changes = self.script_test_change()
+        tree = self.command("rev-parse", "HEAD^{tree}")
+        unrelated = git_output(self.repo, "commit-tree", tree, input=b"Unrelated root\n", env=self.env).strip()
+        changes = self.register(changes[0].patch, unrelated)
+
+        with self.assertRaisesRegex(ReleaseError, "unrelated introducing commit"):
+            carried_changes_for(self.repo, before, changes, self.env)
+
+    def test_a_script_test_carry_already_applied_is_refused(self):
+        _before, introduced, changes = self.script_test_change()
+
+        with self.assertRaisesRegex(ReleaseError, "does not apply"):
+            apply_carried_changes(self.files(introduced), changes, self.repo, self.scratch, self.env)
+
+    def test_a_script_test_carry_that_changes_nothing_is_refused(self):
+        before, introduced, changes = self.script_test_change()
+        changes = self.register(changes[0].patch.replace(b"+after\n", b"+before\n"), introduced)
+
+        with self.assertRaisesRegex(ReleaseError, "makes no changes"):
+            apply_carried_changes(self.files(before), changes, self.repo, self.scratch, self.env)
+
     def test_a_mixed_test_and_product_patch_is_refused(self):
         tests = self.patch.replace(WORKFLOW.encode(), b"crates/example/tests/clock.rs")
         product = self.patch.replace(WORKFLOW.encode(), b"crates/example/src/clock.rs")
@@ -101,7 +157,8 @@ class CarriedChangeTests(unittest.TestCase):
 
     def test_only_the_test_subtree_is_accepted(self):
         for name in ("Cargo.toml", "crates/example/Cargo.toml", "docs/clock.md",
-                     "scripts/check", "crates/example/tests", "crates/example/tests-other/clock.rs",
+                     "scripts/check", "scripts/release_export.py", "scripts/tests", "scripts/tests-other/a.py",
+                     "scripts/fixtures/a.py", "crates/example/tests", "crates/example/tests-other/clock.rs",
                      "crates/example/src/tests/clock.rs", "other/example/tests/clock.rs"):
             with self.subTest(name=name), self.assertRaisesRegex(ReleaseError, "outside .github/"):
                 self.register(self.patch.replace(WORKFLOW.encode(), name.encode()))
@@ -118,6 +175,26 @@ class CarriedChangeTests(unittest.TestCase):
                  b"rename from README\nrename to .github/README\n")
         with self.assertRaisesRegex(ReleaseError, "outside .github/"):
             self.register(patch)
+
+    def test_a_rename_from_script_tooling_into_script_tests_is_refused(self):
+        patch = (b"diff --git a/scripts/runner.py b/scripts/tests/runner.py\n"
+                 b"similarity index 100%\nrename from scripts/runner.py\n"
+                 b"rename to scripts/tests/runner.py\n")
+        with self.assertRaisesRegex(ReleaseError, "outside .github/"):
+            self.register(patch)
+
+    def test_a_rename_from_script_tests_into_script_tooling_is_refused(self):
+        patch = (b"diff --git a/scripts/tests/runner.py b/scripts/runner.py\n"
+                 b"similarity index 100%\nrename from scripts/tests/runner.py\n"
+                 b"rename to scripts/runner.py\n")
+        with self.assertRaisesRegex(ReleaseError, "outside .github/"):
+            self.register(patch)
+
+    def test_a_mixed_script_test_and_tooling_patch_is_refused(self):
+        tests = self.patch.replace(WORKFLOW.encode(), b"scripts/tests/runner.py")
+        tooling = self.patch.replace(WORKFLOW.encode(), b"scripts/runner.py")
+        with self.assertRaisesRegex(ReleaseError, "outside .github/"):
+            self.register(tests + tooling)
 
     def test_a_similarly_named_directory_is_refused(self):
         with self.assertRaisesRegex(ReleaseError, "outside .github/"):
