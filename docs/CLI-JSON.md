@@ -82,6 +82,14 @@ first returned body. Later READ messages start at byte zero.
 For UTF-8, the offset must fall on a character boundary. Use the
 addressed `get --agent --offset` command to continue a shortened body.
 
+A checked standing direction remains `kind: note` and gains an `order`
+object with `link`, `audience`, `until`, `state` and `end`. The link is
+`BOARD:CREATION:POSITION`; times are Unix milliseconds. A checked task link
+appears as `order_link` with `link`, `state` and `end`. A header that cannot
+be checked appears as `unverified_link` and carries no order authority.
+States are `in force`, `ended` or `withdrawn`. These labels do not change a
+task's ordinary trace or acknowledgement rule.
+
 ## Other JSON commands
 
 - `enrol --json` returns one object with the participant `id` and
@@ -103,6 +111,10 @@ addressed `get --agent --offset` command to continue a shortened body.
   messages by `sent_at`, then channel and position. Trace IDs are matched
   exactly. An empty result leaves standard output empty. Notices go to
   standard error.
+- `trace ID --json` adds checked order ancestry before the retained trace
+  messages. `trace --order BOARD:CREATION:POSITION --json` lists the order,
+  its readable restatements and linked tasks. An ancestor outside a sub's
+  grant is named as `order_above` with `text: not visible from this seat`.
 - `hook --describe --json` returns one object with `environment`,
   `context_byte_limit`, `events` and `monitor`.
 

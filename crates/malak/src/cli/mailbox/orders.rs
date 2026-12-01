@@ -12,10 +12,10 @@ use super::{
     model::{Address, Channel, Model, Participant, Preview, inbox_recipient},
     now_ms, status, text,
 };
+use crate::cli::org::orders::parse_utc;
 use crate::cli::{output, owner, participant::Session};
 use malak::Error;
 use std::{collections::BTreeMap, path::PathBuf};
-use time::{Date, Month, PrimitiveDateTime, Time};
 
 const CHANNEL: &str = "orders";
 const LEAD: &str = "lead";
@@ -40,6 +40,15 @@ struct Decision {
 }
 
 pub(super) fn run(config: Option<PathBuf>, plain: bool) -> Result<(), Error> {
+    if let Ok(view) = crate::cli::org::orders::View::for_reader(config.clone())
+        && view.facts.values().flatten().any(|record| {
+            record["headers"]
+                .as_object()
+                .is_some_and(|headers| headers.keys().any(|name| name.starts_with("x-order")))
+        })
+    {
+        return crate::cli::org::orders::list_view(&view, true, true);
+    }
     let status = status(&mut owner(config.clone())?, false)?;
     let Some((mut session, id)) = Session::open_preview(config) else {
         return Err(Error::unavailable("no seat to read the board with"));
@@ -167,7 +176,13 @@ pub(super) fn live(model: &Model) -> Vec<LiveOrder<'_>> {
 }
 
 fn is_order(message: &Preview) -> bool {
-    message.sender == LEAD && message.proven && message.kind == "note"
+    message.sender == LEAD
+        && message.proven
+        && message.kind == "note"
+        && !message
+            .headers
+            .as_object()
+            .is_some_and(|headers| headers.keys().any(|name| name.starts_with("x-order")))
 }
 
 fn decision_under(message: &Preview, orders: &Channel) -> Option<u64> {
@@ -251,36 +266,6 @@ fn ends_at(posted_ms: u64, text: &str) -> u64 {
         .find_map(|line| line.strip_prefix(UNTIL))
         .and_then(|value| parse_utc(value.trim()))
         .unwrap_or_else(|| posted_ms.saturating_add(DEFAULT_LENGTH_MS))
-}
-
-/// Read `YYYY-MM-DDTHH:MM:SSZ` as milliseconds since the Unix epoch.
-fn parse_utc(value: &str) -> Option<u64> {
-    let digits = |range: std::ops::Range<usize>| value.get(range)?.parse::<u32>().ok();
-    if value.len() != 20
-        || !value.is_ascii()
-        || [4, 7, 10, 13, 16, 19]
-            .iter()
-            .zip(['-', '-', 'T', ':', ':', 'Z'])
-            .any(|(at, expected)| value.as_bytes()[*at] != expected as u8)
-    {
-        return None;
-    }
-    let date = Date::from_calendar_date(
-        i32::try_from(digits(0..4)?).ok()?,
-        Month::try_from(u8::try_from(digits(5..7)?).ok()?).ok()?,
-        u8::try_from(digits(8..10)?).ok()?,
-    )
-    .ok()?;
-    let time = Time::from_hms(
-        u8::try_from(digits(11..13)?).ok()?,
-        u8::try_from(digits(14..16)?).ok()?,
-        u8::try_from(digits(17..19)?).ok()?,
-    )
-    .ok()?;
-    let seconds = PrimitiveDateTime::new(date, time)
-        .assume_utc()
-        .unix_timestamp();
-    u64::try_from(seconds).ok()?.checked_mul(1000)
 }
 
 /// The order a message says it was decided under: its creation and position.

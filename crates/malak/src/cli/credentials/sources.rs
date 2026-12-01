@@ -43,16 +43,8 @@ impl Sources {
         item
     }
 
-    pub fn board(&mut self, board: &config::Board, pin: &str) -> Result<(), Error> {
+    pub fn workers(&mut self, board: &config::Board, pin: &str) -> Result<(), Error> {
         let state = &board.state;
-        self.add(pin, "lead", &board.lead_seat(), state, "lead");
-        self.add(
-            pin,
-            "lead",
-            &board.lead_seat().with_extension("handover"),
-            state,
-            "lead",
-        );
         for path in json_files(&state.join("launches"))? {
             let Some(record) = managed_seats::read::<Value>(&path)? else {
                 continue;
@@ -75,6 +67,20 @@ impl Sources {
             let evidence = self.add(pin, id, &Path::new(directory).join("seat"), &path, "worker");
             evidence.launch = Some(record);
         }
+        Ok(())
+    }
+
+    pub fn board(&mut self, board: &config::Board, pin: &str) -> Result<(), Error> {
+        let state = &board.state;
+        self.add(pin, "lead", &board.lead_seat(), state, "lead");
+        self.add(
+            pin,
+            "lead",
+            &board.lead_seat().with_extension("handover"),
+            state,
+            "lead",
+        );
+        self.workers(board, pin)?;
         for path in json_files(&state.join("mailbox/readers"))? {
             let Some(record) = managed_seats::read::<Value>(&path)? else {
                 continue;
@@ -98,6 +104,12 @@ impl Sources {
         let roster_path = state.join("org/roster.json");
         if let Some(roster) = managed_seats::read::<Value>(&roster_path)? {
             let top = record_pin(&roster, "top_board_id", "top")?;
+            if let (Some(id), Some(path)) = (
+                roster["owner"]["id"].as_str(),
+                roster["owner"]["seat"].as_str(),
+            ) {
+                self.add(&top, id, Path::new(path), &roster_path, "owner");
+            }
             for (role, seats) in roster["seats"].as_object().into_iter().flatten() {
                 let key = format!("{top}/{role}");
                 self.role_labels.insert(key.clone(), role.clone());
@@ -252,14 +264,6 @@ pub(in crate::cli) fn json_files(path: &Path) -> Result<Vec<PathBuf>, Error> {
 }
 
 fn record_pin(value: &Value, id: &str, path: &str) -> Result<String, Error> {
-    value[id]
-        .as_str()
-        .filter(|pin| board_id::valid(pin))
-        .map(str::to_owned)
-        .or_else(|| {
-            value[path]
-                .as_str()
-                .and_then(|path| board_id::read(Path::new(path)).ok())
-        })
+    board_id::from_record(value, id, path)
         .ok_or_else(|| Error::refused("roster role has no verifiable board identity"))
 }

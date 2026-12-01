@@ -142,14 +142,37 @@ impl Command {
         if matches!(self, Self::Read { .. } | Self::Get { .. })
             && let Some(mut seat) = super::org::seats::foreign(&config)?
         {
-            if matches!(self, Self::Read { ack: true, .. }) {
+            let seen_orders = matches!(&self, Self::Read { ack:true, channels, .. } if channels.as_slice() == ["orders"]);
+            let home = if seen_orders {
+                let reader = super::org::seats::Reader::open(config.clone())?;
+                let target = super::board_id::read(&seat.config)?;
+                if !reader
+                    .roster
+                    .as_ref()
+                    .is_some_and(|roster| roster.is_top(&target))
+                {
+                    return Err(Error::refused(
+                        "only top-board orders record seen state on your home board",
+                    ));
+                }
+                Some((reader.home, target))
+            } else {
+                None
+            };
+            if matches!(self, Self::Read { ack: true, .. }) && !seen_orders {
                 return Err(Error::refused(
                     "cross-board reads never acknowledge; handle top-board notices through your home inbox",
                 ));
             }
-            let (output, header) =
+            let (mut output, header) =
                 self.exchange_context(&mut seat.session, None, Some(&seat.board))?;
-            return output.ok(&header, false);
+            let printed = output.take_printed();
+            output.ok(&header, false)?;
+            if let Some((home, board)) = home {
+                io::stdout().flush().map_err(io_error)?;
+                super::mailbox::upper_order_seen(&home, &board, printed)?;
+            }
+            return Ok(());
         }
         let inboxes = match &self {
             Self::Read {
@@ -300,6 +323,20 @@ impl Command {
         output.tool_result(header)
     }
 
+    /// Reading clients write their checked conventions as extension headers.
+    pub(in crate::cli) fn with_headers(
+        self,
+        session: &mut Session,
+        body: Vec<u8>,
+        headers: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Value, Error> {
+        if headers.keys().any(|name| !name.starts_with("x-")) {
+            return Err(Error::refused("conventions require x- headers"));
+        }
+        let (output, header) = self.exchange_headers(session, Some(body), None, headers)?;
+        output.tool_result(header).map(|(_, value)| value)
+    }
+
     /// Like `execute_reply` for a read, with only the messages `keep` accepts. `keep`
     /// may label a message.
     /// The second value is how many messages `keep` left out.
@@ -341,6 +378,16 @@ impl Command {
         session: &mut Session,
         body: Option<Vec<u8>>,
         board: Option<&str>,
+    ) -> Result<(Output, Map<String, Value>), Error> {
+        self.exchange_headers(session, body, board, &Default::default())
+    }
+
+    fn exchange_headers(
+        self,
+        session: &mut Session,
+        body: Option<Vec<u8>>,
+        board: Option<&str>,
+        extensions: &std::collections::BTreeMap<String, String>,
     ) -> Result<(Output, Map<String, Value>), Error> {
         let (frame, output, wait) = match self {
             Self::Send {
@@ -409,9 +456,13 @@ impl Command {
                             .map(
                                 u64::from(reply.is_some())
                                     + u64::from(content_type.is_some())
-                                    + u64::from(trace.is_some()),
+                                    + u64::from(trace.is_some())
+                                    + extensions.len() as u64,
                             )
                             .unwrap();
+                        for (name, value) in extensions {
+                            text(out, name, value);
+                        }
                         if let Some(trace) = &trace {
                             text(out, "trace", trace);
                         }
@@ -524,6 +575,14 @@ fn resolve_answers(
             .map(super::board_names::resolve)
             .transpose()?
             .or_else(|| session.config());
+        let orders = messages
+            .iter()
+            .any(presentation::Message::needs_orders)
+            .then(|| super::org::orders::View::orders_for_reader(config.clone()).ok())
+            .flatten();
+        let source_board = config
+            .as_deref()
+            .and_then(|config| super::board_id::read(config).ok());
         for message in messages {
             message.mark_owner_answer();
             let source = message
@@ -532,6 +591,9 @@ fn resolve_answers(
                 .transpose()?
                 .or_else(|| config.clone());
             message.resolve_recorded(source);
+            if let (Some(orders), Some(board)) = (&orders, &source_board) {
+                message.resolve_orders(orders, board);
+            }
         }
     }
     Ok(())
@@ -642,7 +704,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(in crate::cli) fn config(&self) -> Option<PathBuf> {
-        self.config.clone()
+        self.config.clone().or_else(|| self.source_config.clone())
     }
 
     fn new(config: Option<PathBuf>) -> Self {
@@ -720,6 +782,7 @@ impl Session {
                 return Err(Error::unavailable(LINK_DROPPED));
             }
             let path = seat_path(self.config.clone())?;
+            super::org::orders::owner::refuse_path(self.source_config.as_deref(), &path)?;
             let board = self
                 .check_board
                 .then(|| Config::read(self.config.clone()))
@@ -728,6 +791,7 @@ impl Session {
                 if let Some(config) = &board {
                     config.board.check_seat(&path, seat)?;
                 }
+                super::org::orders::owner::refuse_agent(self.source_config.as_deref(), seat)?;
                 mechanism(seat)
             };
             let (client, _) = ClientTransport::connect(|transport| {
@@ -1196,10 +1260,14 @@ fn attach_preview(seat: HandoverFile) -> Result<LocalClient<ClientTransport>, Er
 
 pub(super) fn preview_seat(config: Option<PathBuf>) -> Result<HandoverFile, Error> {
     let path = seat_path(config.clone())?;
+    super::org::orders::owner::refuse_path(config.as_deref(), &path)?;
     let seat = HandoverFile::read(&path)?;
     if config.is_some() {
-        Config::read(config)?.board.check_seat(&path, &seat)?;
+        Config::read(config.clone())?
+            .board
+            .check_seat(&path, &seat)?;
     }
+    super::org::orders::owner::refuse_agent(config.as_deref(), &seat)?;
     Ok(seat)
 }
 

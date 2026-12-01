@@ -115,7 +115,7 @@ fn adopt_adds_requested_grants_to_the_worker_defaults() {
         json!(["lead", 1]),
         json!(["questions", 1]),
         json!(["relay/*", 1]),
-        json!(["orders", 2 | 4]),
+        json!(["orders", 2 | 4 | 8]),
         json!([format!("to/{id}"), 2 | 4 | 8]),
         json!([format!("selftest/{id}"), 1 | 2 | 8]),
     ] {

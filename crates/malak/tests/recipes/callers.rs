@@ -131,7 +131,8 @@ fn an_unseated_owner_opens_an_audited_exact_reader() {
                 ["calls", 2],
                 ["questions", 2],
                 ["briefs", 2],
-                ["rail", 2]
+                ["rail", 2],
+                ["orders", 2]
             ]
         ])
     );

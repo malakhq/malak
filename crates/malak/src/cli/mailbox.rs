@@ -24,6 +24,9 @@ mod messages;
 mod model;
 mod multiboard;
 mod next;
+#[cfg(feature = "mcp")]
+pub(in crate::cli) use next::order_seen;
+pub(in crate::cli) use next::upper_order_seen;
 mod orders;
 mod owner_view;
 mod plain;
@@ -45,6 +48,12 @@ mod who;
 pub(super) use next::run as next;
 pub(super) use trace::{id as trace_id, run as trace};
 pub(super) use waiting::run as waiting;
+
+#[cfg(feature = "mcp")]
+pub(in crate::cli) fn permits_read(person: &serde_json::Value, channel: &str) -> bool {
+    serde_json::from_value::<model::Participant>(person.clone())
+        .is_ok_and(|person| person.can_read(channel))
+}
 
 pub(super) fn worker_next(
     config: Option<PathBuf>,

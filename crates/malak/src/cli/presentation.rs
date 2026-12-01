@@ -18,6 +18,8 @@ pub(super) fn reply_inbox(channel: &str, sender: &str) -> Option<ChannelName> {
 #[derive(Deserialize, Serialize)]
 pub(super) struct Label {
     #[serde(default, skip_serializing)]
+    sent_at: [u64; 2],
+    #[serde(default, skip_serializing)]
     id: String,
     sender: String,
     sender_name: String,
@@ -74,6 +76,10 @@ pub(super) struct Message {
     /// Bytes the stored body starts with that are not shown: the answer's attribution lines.
     skipped: usize,
     foreign_read: bool,
+    headers: Value,
+    order: Option<Value>,
+    order_link: Option<Value>,
+    unverified_link: Option<String>,
 }
 
 /// Who decided an answer and who recorded it, from the lines the lead's answer starts with.
@@ -120,6 +126,12 @@ struct View<'a> {
     #[serde(flatten)]
     label: &'a Label,
     presentation: Presentation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order_link: Option<&'a Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unverified_link: Option<&'a str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     owner_answer: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -154,6 +166,7 @@ struct Fetch<'a> {
 
 impl Message {
     pub(super) fn from_frame(header: Map<String, Value>, body: Vec<u8>) -> Result<Self, Error> {
+        let headers = header.get("headers").cloned().unwrap_or(Value::Null);
         let trace = super::participant::trace_header(&header);
         let reply_channel = header
             .get("headers")
@@ -178,7 +191,37 @@ impl Message {
             answer: None,
             skipped: 0,
             foreign_read: false,
+            headers,
+            order: None,
+            order_link: None,
+            unverified_link: None,
         })
+    }
+
+    pub(super) fn needs_orders(&self) -> bool {
+        self.label.channel == "orders"
+            || self.headers.get("x-order").is_some()
+            || self.headers.get("x-order-parent").is_some()
+    }
+
+    pub(super) fn resolve_orders(&mut self, view: &crate::cli::org::orders::View, source: &str) {
+        let record = serde_json::json!({"sender":self.label.sender,"grade":self.label.grade,"kind":self.label.kind,"channel":self.label.channel,"creation":self.label.creation,"position":self.label.position,"sent_at":self.label.sent_at,"headers":self.headers,"body":self.body});
+        if self.label.channel == "orders" {
+            self.order = crate::cli::org::orders::Link::of(source,&record).and_then(|link|view.orders.get(&link)).filter(|order|view.addressed(order))
+                .map(|order|serde_json::json!({"link":order.link.encoded(),"audience":order.audience_text,"until":order.until,"state":order.state(super::output::now_ms()),"end":order.end()}));
+        }
+        for header in ["x-order", "x-order-parent"] {
+            if let Some(raw) = self.headers[header].as_str() {
+                match view.verified_link(source, &record, header) {
+                    Some(order) => {
+                        self.order_link = Some(
+                            serde_json::json!({"link":order.link.encoded(),"state":order.state(super::output::now_ms()),"end":order.end()}),
+                        )
+                    }
+                    None => self.unverified_link = Some(raw.to_owned()),
+                }
+            }
+        }
     }
 
     pub(super) fn mark_foreign_read(&mut self) {
@@ -352,6 +395,9 @@ impl Message {
         };
         Ok(View {
             label: &self.label,
+            order: self.order.as_ref(),
+            order_link: self.order_link.as_ref(),
+            unverified_link: self.unverified_link.as_deref(),
             presentation: match (
                 &*self.label.sender,
                 self.label.grade,
@@ -449,6 +495,35 @@ pub(super) fn text(
         );
         if view.owner_answer {
             rendered.push_str("Owner answer yes\n");
+        }
+        if let Some(order) = view.order {
+            writeln!(
+                rendered,
+                "Order {} · audience {} · {} at {}",
+                order["link"].as_str().unwrap_or(""),
+                order["audience"].as_str().unwrap_or(""),
+                order["state"].as_str().unwrap_or(""),
+                order["end"]
+            )
+            .unwrap();
+        }
+        if let Some(order) = view.order_link {
+            writeln!(
+                rendered,
+                "Under order {} · {} at {}",
+                order["link"].as_str().unwrap_or(""),
+                order["state"].as_str().unwrap_or(""),
+                order["end"]
+            )
+            .unwrap();
+        }
+        if let Some(link) = view.unverified_link {
+            writeln!(
+                rendered,
+                "Unverified link: {}",
+                super::output::display(link)
+            )
+            .unwrap();
         }
         if let Some(caller) = &view.label.caller {
             writeln!(

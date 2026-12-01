@@ -7,7 +7,7 @@ use super::super::{
 use crate::cli::{
     board_group, board_names,
     config::{Config, io_error},
-    org::{calls::settings::Settings, records, seats, typed},
+    org::{calls::settings::Settings, rail, records, seats, typed},
     owner_commands, owner_for_board_quiet,
     participant::Session,
     reader_seats,
@@ -171,32 +171,16 @@ impl Cache {
         }
         // Rail links are evidence for pulse. Resolve only those published
         // links, never enumerate an agent inbox or the raw lead channel.
-        let links: Vec<Value> = self
-            .0
-            .values()
-            .filter(|record| record["channel"] == "rail")
-            .filter_map(|record| typed::fields(record, "rail", "lead"))
-            .flat_map(|fields| {
-                [
-                    fields.get("Link").cloned(),
-                    fields.get("Work link").cloned(),
-                ]
-            })
-            .flatten()
-            .filter_map(|link| serde_json::from_str(&link).ok())
-            .collect();
-        for link in links {
-            if (link[0] == id || name_unique && link[0] == name)
-                && let (Some(channel), Some(creation), Some(position)) =
-                    (link[1].as_str(), link[2].as_str(), link[3].as_u64())
-                && channels.iter().any(|known| {
-                    known["name"] == channel
-                        && known["creation"] == creation
-                        && position >= known["floor"].as_u64().unwrap_or(1)
-                        && position < known["head"].as_u64().unwrap_or(1)
-                })
-            {
-                self.fetch(session, channel, creation, position)?;
+        for (channel, creation, position) in
+            rail::published_links(self.0.values(), id, name_unique.then_some(name))
+        {
+            if channels.iter().any(|known| {
+                known["name"] == channel
+                    && known["creation"] == creation
+                    && position >= known["floor"].as_u64().unwrap_or(1)
+                    && position < known["head"].as_u64().unwrap_or(1)
+            }) {
+                self.fetch(session, &channel, &creation, position)?;
             }
         }
         Ok(())

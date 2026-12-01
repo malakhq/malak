@@ -17,6 +17,38 @@ mod tokens;
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(transparent)]
 pub(super) struct UpgradePlan(plan::Plan);
+
+pub(in crate::cli) fn managed_workers(
+    settings: &config::Board,
+    pin: &str,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let mut sources = sources::Sources::default();
+    sources.workers(settings, pin)?;
+    sources.agents(&crate::cli::board_list::directory()?)?;
+    // A roster reader is never a worker, even if its old target alias cannot
+    // be resolved. Worker migration does not need a full credential inventory.
+    let roster = managed_seats::read::<serde_json::Value>(&settings.state.join("org/roster.json"))?
+        .unwrap_or_default();
+    let readers: std::collections::BTreeSet<_> = roster["seats"]
+        .as_object()
+        .into_iter()
+        .flat_map(|roles| roles.values())
+        .flat_map(|seats| seats.as_array().into_iter().flatten())
+        .filter_map(|seat| seat["id"].as_str())
+        .chain(roster["owner"]["id"].as_str())
+        .collect();
+    Ok(sources
+        .people
+        .into_iter()
+        .filter(|((board, id), evidence)| {
+            board == pin
+                && id != "lead"
+                && !readers.contains(id.as_str())
+                && matches!(evidence.role, Some("worker" | "demo agent"))
+        })
+        .map(|((_, id), _)| id)
+        .collect())
+}
 impl UpgradePlan {
     pub fn show(&self, json: bool) -> Result<(), Error> {
         self.0.show(json)

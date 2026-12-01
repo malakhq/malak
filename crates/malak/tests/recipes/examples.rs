@@ -126,7 +126,7 @@ impl Example {
     }
 }
 
-struct Watched(Child);
+pub(super) struct Watched(Child);
 
 impl Drop for Watched {
     fn drop(&mut self) {
@@ -137,7 +137,7 @@ impl Drop for Watched {
     }
 }
 
-fn terminal(mut command: Command) -> (Watched, TerminalOutput) {
+pub(super) fn terminal(mut command: Command) -> (Watched, TerminalOutput) {
     let (master, slave) = terminal_pair(32, 160);
     let child = command
         .env("TERM", "xterm")
@@ -151,7 +151,7 @@ fn terminal(mut command: Command) -> (Watched, TerminalOutput) {
     (Watched(child), TerminalOutput::new(master))
 }
 
-fn quit_mailbox(mut child: Watched, mut screen: TerminalOutput) {
+pub(super) fn quit_mailbox(mut child: Watched, mut screen: TerminalOutput) {
     screen.press(b"q");
     screen.wait_for_output("leave alternate screen", |bytes| {
         bytes.windows(8).any(|part| part == b"\x1b[?1049l")
@@ -483,6 +483,23 @@ examples! {
     mailbox_orders_shows_the_order_in_force: "mailbox --orders" [running] |example| {
         let output = example.run();
         assert!(output.contains("in force") && output.contains("The lead may choose the test order."), "{output}");
+    }
+
+    orders_command_lists_the_directions_addressed_to_the_caller: "orders" [running] |example| {
+        let output = example.run();
+        assert_eq!(output.matches("No orders in force.").count(),2,"{output}");
+    }
+
+    orders_trace_reads_a_retained_snapshot: "trace" [running] |example| {
+        let output = example.run();
+        assert!(output.contains("Check the fixtures.") && output.contains("a1b2"),"{output}");
+    }
+
+    orders_task_links_work_to_the_standing_direction: "recipe task" [running] |example| {
+        example.run();
+        let task = example.first_on(&example.inbox("reviewer"));
+        assert_eq!(task["kind"],"task");
+        assert!(task["headers"]["x-order"].as_str().unwrap().ends_with(":1"));
     }
 
     mailbox_waiting_shows_alices_unacknowledged_task: "mailbox --waiting" [running] |example| {

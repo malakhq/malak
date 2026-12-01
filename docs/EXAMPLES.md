@@ -37,6 +37,26 @@ printf '%s\n' 'A second note.' | malak send lead -
 malak read lead
 ```
 
+## `malak orders`
+
+```sh
+# Read standing directions addressed to this seat, including ended ones.
+malak orders
+malak orders --all
+```
+
+## `malak trace`
+
+Use `--order BOARD:CREATION:POSITION` to follow an order's restatements and
+tasks. A task's ordinary trace remains a separate label.
+
+```sh
+# Read one task's trace history and any checked order ancestry.
+malak send --kind task --trace a1b2 lead 'Check the fixtures.'
+malak trace a1b2 --json
+```
+
+
 ## `malak read`
 
 If the link drops during `--wait`, Malak reconnects within the original wait window.
@@ -510,6 +530,18 @@ malak --board top board status --json
 # Record what the lead can decide over the next hour.
 printf '%s\n' 'The lead may choose the test order.' | malak recipe order --for 1h
 malak read orders
+```
+
+## `malak recipe task`
+
+Run as the board's lead. The order addresses the new sub; the task links back
+to that direction.
+
+```sh
+# Create work beneath a standing direction for a sub.
+malak enrol reviewer --grant lead:send --out reviewer.seat
+printf '%s\n' 'Use serial checks.' | malak recipe order --to subs
+printf '%s\n' 'Check the fixtures.' | malak recipe task --under-order 1 reviewer -
 ```
 
 ## `malak recipe rail`

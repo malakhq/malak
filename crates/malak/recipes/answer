@@ -5,7 +5,7 @@ recipes=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 . "$recipes/board.sh"
 usage() {
     mode=${1:-help}
-    set -- 'Usage: malak recipe answer [--config PATH | --board NAME] [--under-order POSITION] [--task] [--decision BOARD calls CREATION POSITION] POSITION < BODY | CHANNEL POSITION < BODY | INBOX CHANNEL CREATION POSITION < BODY'
+    set -- 'Usage: malak recipe answer [--config PATH | --board NAME] [--under-order ORDER] [--task] [--decision BOARD calls CREATION POSITION] POSITION < BODY | CHANNEL POSITION < BODY | INBOX CHANNEL CREATION POSITION < BODY'
     if [ "$mode" = help ]; then
         set -- "$@" '' 'POSITION alone prefers an open question on questions, then looks on lead.' \
             'Use CHANNEL POSITION to select the channel. The receipt names the channel answered.'

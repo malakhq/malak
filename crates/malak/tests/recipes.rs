@@ -29,6 +29,8 @@ mod calls;
 mod core_fixes;
 #[path = "fixtures/counted_lead.rs"]
 mod counted_lead;
+#[path = "recipes/orders.rs"]
+mod orders;
 #[path = "recipes/org.rs"]
 mod org;
 #[path = "recipes/owner_commands.rs"]
@@ -2602,7 +2604,7 @@ fn worker_start_grants_access_to_the_worker_channels() {
             ["lead", 1],
             ["relay/*", 1],
             ["questions", 1],
-            ["orders", 6],
+            ["orders", 14],
             [inbox, 14],
             [probe, 11]
         ])
@@ -2611,6 +2613,25 @@ fn worker_start_grants_access_to_the_worker_channels() {
     assert!(channels.iter().any(|channel| channel["name"] == inbox));
     assert!(channels.iter().any(|channel| channel["name"] == probe));
     assert!(channels.iter().all(|channel| channel["name"] != "to/alice"));
+}
+
+#[test]
+fn a_started_worker_acknowledges_orders_as_seen() {
+    let board = Fixture::new();
+    board.start();
+    run(board.owner(&["channel", "create", "orders"]));
+    board.lead(&["send", "orders", "Keep focused tests serial."]);
+
+    run(board.worker_start(&[], &["malak", "read", "--ack", "orders"]));
+
+    let status = board.status();
+    let orders = status["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["name"] == "orders")
+        .unwrap();
+    assert_eq!(orders["readers"][&board.worker_id()], 1, "{orders}");
 }
 
 fn announced_seat(output: &str) -> &Path {
@@ -4376,11 +4397,7 @@ fn answer_under_an_order_names_it_on_the_first_line() {
     let board = Fixture::new();
     board.start();
     board.lead(&["send", "lead", "question"]);
-    stdout(post_order(
-        &board,
-        &["--until", "2999-01-01T00:00:00Z"],
-        "Anything.",
-    ));
+    board.lead(&["send", "orders", "Until: 2999-01-01T00:00:00Z\n\nAnything."]);
     let creation = messages(&board.lead(&["get", "orders", "1", "--json"]))[0]["creation"]
         .as_str()
         .unwrap()

@@ -36,7 +36,7 @@ pub(super) fn draw(
     view: &View,
 ) {
     let [header, body, footer] = Layout::vertical([
-        Constraint::Length(if view.one_board { 5 } else { 3 }),
+        Constraint::Length(if view.one_board { 6 } else { 4 }),
         Constraint::Min(1),
         Constraint::Length(2),
     ])
@@ -70,6 +70,19 @@ pub(super) fn draw(
         pulse("black"),
         pulse("green")
     );
+    heading.push_str(&format!(
+        "\nOrders: {} in force · {} tasks",
+        model
+            .orders
+            .iter()
+            .filter(|order| order["state"] == "in force")
+            .count(),
+        model
+            .orders
+            .iter()
+            .map(|order| order["tasks"].as_u64().unwrap_or(0))
+            .sum::<u64>()
+    ));
     if view.one_board {
         heading.push_str("\nOne-board view: other boards' calls are not shown.\nUse malak mailbox for all boards.");
     }
@@ -137,7 +150,7 @@ pub(super) fn draw(
     let inner = outer.inner(right);
     frame.render_widget(outer, right);
     if view.help {
-        frame.render_widget(Paragraph::new("Tab: switch panes\n↑/↓: select · Enter: open a linked message\n1 Calls · 2 Pulse · 3 Briefs · 4 Rail\nd: open/close the blue digest\no: open a qualified [board,channel,creation,position] link\nEsc: back · q: quit\n\nOwner reads never send, acknowledge or create messages. Agent traffic opens only through a link.").wrap(Wrap { trim: false }), inner);
+        frame.render_widget(Paragraph::new("Tab: switch panes\n↑/↓: select · Enter: open a linked message\n1 Calls · 2 Pulse · 3 Briefs · 4 Rail · 5 Orders\nd: open/close the blue digest\no: open a qualified [board,channel,creation,position] link\nEsc: back · q: quit\n\nOwner reads never send, acknowledge or create messages. Agent traffic opens only through a link.").wrap(Wrap { trim: false }), inner);
     } else if let Some(input) = &view.input {
         frame.render_widget(
             Paragraph::new(format!(

@@ -92,7 +92,8 @@ pub(super) fn valid(grant: &Grant, id: Option<&ParticipantId>) -> bool {
                     0 => {
                         action == Action::Get
                             || action == Action::Read
-                                && ["rail", "briefs", "calls", "questions"].contains(&pattern)
+                                && ["rail", "briefs", "calls", "questions", "orders"]
+                                    .contains(&pattern)
                     }
                     // T3: the other lead boards.
                     1 => {
@@ -105,6 +106,7 @@ pub(super) fn valid(grant: &Grant, id: Option<&ParticipantId>) -> bool {
                                 "lead",
                                 "relay/*",
                                 "to/*",
+                                "orders",
                             ]
                             .contains(&pattern)
                     }
@@ -118,7 +120,9 @@ pub(super) fn valid(grant: &Grant, id: Option<&ParticipantId>) -> bool {
                         "top/ramp" | "cos/ramp" => {
                             matches!(action, Action::Read | Action::Get | Action::Ack)
                         }
-                        "rail" | "briefs" | "calls" => matches!(action, Action::Read | Action::Get),
+                        "rail" | "briefs" | "calls" | "orders" => {
+                            matches!(action, Action::Read | Action::Get)
+                        }
                         _ => own && matches!(action, Action::Read | Action::Get | Action::Ack),
                     },
                     // Candidate reader: no send on top/leads, no ramp ACK.

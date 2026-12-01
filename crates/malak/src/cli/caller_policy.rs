@@ -186,6 +186,7 @@ pub(in crate::cli) fn capture(
     paths.sort();
     paths.dedup();
     if let Some(file) = selected {
+        super::org::orders::owner::refuse_path(Some(target), &file)?;
         let key = match HandoverFile::read(&file) {
             Ok(key) => key,
             Err(_) => {
@@ -342,6 +343,19 @@ fn home_label(config: &Path) -> Result<(String, PathBuf), Error> {
 }
 
 fn decision(caller: &Caller, request: &Request) -> Result<&'static str, Error> {
+    if !matches!(caller.actor, Actor::Owner)
+        && matches!(
+            request.operation.as_str(),
+            "grant" | "rekey" | "reissue" | "release" | "revoke"
+        )
+        && super::org::seats::load(&request.config)?
+            .and_then(|roster| roster.owner)
+            .is_some_and(|owner| request.participant == owner.id || request.participant == "owner")
+    {
+        return Err(Error::refused(
+            "the owner order seat is owner-only; a seated caller cannot change it",
+        ));
+    }
     if matches!(request.scope, Scope::ExistingTopLead)
         && !matches!(&caller.actor,Actor::Lead{home,bound:true} if same_board(home,&request.config))
     {

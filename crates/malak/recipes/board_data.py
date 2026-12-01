@@ -16,7 +16,7 @@ import time
 import tomllib
 import uuid
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 import adapters
 import recipe_output as out
@@ -26,15 +26,6 @@ from recipe_board import (
 )
 
 QUESTIONS_CHANNEL = "questions"
-ORDERS_CHANNEL = "orders"
-ORDER_HOURS = 8
-NEVER_DELEGATED = """Never delegated, whatever this order says. These stay open as questions:
-- changing the spec
-- deleting data
-- publishing or pushing anything
-- spending money
-- anything that cannot be undone
-"""
 PROBE_CHANNEL = "selftest/lead"
 PROBE_ID_PREFIX = "lead-up-"
 PROBE_BODY = "Malak lead-up self-test"
@@ -643,8 +634,11 @@ def answer(config, order, kind, *address):
             recorded = dict(receipt)
             if inbox != QUESTIONS_CHANNEL:
                 answer_record = get_message(QUESTIONS_CHANNEL, str(recorded["position"]))
-                delivered = json.loads(malak("--config", config or board_config(), "send", "--json", "--kind", "note",
-                    "--reply-to", channel, creation, str(position), inbox, "-", body=bytes(answer_record["body"])).stdout)
+                if order:
+                    delivered = json.loads(malak("--config", config or board_config(), "recipe", "__order-answer", order, "note", inbox, channel, creation, str(position), body=bytes(answer_record["body"])).stdout)
+                else:
+                    delivered = json.loads(malak("--config", config or board_config(), "send", "--json", "--kind", "note",
+                        "--reply-to", channel, creation, str(position), inbox, "-", body=bytes(answer_record["body"])).stdout)
                 receipt.update(delivered)
             question = get_message(channel, position)
             lines = bytes(question["body"]).decode(errors="replace").splitlines()
@@ -652,6 +646,9 @@ def answer(config, order, kind, *address):
             link = {"channel": QUESTIONS_CHANNEL, **recorded}
             emit(config or board_config(), "decided", subject, link)
             emit(config or board_config(), "unblocked", subject, link)
+    if order:
+        target = QUESTIONS_CHANNEL if after else inbox
+        command = malak_command("recipe", "__order-answer", order, kind, target, channel, creation, str(position))
     return send_result(
         command,
         lambda _: f"Answered {channel} #{position}{suffix}.",
@@ -662,68 +659,11 @@ def answer(config, order, kind, *address):
     )
 
 
-def order_end(until, duration, now):
-    if until and duration:
-        raise RecipeError("give --until or --for, not both")
-    if duration:
-        match = re.fullmatch(r"([1-9][0-9]*)([mhd])", duration)
-        if match is None:
-            raise RecipeError(f"--for must be a number then m, h or d, like 30m, 12h or 2d, not {duration!r}")
-        unit = {"m": "minutes", "h": "hours", "d": "days"}[match[2]]
-        return now + timedelta(**{unit: int(match[1])})
-    if not until:
-        return now + timedelta(hours=ORDER_HOURS)
-    try:
-        end = datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except ValueError:
-        raise RecipeError(f"--until must be a UTC time like 2026-01-31T06:00:00Z, not {until!r}")
-    if end <= now:
-        raise RecipeError(f"--until {until} is not in the future")
-    return end
-
-
-def post_order(config, until="", duration=""):
-    use_board(config)
-    end = order_end(until, duration, datetime.now(timezone.utc).replace(microsecond=0))
-    scope = sys.stdin.read().strip()
-    if not scope:
-        raise RecipeError("say what the lead may decide, on standard input")
-    body = f"Until: {end:%Y-%m-%dT%H:%M:%SZ}\n\n{scope}\n\n{NEVER_DELEGATED}"
-    local = end.astimezone()
-    remaining = end - datetime.now(timezone.utc)
-    minutes = max(0, round(remaining.total_seconds() / 60))
-    hours, rest = divmod(minutes, 60)
-    age = f"{hours} hr {rest} min" if hours and rest else f"{hours} hr" if hours else f"{rest} min"
-    result = malak("send", "--json", "--kind", "note", ORDERS_CHANNEL, "-", body=body)
-    receipt = json.loads(result.stdout)
-    zone = local.strftime("%z")
-    expiry = f"{local:%Y-%m-%d %H:%M} {zone[:3]}:{zone[3:]} (in {age})"
-    out.receipt(f"Order posted to {ORDERS_CHANNEL} #{receipt['position']}.", receipt, (("Ends", expiry),))
-
-
-def order_ends_ms(order):
-    """Match the mailbox's expiry rule using the already fetched order."""
-    text = bytes(order["body"]).decode(errors="replace")
-    until = next((line[7:].strip() for line in text.splitlines() if line.startswith("Until: ")), "")
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", until):
-        try:
-            end = datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            if end.year >= 1970:
-                return int(end.timestamp()) * 1000
-        except ValueError:
-            pass
-    seconds, nanos = order["sent_at"]
-    return seconds * 1000 + nanos // 1_000_000 + ORDER_HOURS * 60 * 60 * 1000
-
-
 def order_mark(config, position):
+    """Use the same proven record and audience check as tasks and readers."""
     use_board(config)
-    order = get_message(ORDERS_CHANNEL, position)
-    if order["sender"] != "lead" or order.get("grade") != "proven" or order.get("kind") != "note":
-        raise RecipeError(f"no order at {ORDERS_CHANNEL} #{position}")
-    if order_ends_ms(order) <= time.time_ns() // 1_000_000:
-        raise RecipeError(f"order #{position} has ended; leave the question open for the owner")
-    return f"Under order: {order['creation']} {position}"
+    order = json.loads(malak("recipe", "__order-check", position).stdout)
+    return f"Under order: {order['creation']} {order['position']}"
 
 
 def forward_question(config, position):
@@ -858,7 +798,7 @@ def main(action, *args):
     elif action == "answer":
         return answer(*args)
     elif action == "order":
-        post_order(*args)
+        raise RecipeError("use malak recipe order")
     elif action == "forward":
         return forward(*args)
     elif action == "wait-task":

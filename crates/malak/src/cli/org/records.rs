@@ -1,12 +1,45 @@
 //! Read retained facts with the reader's participant connection, without ACK.
 
 use crate::cli::{
-    owner, owner_commands,
+    board_group, board_id, board_names, owner, owner_commands,
     participant::{self, Session},
 };
 use malak::Error;
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
+
+/// Extend an owner view through published qualified links, never an inbox scan.
+pub(in crate::cli) fn follow_published(
+    config: &Path,
+    session: &mut Session,
+    facts: &mut Vec<Value>,
+) -> Result<(), Error> {
+    let board = board_id::read(config)?;
+    let name = board_names::name(&board_group::Entry::read(config.into()));
+    let unique = board_names::resolve(&name)
+        .ok()
+        .and_then(|path| board_id::read(&path).ok())
+        .is_some_and(|id| id == board);
+    let links = super::rail::published_links(facts.iter(), &board, unique.then_some(name.as_str()));
+    let mut known: BTreeSet<_> = facts
+        .iter()
+        .filter_map(|record| {
+            Some((
+                record["channel"].as_str()?.to_owned(),
+                record["creation"].as_str()?.to_owned(),
+                record["position"].as_u64()?,
+            ))
+        })
+        .collect();
+    for (channel, creation, position) in links {
+        if known.insert((channel.clone(), creation.clone(), position))
+            && let Some(record) = at_creation(session, &channel, &creation, position)?
+        {
+            facts.push(record);
+        }
+    }
+    Ok(())
+}
 
 fn status(config: &Path) -> Result<Value, Error> {
     owner_commands::status(&mut owner(Some(config.to_owned()))?, &[])

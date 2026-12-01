@@ -592,6 +592,7 @@ fn owner_grant() -> Result<Grant, Error> {
         "calls:read".into(),
         "briefs:read".into(),
         "rail:read".into(),
+        "orders:read".into(),
     ])
 }
 fn worker_grant(id: &ParticipantId) -> Result<Grant, Error> {
@@ -599,7 +600,7 @@ fn worker_grant(id: &ParticipantId) -> Result<Grant, Error> {
         "lead:send".into(),
         "relay/*:send".into(),
         "questions:send".into(),
-        "orders:read,get".into(),
+        "orders:read,get,ack".into(),
         format!("{}:read,get,ack", id.inbox()),
         format!("selftest/{id}:send,read,ack"),
     ])

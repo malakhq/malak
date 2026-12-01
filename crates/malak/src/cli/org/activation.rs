@@ -253,7 +253,13 @@ impl Guard {
             let status = owner_commands::status(&mut owner(Some(board.clone()))?, &[])?;
             for person in status["participants"].as_array().into_iter().flatten() {
                 let id = person["id"].as_str().unwrap_or("");
-                if id == "lead" || readers.contains(id) {
+                if id == "lead"
+                    || readers.contains(id)
+                    || roster.as_ref().is_some_and(|roster| {
+                        roster.is_top(&current_id)
+                            && roster.owner.as_ref().is_some_and(|owner| owner.id == id)
+                    })
+                {
                     continue;
                 }
                 let is_active = active(person, &state, &issued, now)?;

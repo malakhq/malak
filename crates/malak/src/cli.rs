@@ -68,6 +68,24 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List orders addressed to your Seat, including ended ones with --all.
+    #[command(after_help = examples::help(&["orders"]))]
+    Orders {
+        #[arg(long)]
+        all: bool,
+    },
+    /// Trace an order and the tasks and restatements it caused.
+    #[command(after_help = examples::help(&["trace"]))]
+    Trace {
+        #[arg(long, required_unless_present = "trace", conflicts_with = "trace")]
+        order: Option<String>,
+        #[arg(value_parser = mailbox::trace_id, required_unless_present = "order")]
+        trace: Option<String>,
+        #[arg(long, conflicts_with = "json")]
+        plain: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Read open calls, showing proposed and effective levels.
     #[command(after_help = examples::help(&["calls"]))]
     Calls {
@@ -498,6 +516,8 @@ impl Args {
                 | Command::Tail { json: true, .. }
                 | Command::Mailbox { json: true, .. }
                 | Command::Mailbox { plain: true, .. }
+                | Command::Trace { json: true, .. }
+                | Command::Trace { plain: true, .. }
                 | Command::Briefs { json: true, .. }
                 | Command::Brief {
                     command: briefs::Command::View { json: true, .. }
@@ -545,6 +565,22 @@ impl Args {
             board_version::set_config_path(path.clone());
         }
         let result = match self.command {
+            Command::Orders { all } => org::orders::list(self.config, all),
+            Command::Trace {
+                order: Some(order),
+                json,
+                ..
+            } => org::orders::trace(self.config, &order, json),
+            Command::Trace {
+                trace: Some(trace),
+                plain,
+                json,
+                ..
+            } => {
+                org::orders::trace_ancestry(self.config.clone(), &trace, json)?;
+                mailbox::trace(self.config, trace, plain, json)
+            }
+            Command::Trace { .. } => unreachable!("clap requires an order or trace"),
             Command::Calls { level, all, json } => {
                 let reader = org::seats::Reader::open(self.config)?;
                 org::calls::print(
@@ -1215,6 +1251,14 @@ impl Args {
         let check_participant =
             "Use malak board status with the participant ID to check its current enrolment.";
         match &self.command {
+            Command::Orders { .. } => (
+                "read orders".into(),
+                "Use your own Seat, or the owner's interactive terminal.",
+            ),
+            Command::Trace { .. } => (
+                "trace an order".into(),
+                "Use the qualified BOARD:CREATION:POSITION order link and your own Seat.",
+            ),
             Command::Calls { .. } => (
                 "read calls".into(),
                 "Use your board lead seat or the top lead seat.",

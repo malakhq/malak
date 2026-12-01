@@ -14,6 +14,13 @@ const LOCK: &str = "mailbox-next-lead.lock";
 const TEMP: &str = "mailbox-next-lead.tmp";
 const HOUR_MS: u64 = 60 * 60 * 1_000;
 
+#[cfg(feature = "mcp")]
+pub(super) fn upper_seen(path: &Path) -> Result<std::collections::BTreeMap<String, u64>, Error> {
+    Ok(crate::cli::managed_seats::read::<Shown>(&path.join(STATE))?
+        .unwrap_or_default()
+        .upper_orders)
+}
+
 pub(super) struct Store(Directory);
 
 impl Store {
@@ -82,6 +89,14 @@ pub(super) struct Shown {
     pub org: OrgShown,
     #[serde(default)]
     pub calls: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub order_states: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub order_session: Option<crate::cli::caller_policy::SessionIdentity>,
+    #[serde(default)]
+    pub upper_orders: std::collections::BTreeMap<String, u64>,
+    #[serde(default)]
+    pub order_home: Option<String>,
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -97,6 +112,15 @@ struct Reminder {
 }
 
 impl Shown {
+    pub fn order_shown(&self, address: &Address) -> bool {
+        address.channel == "orders"
+            && self.order_home.as_ref().is_some_and(|board| {
+                self.order_states.contains_key(&format!(
+                    "{board}:{}:{}",
+                    address.creation, address.position
+                ))
+            })
+    }
     fn cursor(&mut self, channel: &str, creation: &str) -> &mut Cursor {
         let cursor = match channel {
             "lead" => &mut self.lead,

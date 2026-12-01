@@ -18,6 +18,19 @@ pub(super) fn read(config: &Path) -> Result<String, Error> {
     from_board(&Config::read(Some(config.to_owned()))?.board)
 }
 
+/// Resolve a recorded pin or its legacy config locator without guessing.
+pub(super) fn from_record(value: &serde_json::Value, id: &str, path: &str) -> Option<String> {
+    value[id]
+        .as_str()
+        .filter(|pin| valid(pin))
+        .map(str::to_owned)
+        .or_else(|| {
+            value[path]
+                .as_str()
+                .and_then(|path| read(Path::new(path)).ok())
+        })
+}
+
 pub(super) fn valid(id: &str) -> bool {
     id.len() == 64
         && id

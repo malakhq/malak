@@ -152,6 +152,7 @@ mod tests {
         let page = first_page(&mut histories, &waiting, &mut |address| {
             reads.push(address.position);
             Ok(Some(Preview {
+                headers: Default::default(),
                 proven: true,
                 sender: "lead".into(),
                 sender_trace: None,

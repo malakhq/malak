@@ -5,6 +5,7 @@ pub(in crate::cli) mod bounded;
 pub(in crate::cli) mod calls;
 pub(in crate::cli) mod inbox;
 pub(in crate::cli) mod lifecycle;
+pub(in crate::cli) mod orders;
 pub(in crate::cli) mod pulse;
 pub(in crate::cli) mod rail;
 pub(in crate::cli) mod ramp;

@@ -483,6 +483,10 @@ fn child_with_paths(
             "candidate"
         } else if same_board(board, &permit.issuer) {
             "t4"
+        } else if permit.role.role.starts_with("top:")
+            || permit.role.role.starts_with("chief_of_staff:")
+        {
+            "t3-top"
         } else {
             "t3"
         };
@@ -492,7 +496,7 @@ fn child_with_paths(
                     "lead:send".into(),
                     "relay/*:send".into(),
                     "questions:send".into(),
-                    "orders:read,get".into(),
+                    "orders:read,get,ack".into(),
                     format!("to/{id}:read,get,ack"),
                     format!("selftest/{id}:send,read,ack"),
                 ];
@@ -694,6 +698,10 @@ pub(in crate::cli) fn enrol(
             Some("candidate")
         } else if same_board(&board, &permit.issuer) {
             Some("t4")
+        } else if permit.role.role.starts_with("top:")
+            || permit.role.role.starts_with("chief_of_staff:")
+        {
+            Some("t3-top")
         } else {
             Some("t3")
         };
@@ -771,8 +779,9 @@ fn expected(mode: &str, id: &ParticipantId) -> Result<Grant, Error> {
             "calls:read".into(),
             "briefs:read".into(),
             "rail:read".into(),
+            "orders:read".into(),
         ],
-        "t3" => [
+        "t3" | "t3-top" => [
             "rail",
             "briefs",
             "calls",
@@ -782,6 +791,8 @@ fn expected(mode: &str, id: &ParticipantId) -> Result<Grant, Error> {
             "to/*",
         ]
         .iter()
+        .copied()
+        .chain((mode == "t3-top").then_some("orders"))
         .map(|channel| format!("{channel}:read,get"))
         .collect(),
         "t4" => vec![
@@ -794,6 +805,7 @@ fn expected(mode: &str, id: &ParticipantId) -> Result<Grant, Error> {
             "rail:read,get".into(),
             "briefs:read,get".into(),
             "calls:read,get".into(),
+            "orders:read,get".into(),
         ],
         "candidate" => vec![
             "top/ramp:send,read,get".into(),

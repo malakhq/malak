@@ -30,6 +30,8 @@ struct Returned {
     notices: HashSet<String>,
     notice_ids: HashMap<(String, String, u64), String>,
     calls: std::collections::BTreeMap<String, String>,
+    orders: std::collections::BTreeMap<String, String>,
+    orders_reminded: bool,
 }
 
 /// `text` with the seat's path replaced, so no output points at the file.
@@ -46,6 +48,7 @@ pub(super) struct Seat {
     inbox: String,
     returned: Mutex<Returned>,
     lead: bool,
+    reads_orders: bool,
     pub(super) config: Option<PathBuf>,
     board: crate::cli::config::Board,
     seat: Option<String>,
@@ -58,11 +61,23 @@ impl Seat {
         let seat_path = participant::seat_path(config.clone())?;
         let id = participant::preview_seat(config.clone())?.id().clone();
         let session = Session::open(config.clone())?;
+        let reads_orders = (|| {
+            let status = crate::cli::owner_commands::status(
+                &mut crate::cli::owner(session.config())?,
+                &[("id", id.as_str())],
+            )?;
+            Ok::<_, Error>(crate::cli::mailbox::permits_read(
+                &status["participants"][0],
+                "orders",
+            ))
+        })()
+        .unwrap_or(false);
         Ok(Self {
             session: Mutex::new(session),
             inbox: id.inbox().to_string(),
             returned: Mutex::default(),
             lead: id.is_lead(),
+            reads_orders,
             board: Config::read(config.clone())?.board,
             config,
             seat: seat_path.to_str().map(str::to_owned),
@@ -150,6 +165,8 @@ impl Seat {
         let mut channels = vec![self.inbox.clone()];
         if self.lead {
             channels.push(QUESTIONS.to_owned());
+        } else if self.reads_orders {
+            channels.push("orders".into());
         }
         channels
     }
@@ -281,11 +298,55 @@ impl Seat {
     }
 
     fn inbox(&self, args: InboxArgs) -> Result<Reply, Error> {
+        if self.lead {
+            // Preserve the lead claim refusal before opening auxiliary views.
+            participant::check_recipe_seat(self.config.clone())?;
+        }
         // A lead that waits on its inbox counts as watching, as a `mailbox --next` tick does.
         let _tick = (self.lead && args.wait > 0).then(|| TickMark::start(&self.board));
         let deadline = Instant::now() + Duration::from_secs(args.wait);
         let mut wait = args.wait;
         let (mut text, mut value) = loop {
+            if self.lead {
+                let mut returned = self
+                    .returned
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner());
+                let remind = !returned.orders_reminded;
+                let before = returned.orders.clone();
+                let seen = crate::cli::mailbox::order_seen(self.config.clone())?;
+                let items = crate::cli::org::orders::watch::notices(
+                    self.config.clone(),
+                    &mut returned.orders,
+                    &seen,
+                    remind,
+                )?;
+                returned.orders_reminded = true;
+                if !items.is_empty() {
+                    let value = crate::cli::org::bounded::result(
+                        items,
+                        "Read the qualified order originals with get; call inbox again for the remaining orders.",
+                    );
+                    let shown = value["items"].as_array().map_or(&[][..], Vec::as_slice);
+                    let keys: HashSet<_> = shown
+                        .iter()
+                        .filter_map(|item| item["order"].as_str())
+                        .collect();
+                    for key in returned.orders.keys().cloned().collect::<Vec<_>>() {
+                        if !keys.contains(key.as_str()) {
+                            if let Some(previous) = before.get(&key) {
+                                returned.orders.insert(key, previous.clone());
+                            } else {
+                                returned.orders.remove(&key);
+                            }
+                        }
+                    }
+                    return Ok(Reply {
+                        text: format!("Orders: {value}"),
+                        value,
+                    });
+                }
+            }
             if let Some(reply) = self.waiting_calls(args.all)? {
                 return Ok(reply);
             }
@@ -371,6 +432,19 @@ impl Seat {
     }
 
     fn delegate(&self, args: DelegateArgs, send_id: &str) -> Result<Reply, Error> {
+        if let Some(order) = args.order {
+            let value = crate::cli::org::orders::task(
+                self.config.clone(),
+                &args.agent,
+                args.task.into_bytes(),
+                Some(&order),
+                args.id.or_else(|| Some(send_id.to_owned())),
+            )?;
+            return Ok(Reply {
+                text: value.to_string(),
+                value,
+            });
+        }
         let inbox = if args.agent.starts_with("to/") {
             args.agent
         } else {
@@ -474,4 +548,5 @@ struct DelegateArgs {
     agent: String,
     task: String,
     id: Option<String>,
+    order: Option<String>,
 }

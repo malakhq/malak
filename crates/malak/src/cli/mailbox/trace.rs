@@ -124,6 +124,7 @@ impl Message {
     fn into_preview(self) -> (Address, Preview) {
         let reply_to = reply_to(&self.label);
         let preview = Preview {
+            headers: self.label.get("headers").cloned().unwrap_or_default(),
             proven: self
                 .label
                 .get("grade")

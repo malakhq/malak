@@ -36,7 +36,7 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
 - `observe` shows the Malak visibility nudge in an agent session.
 - `org` maintains the local organisation roster and read seats.
 - `rail` records a dependency or a seat.
-- `order` records what the lead can decide while the owner is away.
+- `order` gives or withdraws a standing direction; `task` creates linked work.
 - `queue` briefs a worker and starts it after its predecessor's verified final report.
 - `adopt` enrols a running Claude Code or Codex session as a worker.
 - `worker-start` enrols and launches a worker with its inbox and native hooks.
@@ -348,7 +348,7 @@ each board in it appears once.
 Run `env -u MALAK_SEAT malak mailbox` in a terminal to watch local boards
 as their owner. The opening view shows Calls at their effective delivery:
 red ticks and orange listed items. Press `d` for the blue digest, `2` for
-Pulse, `3` for Briefs or `4` for Rail. Calls also keeps a Pulse summary in
+Pulse, `3` for Briefs, `4` for Rail or `5` for Orders. Calls also keeps a Pulse summary in
 view. Global call and pulse counts stay visible while you select a board,
 read a linked message or open a trace. `NO_COLOR=1` keeps the text labels
 without colour.
@@ -383,13 +383,14 @@ env -u MALAK_SEAT malak mailbox
 ```
 
 `--plain` streams Calls and Pulse for the selected/default board. Owner
-`--questions` uses the same read-only reader. For raw orders, open their
-qualified links; an agent with its own seat can still use `--orders`.
+`--questions` uses the same read-only reader. The Orders tab shows the owner's
+directions and linked task counts. Open their qualified links for originals;
+an agent with its own seat can still use `--orders`.
 Watching boards in other zones requires the milestone 3 export.
 
 Each owner viewer has its own per-board identity, bound to its exact PID
 and process start time. It has GET on message links and READ only on
-`calls`, `questions`, `briefs` and `rail`; it cannot send, acknowledge or
+`calls`, `questions`, `briefs`, `rail` and `orders`; it cannot send, acknowledge or
 create a channel. It never opens the lead's or another agent's seat.
 An inherited `MALAK_SEAT` keeps the separate agent view and reads only
 through that agent's own matching seat.
@@ -906,62 +907,90 @@ to the `questions` channel of the board named by `parent` in the config. The
 original stays open on the manager's board until the manager answers it with
 `malak recipe answer questions POSITION`.
 
-## Leave orders for when you are away
+## Give standing orders
 
-Before stepping away, post an order on the board's `orders` channel: what the
-lead may decide without you, and until when. `malak recipe lead-up` creates the channel and
-`malak recipe worker-start` grants each worker `orders:read,get`.
+An order is a note with an audience and an end. It never creates a task or
+means work is done. The owner orders the chief of staff or leads; the chief
+orders leads; a lead orders its own subs. Each reading client checks the
+proven sender, board identity and audience before calling a note an order.
 
-```sh
-# Lead: the scope comes from standard input. With no --until or --for the order lasts 8 hours.
-malak recipe order --until 2026-02-07T06:00:00Z <<'TEXT'
-Choose between equivalent test fixtures and name internal helpers.
-TEXT
-malak recipe order --for 12h < scope.txt
-```
-
-`--until` takes a UTC time in that exact form and must be in the future.
-`--for` takes a whole number and `m`, `h` or `d` (`30m`, `12h`, `2d`) and counts
-from now. Give one or the other, never both. Like `malak recipe forward`, `malak recipe order` and
-`malak recipe answer --under-order` take `--board NAME` or `--config PATH` to work on a board
-other than the default.
-
-`malak recipe order` posts a note starting with `Until: TIME`, followed by
-your scope. The note ends with the decisions that stay open as questions.
-Those include changing the project's agreed requirements, deleting data,
-publishing or pushing anything, spending money, and any irreversible action.
-
-An answer given under an order names it:
+`recipe order --to AUDIENCE` accepts `below` (the default), `top-lead`, `leads`,
+`leads:ID,ID`, `subs` or `subs:ID,ID`, as allowed by the sender's level. Named
+leads use board IDs; named subs use participant IDs. The receipt says when an
+order reaches nobody. An owner order uses the private owner participant on the
+top board, after shared caller policy checks an interactive, unseated owner.
+A seated caller cannot open that credential.
 
 ```sh
-malak recipe answer --under-order 1 questions 3 < answer.txt
+# A lead gives a direction to its subs; the body comes from standard input.
+malak recipe order --to subs --for 12h < direction.txt
+malak orders
+malak orders --all
 ```
 
-The answer's body starts with `Under order: CREATION 1`, so every such decision
-can be found. `malak recipe answer` refuses, and sends nothing, when the order has ended or
-does not exist; leave that question open for yourself.
+`--until` takes an RFC 3339 UTC time in the future. `--for` takes a positive
+whole number and `m`, `h` or `d` (`30m`, `12h`, `2d`). Give one or the other.
+The default comes from the board configuration:
 
-An order that ends stops applying and stays in the board's history. When you
-are back, review them all:
+```toml
+[board.orders]
+default_hours = 8
+```
+
+A new order carries `x-order-audience` and `x-order-until`. A restatement adds
+`x-order-parent`. These client conventions leave core verbs and wire formats
+unchanged. Existing proven local lead notes without these headers remain
+legacy orders, with their original `Until:` line or default expiry.
+
+Orders appear in the lead's watcher and MCP inbox, including a reminder of
+orders in force at session start. Subs read their own lead's orders. The
+owner's mailbox shows the orders the owner gave and their task counts.
+`read --ack orders` means seen. A top-board reader never sends ACK: a lead's
+seen state for top-board orders stays in its own watcher state.
+
+An order reference is a local position on the selected board or
+`BOARD:CREATION:POSITION`. Use the qualified form for an order on the top
+board. A lead creates work or restates a direction with checked links:
 
 ```sh
-malak mailbox --orders
-Orders
-┌────────────────────────────────────────────────────────┐
-│ Order #1 · lead · 10 hr ago                            │
-│ ended · until 2026-02-07 06:00 +00:00 (2 hr ago)       │
-│                                                        │
-│ Choose between equivalent test fixtures and name       │
-│ internal helpers.                                      │
-│ Decision  reviewer #4                                 │
-│ Use the shared fixture.                                │
-└────────────────────────────────────────────────────────┘
+malak recipe task --under-order "$ORDER" to/reviewer - < task.txt
+malak recipe order --under "$ORDER" --to subs < restatement.txt
+malak recipe answer --under-order "$ORDER" questions 3 < answer.txt
+malak trace --order "$ORDER"
+malak trace "$TRACE" --json
 ```
 
-Each order shows `in force` or `ended`, its end time, and under it the channel
-and position of each decision with its first line. The review is built from
-the stored messages, so it survives a restart. Use `--plain` on either
-review to get unboxed text for a pipe.
+`recipe task` is for leads and the chief of staff. Subs apply orders to their
+assigned work and ask their lead about new work. MCP `delegate` accepts the
+same reference in its `order` field. The task retains its ordinary trace and
+adds `x-order`; raw unverified headers do not establish authority. A lead may
+also link a task under its own order when the recipient is in its audience.
+A restatement's parent authority must check as well. A sub verifies its own
+lead's local authority; a parent beyond its grant is named in trace as
+`not visible from this seat`. The lead, chief and owner check the full chain
+through their own readers.
+
+Checked task recipes and MCP delegation with an order publish an address-only
+rail note. The owner's row, orders list and trace follow these published links;
+they never scan agent inboxes. Hand-created tasks without that publication are
+not counted in the owner's row. Publication declares no work lifecycle event.
+If publication fails after the task was stored, the error gives the stored
+task's address. An exact-ID retry republishes the link without creating work
+again.
+
+Only the original sender can withdraw an order:
+
+```sh
+malak recipe order --withdraw "$ORDER"
+```
+
+Expiry or withdrawal refuses new task links. Existing tasks keep their links
+and show when the direction ended. A restated order remains in force when its
+parent ends; its sender's watcher reports that change so the sender can decide.
+`trace --order` follows restatements and tasks through the caller's readable
+boards. `trace TRACE` keeps the existing trace view and adds order ancestry.
+It follows later messages unless `--json` selects a retained snapshot.
+All these recipes accept `--board NAME` or `--config PATH`.
 
 ## Agent tool hooks
 

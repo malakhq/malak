@@ -100,7 +100,7 @@ def prepare_worker_access(config, name, participant, additional_grants=()):
     for channel in (f"relay/{name}", probe):
         board.malak("--config", config, "channel", "create", channel)
     board.malak("--config", config, "grant", participant, "lead:send", "relay/*:send",
-                "questions:send", "orders:read,get", f"{inbox}:read,get,ack",
+                "questions:send", "orders:read,get,ack", f"{inbox}:read,get,ack",
                 f"{probe}:send,read,ack", *additional_grants)
 
 
