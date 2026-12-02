@@ -323,6 +323,7 @@ impl Seat {
                     &mut returned.orders,
                     &seen,
                     remind,
+                    None,
                 )?;
                 returned.orders_reminded = true;
                 if !items.is_empty() {

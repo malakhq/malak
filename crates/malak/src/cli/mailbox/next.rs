@@ -15,13 +15,17 @@ use crate::cli::{
 use malak::Error;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
 mod state;
 use state::{Shown, Store};
+
+#[cfg(test)]
+#[path = "next/tests.rs"]
+mod tests;
 
 #[expect(
     clippy::large_enum_variant,
@@ -59,6 +63,8 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     let _tick = plain::TickMark::start(&settings);
     let (tx, rx) = mpsc::sync_channel(128);
     let tail_settings = Arc::clone(&settings);
+    let failure = Arc::new(OnceLock::new());
+    let tail_failure = Arc::clone(&failure);
     thread::Builder::new()
         .name("mailbox-next-tail".into())
         .spawn(move || {
@@ -69,6 +75,9 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
                 Some(&mut || tx.send(Update::Resumed).is_ok()),
                 |event| tx.send(Update::Event(event)).is_ok(),
             );
+            if let Err(error) = &end {
+                let _ = tail_failure.set(error.clone());
+            }
             let _ = tx.send(Update::End(end));
         })
         .map_err(io_error)?;
@@ -78,19 +87,22 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     // Attach the original preview Seat before advertising readiness.
     // The auxiliary calls read must not widen the gap before that attachment.
     let mut _registration = plain::register_lead_watcher(&settings);
-    if print_orders(&config, &shown, &mut output)? || print_calls(&config, &shown, &mut output) {
+    if snapshot(&failure, || print_orders(&config, &shown, &mut output))?
+        || snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))?
+    {
         return Ok(());
     }
-    if view.catch_up(&initial, &shown, &mut output)? {
+    if snapshot(&failure, || view.catch_up(&initial, &shown, &mut output))? {
         return Ok(());
     }
-    if print_org(&config, &shown, &mut output)? {
+    if snapshot(&failure, || print_org(&config, &shown, &mut output))? {
         return Ok(());
     }
     let mut resuming = false;
     let mut next_refresh = Instant::now() + REFRESH;
     let mut next_due = None;
     loop {
+        check_tail(&failure)?;
         let now = Instant::now();
         if deadline.is_some_and(|deadline| now >= deadline) {
             plain::write_plain(&mut output, "No events.\n")?;
@@ -98,10 +110,16 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
         }
         if now >= next_refresh {
             if view.model.viewer.as_deref() == Some("lead") {
-                let _ = crate::cli::org::lifecycle::on_command(config.clone());
-                let _ = crate::cli::org::peers::on_command(config.clone());
+                snapshot(&failure, || {
+                    crate::cli::org::lifecycle::on_command_with_wait(config.clone(), Some(REFRESH));
+                    Ok(())
+                })?;
+                snapshot(&failure, || {
+                    crate::cli::org::peers::on_command_with_wait(config.clone(), Some(REFRESH));
+                    Ok(())
+                })?;
             }
-            if print_orders(&config, &shown, &mut output)? {
+            if snapshot(&failure, || print_orders(&config, &shown, &mut output))? {
                 return Ok(());
             }
             if let Some(snapshot) = live_status(&mut reader, false, &settings)? {
@@ -123,10 +141,10 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
                     }
                 }
             }
-            if print_calls(&config, &shown, &mut output) {
+            if snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))? {
                 return Ok(());
             }
-            if print_org(&config, &shown, &mut output)? {
+            if snapshot(&failure, || print_org(&config, &shown, &mut output))? {
                 return Ok(());
             }
             next_refresh = Instant::now() + REFRESH;
@@ -138,18 +156,25 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
         });
         match rx.recv_timeout(wait) {
             Ok(Update::Event(event)) => {
+                check_tail(&failure)?;
                 if event.channel.as_deref() == Some("orders")
-                    && print_orders(&config, &shown, &mut output)?
+                    && snapshot(&failure, || print_orders(&config, &shown, &mut output))?
                 {
                     return Ok(());
                 }
                 if event.channel.as_deref() == Some("calls")
-                    && print_calls(&config, &shown, &mut output)
+                    && snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))?
                 {
                     return Ok(());
                 }
                 if view.model.viewer.as_deref() == Some("lead") {
-                    let _ = crate::cli::org::lifecycle::on_command(config.clone());
+                    snapshot(&failure, || {
+                        crate::cli::org::lifecycle::on_command_with_wait(
+                            config.clone(),
+                            Some(REFRESH),
+                        );
+                        Ok(())
+                    })?;
                 }
                 if view.is_lead_event(&event) {
                     if view.model.missing_event_participant(&event)
@@ -191,12 +216,28 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     }
 }
 
+fn check_tail(failure: &OnceLock<Error>) -> Result<(), Error> {
+    failure.get().cloned().map_or(Ok(()), Err)
+}
+
+/// A finished tail owns the diagnostic, even if an auxiliary read also failed.
+fn snapshot<T>(
+    failure: &OnceLock<Error>,
+    read: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    check_tail(failure)?;
+    let result = read();
+    check_tail(failure)?;
+    result
+}
+
 fn print_calls(config: &Option<PathBuf>, store: &Store, output: &mut impl Write) -> bool {
     // This auxiliary snapshot never owns the watcher's lifetime. Keep the
     // last shown calls on any failure; the original tail alone reconnects
     // or reports why watching ended. Silence also preserves its diagnostic.
     let mut snapshot = || -> Result<bool, Error> {
-        let reader = crate::cli::org::seats::Reader::open(config.clone())?;
+        let reader =
+            crate::cli::org::seats::Reader::open_metadata_with_wait(config.clone(), Some(REFRESH))?;
         let calls = crate::cli::org::calls::watch(&reader)?;
         store.update(|shown, _| {
             let pending: Vec<_> = calls
@@ -228,7 +269,7 @@ fn print_org(
     store: &Store,
     output: &mut impl Write,
 ) -> Result<bool, Error> {
-    for inbox in inbox::for_lead(config) {
+    for inbox in inbox::for_snapshot(config, REFRESH) {
         let records = inbox.read(None);
         if records.is_empty() {
             continue;
@@ -283,6 +324,7 @@ fn print_orders(
             &mut states,
             &shown.upper_orders,
             reset,
+            Some(REFRESH),
         ) {
             Ok(items) => items,
             Err(error) if error.outcome() == malak::Outcome::Unavailable => return Ok(false),

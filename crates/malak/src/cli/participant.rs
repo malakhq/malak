@@ -753,8 +753,17 @@ impl Session {
     }
 
     pub(super) fn open(config: Option<PathBuf>) -> Result<Self, Error> {
+        Self::open_with_wait(config, None)
+    }
+
+    /// A snapshot gets one bounded attachment; its watcher owns reconnection.
+    pub(super) fn open_with_wait(
+        config: Option<PathBuf>,
+        wait: Option<Duration>,
+    ) -> Result<Self, Error> {
         let mut session = Self::new(config);
-        session.client()?;
+        session.client_with_wait(wait)?;
+        session.can_reopen = wait.is_none();
         Ok(session)
     }
 

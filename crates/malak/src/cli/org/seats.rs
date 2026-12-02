@@ -192,6 +192,7 @@ pub(in crate::cli) struct Reader {
     pub seat_key: String,
     pub roster: Option<Roster>,
     pub chief: bool,
+    attach_wait: Option<Duration>,
 }
 
 pub(in crate::cli) struct ReadSeat {
@@ -230,7 +231,7 @@ fn foreign_with(config: &Option<PathBuf>, reconcile: bool) -> Result<Option<Read
             .board
             .check_seat(&selected, &seat)?;
     }
-    let reader = Reader::open_with(config.clone(), reconcile)?;
+    let reader = Reader::open_with(config.clone(), reconcile, None)?;
     let id = board_id::read(path)?;
     let name = reader
         .name_for_id(&id)
@@ -351,17 +352,24 @@ pub(in crate::cli) fn primary_home(
 
 impl Reader {
     pub fn open(config: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_with(config, true)
+        Self::open_with(config, true, None)
     }
 
-    pub fn open_metadata(config: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_with(config, false)
+    pub fn open_metadata_with_wait(
+        config: Option<PathBuf>,
+        wait: Option<Duration>,
+    ) -> Result<Self, Error> {
+        Self::open_with(config, false, wait)
     }
 
-    fn open_with(config: Option<PathBuf>, reconcile: bool) -> Result<Self, Error> {
+    fn open_with(
+        config: Option<PathBuf>,
+        reconcile: bool,
+        wait: Option<Duration>,
+    ) -> Result<Self, Error> {
         let (home, _) = primary_home(config)?;
         // Validate the caller's session before consulting its roster.
-        let mut session = Session::open(Some(home.clone()))?;
+        let mut session = Session::open_with_wait(Some(home.clone()), wait)?;
         if reconcile {
             let _ = super::lifecycle::reconcile(&home, &mut session);
         }
@@ -416,6 +424,7 @@ impl Reader {
             home_board: home_name,
             roster,
             chief,
+            attach_wait: wait,
         })
     }
 
@@ -467,7 +476,7 @@ impl Reader {
                 id: participant::preview_seat(Some(self.home.clone()))?
                     .id()
                     .clone(),
-                session: Session::open(Some(self.home.clone()))?,
+                session: Session::open_with_wait(Some(self.home.clone()), self.attach_wait)?,
             });
         }
         let roster = self.roster.as_ref().ok_or_else(|| {
@@ -525,7 +534,12 @@ impl Reader {
             board: name.to_owned(),
             config,
             id: key.id().clone(),
-            session: Session::open_reader(key, Duration::from_secs(2))?,
+            session: Session::open_reader(
+                key,
+                self.attach_wait.map_or(Duration::from_secs(2), |wait| {
+                    wait.min(Duration::from_secs(2))
+                }),
+            )?,
         })
     }
 }
@@ -598,6 +612,7 @@ mod tests {
             seat_key: "chief_of_staff:chief".into(),
             roster: None,
             chief: true,
+            attach_wait: None,
         };
         assert_eq!(reader.boards(), vec!["top"]);
     }

@@ -14,7 +14,7 @@ use crate::cli::{
 use malak::{Error, Kind, Limits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Default, Deserialize, Serialize)]
 struct Received {
@@ -34,7 +34,7 @@ struct Note {
     nudged: bool,
 }
 
-pub(super) fn sync(mut context: Context, now: u64) -> Result<(), Error> {
+pub(super) fn sync(mut context: Context, now: u64, wait: Option<Duration>) -> Result<(), Error> {
     let settings = Config::read(Some(context.home.clone()))?;
     let Some(mut state) = State::<Received>::open(&settings.board.state, "peers-received")? else {
         return Ok(());
@@ -51,7 +51,7 @@ pub(super) fn sync(mut context: Context, now: u64) -> Result<(), Error> {
         .value
         .pending
         .retain(|position, _| *position >= range.floor);
-    let mut home = Session::open(Some(context.home.clone()))?;
+    let mut home = Session::open_with_wait(Some(context.home.clone()), wait)?;
     let home_id = crate::cli::board_id::read(&context.home)?;
     let mut history = History::open(&context.roster)?;
     let start = state.value.next.max(range.floor);

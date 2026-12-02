@@ -4,15 +4,16 @@ use super::{Level, View};
 use crate::cli::{output, owner_commands};
 use malak::Error;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 pub(in crate::cli) fn notices(
     config: Option<PathBuf>,
     states: &mut BTreeMap<String, String>,
     seen: &BTreeMap<String, u64>,
     remind: bool,
+    wait: Option<Duration>,
 ) -> Result<Vec<Value>, Error> {
-    let view = View::open_orders(config)?;
+    let view = View::open_orders(config, wait)?;
     if view.level == Level::Owner {
         return Ok(Vec::new());
     }

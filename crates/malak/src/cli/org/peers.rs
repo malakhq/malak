@@ -13,7 +13,10 @@ use crate::cli::{
 use malak::{Error, Kind};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 mod access;
 mod history;
@@ -182,6 +185,13 @@ pub(in crate::cli) fn send(mut command: Command, config: Option<PathBuf>) -> Res
 
 /// Recipient reconciliation is retried on reads, hook polls and watcher ticks.
 pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
+    on_command_with_wait(config, None)
+}
+
+pub(in crate::cli) fn on_command_with_wait(
+    config: Option<PathBuf>,
+    wait: Option<Duration>,
+) -> Option<String> {
     // Workers and boards without a roster never create bookkeeping files.
     if !participant::preview_seat(config.clone())
         .ok()?
@@ -195,14 +205,16 @@ pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
     if !crate::cli::caller_policy::bound_lead(&home).ok()? {
         return None;
     }
-    let context = context(config).ok()?;
-    receive::sync(context, output::now_ms()).err().map(|error| {
-        let notice = format!(
-            "Peer notices pending: {error}. The next home read or watcher tick will retry."
-        );
-        eprintln!("{notice}");
-        notice
-    })
+    let context = access::context_with_wait(config, wait).ok()?;
+    receive::sync(context, output::now_ms(), wait)
+        .err()
+        .map(|error| {
+            let notice = format!(
+                "Peer notices pending: {error}. The next home read or watcher tick will retry."
+            );
+            eprintln!("{notice}");
+            notice
+        })
 }
 
 struct Range {
