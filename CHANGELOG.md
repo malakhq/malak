@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep `mailbox --next` shutdown within the tail's reconnect window when the
+  board stays down. Auxiliary orders, calls and organisation readers make
+  short attachment attempts and preserve the tail's terminal diagnostic.
+
 - Let a worker launched through a wrapper use its bound seat from the native
   client and its descendants. Revoke plans include verified live launch
   descendants, including tool helpers in separate process groups, and signal

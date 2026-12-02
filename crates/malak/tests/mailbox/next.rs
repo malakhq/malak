@@ -290,12 +290,31 @@ fn next_times_out_without_printing_acknowledged_mail_or_historical_orders() {
 #[test]
 fn next_returns_a_reason_after_the_board_stays_down() {
     let mut board = Board::start();
-    let (mut watcher, lines) = start(&board);
+    let (watcher, lines) = start(&board);
     board.run(&["board", "stop"]);
     board.process.wait().unwrap();
 
+    assert_disconnected(watcher, lines, WATCHDOG);
+}
+
+#[test]
+fn auxiliary_views_do_not_delay_the_stopped_boards_reason() {
+    let mut board = Board::start();
+    board.run(&["channel", "create", "calls"]);
+    board.post_order(None, "Historical order");
+    board.send("calls", "note", "Historical call note");
+    let (watcher, lines) = start(&board);
+    board.run(&["board", "stop"]);
+    board.process.wait().unwrap();
+
+    // Leave headroom above the tail's 30-second reconnect window, but not
+    // enough for the auxiliary views to add their own retry windows.
+    assert_disconnected(watcher, lines, Duration::from_secs(45));
+}
+
+fn assert_disconnected(mut watcher: Running, lines: Receiver<String>, timeout: Duration) {
     assert_eq!(
-        lines.recv_timeout(WATCHDOG),
+        lines.recv_timeout(timeout),
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
     assert!(!watcher.0.wait().unwrap().success());

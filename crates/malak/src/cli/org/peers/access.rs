@@ -7,7 +7,7 @@ use crate::cli::{
     participant::{self, Session},
 };
 use malak::Error;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 pub(in crate::cli) fn selected_top(config: &Option<PathBuf>) -> Result<Option<Roster>, Error> {
     let path = config
@@ -60,6 +60,13 @@ pub(super) struct Context {
 }
 
 pub(super) fn context(config: Option<PathBuf>) -> Result<Context, Error> {
+    context_with_wait(config, None)
+}
+
+pub(super) fn context_with_wait(
+    config: Option<PathBuf>,
+    wait: Option<Duration>,
+) -> Result<Context, Error> {
     if crate::cli::caller_policy::selected_seat().is_none()
         && crate::cli::caller_policy::identity_seat(config.clone()).is_err()
     {
@@ -102,7 +109,7 @@ pub(super) fn context(config: Option<PathBuf>) -> Result<Context, Error> {
             board: top_name(&roster),
             config: roster.top_config().into(),
             id: identity.id().clone(),
-            session: Session::open(config)?,
+            session: Session::open_with_wait(config, wait)?,
         };
         return Ok(Context {
             home,
@@ -112,7 +119,7 @@ pub(super) fn context(config: Option<PathBuf>) -> Result<Context, Error> {
             owner: false,
         });
     }
-    let reader = Reader::open_metadata(config.clone())?;
+    let reader = Reader::open_metadata_with_wait(config.clone(), wait)?;
     let roster = reader
         .roster
         .as_ref()

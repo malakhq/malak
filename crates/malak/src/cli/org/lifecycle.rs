@@ -10,7 +10,10 @@ use malak::{Error, Kind};
 use malak_fs::{Directory, check_user_permissions};
 use nix::{fcntl::OFlag, unistd::geteuid};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 mod budget;
 pub(super) mod cursor;
@@ -57,6 +60,13 @@ pub(in crate::cli) fn reconcile(config: &Path, session: &mut Session) -> Option<
 /// A failed publication never interrupts the caller's normal command. Pending
 /// facts are durable and the next command or watcher tick tries them again.
 pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
+    on_command_with_wait(config, None)
+}
+
+pub(in crate::cli) fn on_command_with_wait(
+    config: Option<PathBuf>,
+    wait: Option<Duration>,
+) -> Option<String> {
     let result = (|| {
         let path = if let Some(path) = config {
             let seat = participant::preview_seat(Some(path.clone()))?;
@@ -88,7 +98,7 @@ pub(in crate::cli) fn on_command(config: Option<PathBuf>) -> Option<String> {
         if !crate::cli::caller_policy::bound_lead(&path)? {
             return Ok(None);
         }
-        let mut session = Session::open(Some(path.clone()))?;
+        let mut session = Session::open_with_wait(Some(path.clone()), wait)?;
         Ok(reconcile(&path, &mut session))
     })();
     let result: Result<Option<String>, Error> = result;

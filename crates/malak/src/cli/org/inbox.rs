@@ -9,7 +9,7 @@ use crate::cli::{
 use malak::{ChannelName, CreationId, Error, ParticipantId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 #[derive(Clone, Default, Deserialize, PartialEq, Serialize)]
 pub(in crate::cli) struct Shown(BTreeMap<String, (String, u64)>);
@@ -32,6 +32,7 @@ pub(in crate::cli) struct Inbox {
     pub board: String,
     board_id: String,
     id: ParticipantId,
+    attach_wait: Option<Duration>,
 }
 
 impl Inbox {
@@ -40,7 +41,8 @@ impl Inbox {
     }
 
     fn attach(&self) -> Result<Session, Error> {
-        let seat = Reader::open(Some(self.home.clone()))?.open_board(Some(&self.board))?;
+        let seat = open_reader(Some(self.home.clone()), self.attach_wait)?
+            .open_board(Some(&self.board))?;
         if seat.id != self.id || board_id::read(&seat.config)? != self.board_id {
             return Err(Error::refused("organisation inbox changed identity"));
         }
@@ -105,11 +107,23 @@ impl Inbox {
 }
 
 pub(in crate::cli) fn for_lead(config: &Option<PathBuf>) -> Vec<Inbox> {
-    find(config).into_iter().collect()
+    find(config, None).into_iter().collect()
 }
 
-fn find(config: &Option<PathBuf>) -> Option<Inbox> {
-    let reader = Reader::open(config.clone()).ok()?;
+pub(in crate::cli) fn for_snapshot(config: &Option<PathBuf>, wait: Duration) -> Vec<Inbox> {
+    find(config, Some(wait)).into_iter().collect()
+}
+
+fn open_reader(config: Option<PathBuf>, wait: Option<Duration>) -> Result<Reader, Error> {
+    if wait.is_some() {
+        Reader::open_metadata_with_wait(config, wait)
+    } else {
+        Reader::open(config)
+    }
+}
+
+fn find(config: &Option<PathBuf>, wait: Option<Duration>) -> Option<Inbox> {
+    let reader = open_reader(config.clone(), wait).ok()?;
     if !preview_seat(Some(reader.home.clone())).ok()?.id().is_lead() {
         return None;
     }
@@ -128,6 +142,7 @@ fn find(config: &Option<PathBuf>) -> Option<Inbox> {
         board: seat.board.clone(),
         board_id: seat.board_id.clone()?,
         id: seat.id.parse().ok()?,
+        attach_wait: wait,
     })
 }
 

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    time::Duration,
 };
 
 pub(in crate::cli) struct View {
@@ -63,15 +64,15 @@ impl View {
         let home = seats::primary_home(config.clone())
             .map(|(home, _)| home)
             .ok();
-        Self::open_with(home.or(config), false, true)
+        Self::open_with(home.or(config), false, true, None)
     }
 
-    pub fn open_orders(config: Option<PathBuf>) -> Result<Self, Error> {
-        Self::open_with(config, false, true)
+    pub fn open_orders(config: Option<PathBuf>, wait: Option<Duration>) -> Result<Self, Error> {
+        Self::open_with(config, false, true, wait)
     }
 
     pub fn open(config: Option<PathBuf>, writing: bool) -> Result<Self, Error> {
-        Self::open_with(config, writing, false)
+        Self::open_with(config, writing, false, None)
     }
 
     fn selected(config: Option<PathBuf>) -> Result<PathBuf, Error> {
@@ -100,7 +101,12 @@ impl View {
         Ok(view)
     }
 
-    fn open_with(config: Option<PathBuf>, writing: bool, orders_only: bool) -> Result<Self, Error> {
+    fn open_with(
+        config: Option<PathBuf>,
+        writing: bool,
+        orders_only: bool,
+        wait: Option<Duration>,
+    ) -> Result<Self, Error> {
         let selected = Self::selected(config)?;
         let mut owner_readers = Vec::new();
         let mut owner_authority = None;
@@ -116,7 +122,7 @@ impl View {
                 };
                 (session, id, Level::Owner)
             } else {
-                let session = Session::open(Some(selected.clone()))?;
+                let session = Session::open_with_wait(Some(selected.clone()), wait)?;
                 let id = participant::preview_seat(Some(selected.clone()))?
                     .id()
                     .to_string();
@@ -187,7 +193,7 @@ impl View {
         let home_board = view.board.clone();
         view.facts.insert(home_board, home_facts);
         if matches!(level, Level::Lead | Level::TopLead) {
-            let reader = Reader::open_metadata(Some(view.config.clone()))?;
+            let reader = Reader::open_metadata_with_wait(Some(view.config.clone()), wait)?;
             let top = reader
                 .roster
                 .as_ref()
