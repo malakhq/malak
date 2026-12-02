@@ -36,7 +36,17 @@ const SCHEMA: &str = "
 pub(super) struct Writer {
     // Close SQLite before releasing the directory lock.
     pub(super) db: Connection,
-    directory: Directory,
+    directory: DirectoryClaim,
+}
+
+struct DirectoryClaim(Directory);
+
+impl Drop for DirectoryClaim {
+    fn drop(&mut self) {
+        // Closing alone leaves the lock held by a descriptor inherited
+        // during a concurrent fork until that child reaches exec or exits.
+        let _ = self.0.file().unlock();
+    }
 }
 
 impl Writer {
@@ -58,6 +68,8 @@ impl Writer {
             }
             Err(TryLockError::Error(error)) => return Err(io_error(error)),
         }
+        let claim = DirectoryClaim(directory);
+        let directory = &claim.0;
         for sidecar in SIDECARS {
             match directory.open_file(sidecar, OFlag::O_RDONLY) {
                 Ok(file) => check_user_permissions(&file, uid, true).map_err(io_error)?,
@@ -96,10 +108,13 @@ impl Writer {
             return Err(Error::unavailable("SQLite could not activate WAL"));
         }
         db.execute_batch(SCHEMA).map_err(sqlite_error)?;
-        let mut writer = Self { db, directory };
+        let mut writer = Self {
+            db,
+            directory: claim,
+        };
         writer.checkpoint()?;
         let ownership = writer.advance()?;
-        writer.directory.sync().map_err(io_error)?;
+        writer.directory.0.sync().map_err(io_error)?;
         Ok((writer, ownership))
     }
 
@@ -203,4 +218,55 @@ pub(super) fn sqlite_error(error: rusqlite::Error) -> Error {
 
 fn io_error(error: io::Error) -> Error {
     Error::unavailable(format!("SQLite store: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SqliteStore;
+    use malak_layers::{Claim, Claimed, Store};
+    use malak_testkit::unix_socket::SocketDir;
+
+    #[test]
+    fn release_unlocks_even_when_a_duplicate_descriptor_survives() {
+        check_unlock(|store, generation| {
+            store.claim(Claim::Release { generation }).unwrap();
+            Some(store)
+        });
+    }
+
+    #[test]
+    fn drop_unlocks_even_when_a_duplicate_descriptor_survives() {
+        check_unlock(|store, _| {
+            drop(store);
+            None
+        });
+    }
+
+    fn check_unlock(release: impl FnOnce(SqliteStore, u64) -> Option<SqliteStore>) {
+        let root = SocketDir::new().unwrap();
+        let store = SqliteStore::new(root.path().join("store"));
+        let Claimed::Taken(owner) = store.claim(Claim::Take).unwrap() else {
+            panic!("expected an exclusive store claim");
+        };
+        // A child between fork and exec retains the same open-file
+        // description, even though the descriptor is close-on-exec.
+        let _duplicate = store
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .directory
+            .0
+            .file()
+            .try_clone()
+            .unwrap();
+
+        let _held = release(store, owner.generation);
+
+        let reopened = SqliteStore::new(root.path().join("store"));
+        assert!(matches!(
+            reopened.claim(Claim::Take).unwrap(),
+            Claimed::Taken(_)
+        ));
+    }
 }
