@@ -118,7 +118,7 @@ fn plan(config: &Path, client: Option<&mut owner_commands::Client>) -> Result<Pl
             })
             .collect::<Result<_, Error>>()?
     } else {
-        malak_core::inspect_participants(&settings.state)?
+        crate::cli::upgrade::inventory::participants(&settings)?
             .into_iter()
             .map(|person| (person.id, person.revoked, person.grant))
             .collect()

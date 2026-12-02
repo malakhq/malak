@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Retry upgrade inventory reads when the journal changes during inspection.
+  Each board defaults to five attempts with 100 ms between reads. Set
+  `board.upgrade.inventory_attempts` and `inventory_retry_delay_ms` to change
+  these values. Incomplete or damaged journals still stop upgrade immediately.
+
 - Keep `mailbox --next` shutdown within the tail's reconnect window when the
   board stays down. Auxiliary orders, calls and organisation readers make
   short attachment attempts and preserve the tail's terminal diagnostic.

@@ -240,7 +240,7 @@ pub(super) fn pending(explicit: impl IntoIterator<Item = PathBuf>) -> Result<boo
             return Ok(true);
         }
         let receipt = managed_seats::read::<Receipt>(&entry.board.state.join(RECEIPT))?;
-        for person in malak_core::inspect_participants(&entry.board.state)? {
+        for person in super::inventory::participants(&entry.board)? {
             if recorded(&ids, entry, &person.id)
                 && (!person.revoked
                     || receipt.as_ref().is_some_and(|receipt| {
@@ -263,7 +263,7 @@ pub(super) fn run(explicit: impl IntoIterator<Item = PathBuf>) -> Result<BTreeSe
     let ids = identities(&entries)?;
     let mut summaries = BTreeSet::new();
     for entry in &entries {
-        let people = malak_core::inspect_participants(&entry.board.state)?;
+        let people = super::inventory::participants(&entry.board)?;
         let candidates = people
             .iter()
             .filter(|person| recorded(&ids, entry, &person.id))
@@ -401,7 +401,7 @@ pub(in crate::cli) fn changelog(
         .iter()
         .find(|entry| entry.pin == pin)
         .ok_or_else(|| Error::refused("upgraded board is missing from its inventory"))?;
-    let people = malak_core::inspect_participants(&board.state)?;
+    let people = super::inventory::participants(board)?;
     let removed = people
         .iter()
         .filter(|person| person.revoked && receipt.revoked_ids.contains(person.id.as_str()))

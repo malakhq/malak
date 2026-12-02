@@ -2,21 +2,38 @@ use super::{Checkpoint, Contents, PREFIX, archive, checked_entry_number, snapsho
 use malak_fs::{Directory, check_acl};
 use nix::{fcntl::OFlag, unistd::geteuid};
 use std::{
-    collections::BTreeMap, fs::Metadata, io, io::Read, os::unix::fs::MetadataExt, path::Path,
+    collections::BTreeMap, fs::Metadata, io, io::Read, num::NonZeroUsize,
+    os::unix::fs::MetadataExt, path::Path, time::Duration,
 };
 
 /// A complete, read-only journal snapshot with no custody of the board state.
 ///
 /// Inspection never locks, creates, syncs or changes a file. Concurrent writers
-/// are not blocked. Changed metadata, a torn tail or a decode failure is an
-/// error, not evidence of an empty journal. Even a successful snapshot can be
-/// stale by the time it returns; it grants no authority to write or recover.
+/// are not blocked. Changed metadata returns `WouldBlock`; a torn tail or a
+/// decode failure is invalid data, not evidence of an empty journal. Even a
+/// successful snapshot can be stale by the time it returns; it grants no
+/// authority to write or recover.
 pub struct ReadOnlyJournal(Contents);
 
 impl ReadOnlyJournal {
     /// Read an existing private state directory without acquiring its lock.
     pub fn inspect(path: impl AsRef<Path>) -> io::Result<Self> {
         Self::inspect_with(path.as_ref(), || {})
+    }
+
+    /// Retry changed snapshots, keeping incomplete or invalid data an error.
+    ///
+    /// `attempts` includes the first read. No lock is acquired between reads.
+    pub fn inspect_with_retry(
+        path: impl AsRef<Path>,
+        attempts: NonZeroUsize,
+        delay: Duration,
+    ) -> io::Result<Self> {
+        retry(
+            || Self::inspect(path.as_ref()),
+            attempts,
+            || std::thread::sleep(delay),
+        )
     }
 
     fn inspect_with(path: &Path, captured: impl FnOnce()) -> io::Result<Self> {
@@ -26,7 +43,7 @@ impl ReadOnlyJournal {
         check_acl(directory.file(), true)?;
         let names = inventory(&directory)?;
         if names.contains_key(snapshot::PENDING) {
-            return Err(changed());
+            return Err(incomplete());
         }
         captured();
         let files = names
@@ -54,8 +71,10 @@ impl ReadOnlyJournal {
             }
             Ok(bytes)
         })?;
-        if contents.loaded.tail.is_some()
-            || names != inventory(&directory)?
+        if contents.loaded.tail.is_some() {
+            return Err(incomplete());
+        }
+        if names != inventory(&directory)?
             || Stamp::of(&before) != Stamp::of(&directory.file().metadata()?)
             || Stamp::of(&before) != Stamp::of(&Directory::open(path)?.file().metadata()?)
         {
@@ -80,6 +99,30 @@ impl ReadOnlyJournal {
                 .map(|(at, bytes)| (*at, bytes.as_slice())),
         ))
     }
+}
+
+fn retry(
+    mut inspect: impl FnMut() -> io::Result<ReadOnlyJournal>,
+    attempts: NonZeroUsize,
+    mut pause: impl FnMut(),
+) -> io::Result<ReadOnlyJournal> {
+    for attempt in 1..=attempts.get() {
+        match inspect() {
+            Ok(journal) => return Ok(journal),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if attempt == attempts.get() {
+                    let unit = if attempt == 1 { "attempt" } else { "attempts" };
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("{error} (after {attempt} {unit})"),
+                    ));
+                }
+                pause();
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("at least one inspection attempt")
 }
 
 #[derive(Eq, PartialEq)]
@@ -131,7 +174,7 @@ fn inventory(directory: &Directory) -> io::Result<BTreeMap<String, Stamp>> {
             if name.starts_with(PREFIX.as_bytes()) {
                 checked_entry_number(name)?;
             }
-            let name = std::str::from_utf8(name).map_err(|_| changed())?;
+            let name = std::str::from_utf8(name).map_err(|_| incomplete())?;
             let file = directory.open_file(name, OFlag::O_RDONLY)?;
             let metadata = file.metadata()?;
             private(&metadata)?;
@@ -144,9 +187,13 @@ fn inventory(directory: &Directory) -> io::Result<BTreeMap<String, Stamp>> {
 
 fn changed() -> io::Error {
     io::Error::new(
-        io::ErrorKind::InvalidData,
-        "journal snapshot is incomplete or changed during inspection",
+        io::ErrorKind::WouldBlock,
+        "journal snapshot changed during inspection",
     )
+}
+
+fn incomplete() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "journal snapshot is incomplete")
 }
 
 #[cfg(test)]
@@ -155,6 +202,187 @@ mod tests {
     use crate::{Save, StateFolder};
     use malak_testkit::unix_socket::SocketDir;
     use std::{sync::mpsc, time::Duration};
+
+    fn writer(state: &Path) -> crate::Journal {
+        StateFolder::acquire(state)
+            .unwrap()
+            .inspect()
+            .unwrap()
+            .activate()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_stable_snapshot_returns_without_a_retry_delay() {
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        let mut writer = writer(&state);
+        writer.append(b"first", Save::OnDisk).unwrap();
+        let mut reads = 0;
+
+        let snapshot = retry(
+            || {
+                reads += 1;
+                ReadOnlyJournal::inspect(&state)
+            },
+            NonZeroUsize::new(5).unwrap(),
+            || panic!("a successful read must not wait"),
+        )
+        .unwrap();
+
+        assert_eq!(reads, 1);
+        assert_eq!(snapshot.accepted_entries().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn retry_reads_a_fresh_snapshot_after_a_concurrent_append() {
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        let mut writer = writer(&state);
+        writer.append(b"first", Save::OnDisk).unwrap();
+        let mut reads = 0;
+
+        let snapshot = retry(
+            || {
+                reads += 1;
+                ReadOnlyJournal::inspect_with(&state, || {
+                    if reads == 1 {
+                        writer
+                            .append(b"concurrent publication", Save::OnDisk)
+                            .unwrap();
+                    }
+                })
+            },
+            NonZeroUsize::new(5).unwrap(),
+            || {},
+        )
+        .unwrap();
+
+        assert_eq!(reads, 2);
+        assert_eq!(snapshot.accepted_entries().unwrap().count(), 2);
+    }
+
+    #[test]
+    fn retry_stops_after_the_configured_number_of_changing_reads() {
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        let mut writer = writer(&state);
+        writer.append(b"first", Save::OnDisk).unwrap();
+        let mut reads = 0;
+        let mut pauses = 0;
+
+        let error = retry(
+            || {
+                reads += 1;
+                ReadOnlyJournal::inspect_with(&state, || {
+                    writer.append(b"another change", Save::OnDisk).unwrap();
+                })
+            },
+            NonZeroUsize::new(3).unwrap(),
+            || pauses += 1,
+        )
+        .err()
+        .expect("a changing snapshot cannot be accepted");
+
+        assert_eq!(reads, 3);
+        assert_eq!(pauses, 2);
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(
+            error.to_string(),
+            "journal snapshot changed during inspection (after 3 attempts)"
+        );
+    }
+
+    fn refuses_without_retry(state: &Path, kind: io::ErrorKind) {
+        let mut reads = 0;
+        let error = retry(
+            || {
+                reads += 1;
+                ReadOnlyJournal::inspect(state)
+            },
+            NonZeroUsize::new(5).unwrap(),
+            || panic!("a permanent error must not delay refusal"),
+        )
+        .err()
+        .expect("invalid state cannot be accepted");
+        assert_eq!(reads, 1);
+        assert_eq!(error.kind(), kind);
+    }
+
+    #[test]
+    fn a_truncated_journal_is_refused_on_the_first_read() {
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        let mut writer = writer(&state);
+        writer.append(b"first", Save::OnDisk).unwrap();
+        drop(writer);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(state.join(super::super::entry_name(1)))
+            .unwrap();
+        file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+
+        refuses_without_retry(&state, io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_torn_tail_is_refused_on_the_first_read() {
+        use std::io::Write;
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        let mut writer = writer(&state);
+        writer.append(b"first", Save::OnDisk).unwrap();
+        drop(writer);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(state.join(super::super::entry_name(1)))
+            .unwrap()
+            .write_all(b"torn frame")
+            .unwrap();
+
+        refuses_without_retry(&state, io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_pending_snapshot_is_refused_on_the_first_read() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        drop(writer(&state));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(state.join(snapshot::PENDING))
+            .unwrap();
+
+        refuses_without_retry(&state, io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn an_invalid_snapshot_is_refused_on_the_first_read() {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let root = SocketDir::new().unwrap();
+        let state = root.path().join("state");
+        drop(writer(&state));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(state.join(snapshot::FILE))
+            .unwrap()
+            .write_all(b"invalid snapshot")
+            .unwrap();
+
+        refuses_without_retry(&state, io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_missing_state_is_refused_on_the_first_read() {
+        let root = SocketDir::new().unwrap();
+
+        refuses_without_retry(&root.path().join("absent"), io::ErrorKind::NotFound);
+    }
 
     #[test]
     fn concurrent_start_acquires_custody_while_inspection_is_paused() {

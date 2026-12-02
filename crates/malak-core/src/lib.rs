@@ -61,7 +61,8 @@ pub use sender::LeadSession;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use board::{
-    LocalStartup, RecoveryReport, SessionClaim, inspect_participants, inspect_session_claim,
+    LocalStartup, RecoveryReport, SessionClaim, inspect_participants,
+    inspect_participants_with_retry, inspect_session_claim,
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use client::LocalClient;
