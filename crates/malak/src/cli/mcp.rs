@@ -114,15 +114,6 @@ impl Target {
     }
 }
 
-/// Whether a failure means the board closed the attachment this Seat holds,
-/// as it does when `lead-up` or `adopt` issues the seat again.
-fn attachment_lost(error: &Error) -> bool {
-    client_transport::link_failed(error)
-        || error
-            .to_string()
-            .contains("the board closed the attachment")
-}
-
 #[derive(Clone)]
 struct Server {
     target: Arc<Target>,
@@ -233,7 +224,7 @@ fn retry_once<S>(
     show: impl Fn(&S, &Error) -> String,
 ) -> Result<Reply, String> {
     match call(&seat, send_id) {
-        Err(error) if attachment_lost(&error) => {
+        Err(error) if client_transport::attachment_lost(&error) => {
             let fresh = reattach(&seat)?;
             call(&fresh, send_id).map_err(|error| {
                 let reason = show(&fresh, &error);

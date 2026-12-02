@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep `mailbox --next` waiting through lost snapshot connections during
+  a board restart. Retry incomplete catch-up without extending the tail's
+  reconnect window or replacing its terminal reason.
+
 - Retry upgrade inventory reads when the journal changes during inspection.
   Each board defaults to five attempts with 100 ms between reads. Set
   `board.upgrade.inventory_attempts` and `inventory_retry_delay_ms` to change
