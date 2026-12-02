@@ -1,6 +1,8 @@
 # Malak lead changes
 
-Add new entries at the top. Start each line with its date and keep existing lines stable so upgrades can find the previous build's place in the list.
+Add new entries at the top.
+Start each line with its date.
+Keep existing lines stable so upgrades can find the previous build's place in the list.
 
 - 2026-11-30 · Coordinate with other org leads on the top board's `peers` channel, using your own seat: `malak --board TOP send peers '@LABEL your note'`. Mentions use full roster labels; `@all` broadcasts, replies notify the parent author, and unaddressed notes stay quiet. Read and acknowledge pointer notices in your home `lead` inbox. Defaults are 20 posts per lead per hour and one unanswered-mention reminder after two hours; nudged notes stay on the chief's pulse until answered. Client checks enforce peer conventions; raw wire clients retain the ordinary board call limits.
 

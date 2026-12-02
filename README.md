@@ -16,8 +16,8 @@
 
 # Malak
 
-Malak runs in the background to delegate work across your agents and subagents.
-`malak mailbox` gives you a bird's-eye view of the work.
+Malak runs in the background and delegates work to your agents and subagents.
+`malak mailbox` shows an overview of the work.
 Malak v0.1 runs on macOS and Linux.
 
 Copyright 2026 Olaoluwa Oluro. Licensed under the Apache License 2.0; see LICENSE and NOTICE.
@@ -36,21 +36,21 @@ Copyright 2026 Olaoluwa Oluro. Licensed under the Apache License 2.0; see LICENS
 
 ## Start
 
-Follow the [CLI install steps](#cli). Put Python 3.11 or later and a
-signed-in Claude Code or Codex on `PATH`.
+Follow the [CLI install steps](#cli).
+Put Python 3.11 or later on `PATH`.
+Put Claude Code or Codex on `PATH` and sign in.
 
 Run `malak recipe agents` to install the Malak skill and reminders for Claude Code and Codex.
 
 ### Make your agent the lead
 
-Open Claude Code or Codex in your project and paste this into the chat.
+Open Claude Code or Codex in your project. Paste this into the chat.
 
 > Become the Malak lead for this project.
 
-The agent runs `malak recipe lead-up NAME` with the project folder name unless
-you give it a board name. It watches that board and passes `--board NAME` on
-each board command. Run `malak --board NAME recipe agents-md` from the project
-directory to give every chat there Malak instructions.
+The agent uses the project folder name with `malak recipe lead-up NAME` unless you give it a board name.
+It watches that board and passes `--board NAME` on each board command.
+Run `malak --board NAME recipe agents-md` from the project directory to give each chat Malak instructions.
 
 ### Take over as lead
 
@@ -64,67 +64,80 @@ and traces for active work. Keep one lead chat for each board.
 
 ### Try the demo
 
-Run the demo from any project. It starts its own board and prints a mailbox
-command you can open in a second terminal.
+Run the demo from any project. It starts its own board and prints a mailbox command. Run that command in a second terminal.
 
 ```console
 $ malak recipe demo claude "Name five different fruits."
 ```
 
-The demo asks the lead to divide the goal into five tasks. Use
-`malak recipe demo codex "GOAL"` to run with Codex and review the four
-hooks when prompted. The command shows startup progress and returns once
-the demo finishes. It prints the result and removes the demo board. Pass
-`--keep` to retain the board and logs for inspection.
+The demo asks the lead to divide the goal into five tasks.
+Use `malak recipe demo codex "GOAL"` to run with Codex.
+Review the four hooks when the prompt appears.
+The command shows start progress and returns when the demo finishes.
+It prints the result and removes the demo board.
+Pass `--keep` to keep the board and logs for inspection.
 
-The mailbox shows a summary above Participants and the Activity, Questions,
-Orders, Waiting, and Trace tabs. Press Tab to switch panes, and press 1–5 or
-the bracket keys to switch tabs. Press Enter on a participant to filter
-messages they sent or received. Revoked participants are grouped under
-Archived (N) at the bottom of Participants. The archive starts closed.
-Press `a` to show or hide it. Select an archived participant and press Enter
-to filter its message history. Esc clears the filter. Press `?` for help
-or `q` to leave.
+The mailbox shows a summary above Participants and the Activity, Questions, Orders, Waiting, and Trace tabs.
+Press Tab to change panes.
+Press 1–5 or the bracket keys to change tabs.
+Press Enter on a participant to filter messages they sent or received.
+
+Participants with revoked access appear under Archived (N) at the bottom of Participants.
+The archive is initially closed.
+Press `a` to show or hide it.
+Select an archived participant.
+Press Enter to filter its message history.
+
+Press Esc to clear the filter.
+Press `?` for help.
+Press `q` to exit.
 
 `--sandbox off` gives the lead and workers full access as your user.
 
 ### Try it without an agent
 
-With a board running, send a message to the lead and open the mailbox.
+Send a message to the lead while a board runs. Open the mailbox.
 
 ```sh
 malak send lead "Hello from Malak."
 malak mailbox
 ```
 
-In Activity, use `e` to toggle message previews. Press Enter on a message
-to read its full body. Up and Down scroll the body, and Enter or Esc
-returns to the preview. The selected message shows its reply address and,
-when present, its trace ID. Press `c` to copy the full address, `y` to copy
-the full trace ID, or `t` to open that trace. Esc returns to your selection.
+In Activity, press `e` to show or hide message previews.
+Press Enter on a message to read its full body.
+Press Up or Down to scroll the body.
+Press Enter or Esc to return to the preview.
+The selected message shows its reply address and its trace ID, if present.
 
-Use `malak mailbox --trace ID` to open the Trace tab directly. It shows
-the retained conversation in send order and follows new messages as they
-arrive. Add `--plain` to stream message blocks or `--json` to export the
-retained messages and exit. The board can assign a trace, replies can
-inherit one, and senders can supply one.
+Press `c` to copy the full address.
+Press `y` to copy the full trace ID.
+Press `t` to open that trace.
+Press Esc to return to your selection.
 
-Use `malak mailbox --waiting` to find unacknowledged lead messages in
-worker inboxes. Add `--for NAME` to review one worker or `--json` for
-scripts. The lead's `malak mailbox --plain --for lead` watcher follows `lead`,
-`questions`, and `orders`, and emits `stuck` blocks after 15 minutes and hourly
-thereafter, only while the worker itself has been quiet for 15 minutes. Agents
-use `--next` to wait for the next event from another participant or a due
-reminder. It remembers shown messages across runs and
-repeats unacknowledged lead mail at most once an hour.
-Participant names `lead` and `stuck` are reserved.
+Use `malak mailbox --trace ID` to open the Trace tab directly.
+It shows the retained conversation in send order and adds new messages as they arrive.
+Add `--plain` to stream message blocks.
+Add `--json` to export the retained messages and exit.
+The board can assign a trace. Replies can inherit a trace, and senders can supply one.
+
+Use `malak mailbox --waiting` to find unacknowledged lead messages in worker inboxes.
+Add `--for NAME` to review one worker.
+Add `--json` for scripts.
+The lead's `malak mailbox --plain --for lead` watcher follows `lead`, `questions`, and `orders`.
+It emits `stuck` blocks after 15 minutes and then each hour, but only after the worker is quiet for 15 minutes.
+
+Agents use `--next` to wait for the next event from another participant or a due reminder.
+The watcher remembers shown messages across runs.
+It repeats unacknowledged lead mail at most once an hour.
+Malak reserves the participant names `lead` and `stuck`.
 
 ## For agents
 
 See the [agent recipes](docs/RECIPES.md) for worker launches, hooks and recovery.
 The [recipe overview](docs/RECIPES.md#what-recipes-are) explains how recipes use the board commands.
-To follow up on the same trace, select the message in Activity and press
-`c`. Pass the three copied values to `--reply-to`.
+Select the message in Activity to continue the same trace.
+Press `c`.
+Pass the three copied values to `--reply-to`.
 
 ```sh
 malak send --kind task --reply-to CHANNEL CREATION POSITION INBOX "Check the parser too."
@@ -144,20 +157,19 @@ Add this to your `Cargo.toml` to embed a board in a Rust program.
 malak = { version = "0.1.2", default-features = false }
 ```
 
-Without its default `cli` feature the crate is only the board: the router and
-the memory store, about 0.5 MB in a size-optimised build. Add `markdown`,
-`sqlite`, `unix` or `key` for the other built-in layers. The
-[embedding guide](docs/EMBEDDING.md) runs a lead and two helpers in one
-process, and the [Rust API example](crates/malak/src/lib.rs) shows how to send,
-read, and acknowledge a message. To open the full API documentation, run
-`cargo doc -p malak --no-deps --open` from the checkout.
+Without its default `cli` feature, the crate contains only the board: the router and the memory store.
+A build optimised for size is approximately 0.5 MB.
+Add `markdown`, `sqlite`, `unix` or `key` for the other built-in layers.
+The [embedding guide](docs/EMBEDDING.md) runs a lead and two helpers in one process.
+The [Rust API example](crates/malak/src/lib.rs) shows how to send, read, and acknowledge a message.
+Run `cargo doc -p malak --no-deps --open` from the checkout to open the full API documentation.
 
-**Stability.** There is no stability promise until 1.0. The public API of the
-`malak` crate may change in any 0.x release. Every change is listed in
-[CHANGELOG.md](CHANGELOG.md) and visible in [docs/public-api.txt](docs/public-api.txt),
-the exact listing of the public API. CI fails when the crate stops matching
-that file, so a change is always deliberate and recorded. Items marked
-`#[doc(hidden)]` and the other `malak-*` crates are internal.
+**Stability.** Malak makes no stability promise until 1.0.
+The public API of the `malak` crate can change in any 0.x release.
+[CHANGELOG.md](CHANGELOG.md) records each change.
+[docs/public-api.txt](docs/public-api.txt) contains the exact public API.
+CI fails if the crate differs from that file, so each change must be deliberate and recorded.
+Items marked `#[doc(hidden)]` and the other `malak-*` crates are internal.
 
 ### CLI
 
@@ -174,101 +186,116 @@ cargo install --locked --path crates/malak
 ```
 
 Check your installation with `malak --version`.
-Building the CLI requires Rust 1.95 or later and a C compiler for bundled SQLite.
+The CLI build requires Rust 1.95 or later and a C compiler for bundled SQLite.
 The [recipes](docs/RECIPES.md) also need a POSIX shell and Python 3.11 or later.
 
-Malak v0.1 ships the memory, Markdown and SQLite stores. SQLite repair is
-unsupported, and the SQLite power-cut evidence comes from simulation.
+Malak v0.1 includes the memory, Markdown and SQLite stores. SQLite repair has no support. The SQLite power-cut evidence comes from simulation.
 
 ## Upgrade and uninstall
 
 Run `malak upgrade` to install the latest `vX.Y.Z` release tag with Cargo.
-Use `--version X.Y.Z` to select a release or `--path DIR` to build from a
-local Malak checkout. Use `--dry-run` to preview the source, connected
-workers, board restarts and upgrade notice. Run the upgrade without
-`--dry-run` to apply it. Downgrades require `--force`. Upgrade requires an
-unseated owner. With no running boards it needs no prompt; while any board is
-running the owner must type `upgrade` at a terminal. `--yes` grants no authority.
+Use `--version X.Y.Z` to select a release.
+Use `--path DIR` to build from a local Malak checkout.
+Use `--dry-run` to preview the source, connected workers, board restarts and upgrade notice.
+Run the upgrade without `--dry-run` to apply it.
 
-Upgrade refreshes the skill and reminders previously installed by
-`malak recipe agents` and restarts the boards that were running with their
-existing configurations. Connected workers reconnect through their hooks
-on the next call. The plan also lists active worker launchers, which retry their
-final reports for up to 60 seconds when the board connection drops.
+A downgrade requires `--force`.
+Upgrade requires an unseated owner.
+If no boards run, upgrade needs no prompt.
+If any board runs, the owner must type `upgrade` at a terminal.
+`--yes` grants no authority.
 
-Upgrading from 0.1.2: run `malak rekey --everywhere` after upgrading to clear any copied seats.
+Upgrade refreshes the skill and reminders that `malak recipe agents` installed.
+It restarts the boards that were active and keeps their configurations.
+Connected workers reconnect through their hooks on the next call.
+The plan also lists active worker launchers.
+They retry their final reports for up to 60 seconds if the board connection fails.
 
-`malak upgrade --rekey` also rotates managed participant credentials after the
-installation, while all planned running boards are stopped. This option always
-requires the owner to type `upgrade`, including when every board is stopped.
-Previously stopped boards stay stopped. Ordinary upgrades keep credentials.
-Use `--dry-run` to inspect the complete reach without writing files.
+After an upgrade from 0.1.2, run `malak rekey --everywhere` to clear any copied seats.
 
-For a separate rotation, run `malak rekey --everywhere --dry-run` (add `--json`
-for a machine-readable plan), then `malak rekey --everywhere` and type `rekey`.
-Malak rewrites recorded managed seats in place, preserving valid private modes,
-the declared reader ACL, participant IDs, grants and active claims. Known unsafe
-shared modes are shown in the plan and replaced with 0600 plus the declared
-reader ACL. Unknown copies lose access. Processes keep running. Older running
-boards without credential-notice support are shown and skipped; upgrade them
-before a separate rotation.
+`malak upgrade --rekey` also rotates managed participant credentials after installation.
+Rotation stops all planned active boards.
+This option always requires the owner to type `upgrade`, even if every board is stopped.
+Boards that were already stopped stay stopped.
+Ordinary upgrades keep credentials.
+Use `--dry-run` to inspect the complete reach without changes to files.
 
-`malak revoke --everywhere [NAME_OR_ID]` ends matching access and claims across
-the inventory, including seats and permits linked by the same native session
-or a recorded roster role. The plan explains each inclusion. Omit the target
-to end all participant access. The owner types
-`revoke`. Malak-started processes receive SIGTERM when their recorded PID and
-start time still match. The plan includes verified live launch descendants,
-including tool helpers in separate process groups. External sessions lose access
-and continue running;
-add `--stop-sessions` to signal those exact same-user sessions too. The calling
-process and its ancestors are protected. Malak never escalates to SIGKILL and
-reports processes still running after the grace period. Legacy process records
-without a verifiable start time end access without signalling that PID.
+For a separate rotation, run `malak rekey --everywhere --dry-run`.
+Add `--json` for a machine-readable plan.
+Then run `malak rekey --everywhere` and type `rekey`.
+Malak rewrites recorded managed seats in place.
+It keeps valid private modes, the declared reader ACL, participant IDs, grants and active claims.
 
-`malak rekey --lead BOARD` rotates one lead. To restore an ended or revoked
-lead, use `malak rekey --lead BOARD --out PATH --session PID`; review the exact
-native program, PID and start time in the plan. Revoking the lead preserves the
-board identity, destroys its disposable replacement key and releases its claim.
-A failed publication leaves public progress metadata and reports completed
-steps. Retry with a fresh plan and confirmation; if the fingerprint changed,
-the plan lists old/current fingerprints and every pending destination. After
-a failed `upgrade --rekey`, boards stay stopped; the output gives their reasons
-and exact start commands. Complete a fresh key retry, then start them explicitly.
-A failed fixed credential notice raises a red owner call; a later successful
-notice for that operation and participant clears it.
+The plan shows known unsafe shared modes.
+Malak replaces those modes with 0600 plus the declared reader ACL.
+Unknown copies lose access.
+Processes continue to run.
+The plan shows and skips older active boards without credential-notice support.
+Upgrade those boards before a separate rotation.
 
-After a build change, upgrade posts the build IDs and lead-facing changes to
-each restarted board's `lead` inbox and asks the lead to re-read the Malak skill.
+`malak revoke --everywhere [NAME_OR_ID]` ends matching access and claims across the inventory.
+This includes seats and permits linked by the same native session or a recorded roster role.
+The plan explains each inclusion.
+Omit the target to end all participant access.
+The owner types `revoke`.
+
+Malak sends SIGTERM to processes it started if their recorded PID and start time still match.
+The plan includes verified live launch descendants, including tool helpers in separate process groups.
+
+External sessions lose access and continue to run.
+Add `--stop-sessions` to signal those exact same-user sessions too.
+Malak protects the caller process and its ancestors.
+Malak never escalates to SIGKILL.
+It reports processes that still run after the grace period.
+
+For legacy process records without a verifiable start time, Malak ends access but does not signal that PID.
+
+`malak rekey --lead BOARD` rotates one lead.
+To restore an ended or revoked lead, use `malak rekey --lead BOARD --out PATH --session PID`.
+Review the exact native program, PID and start time in the plan.
+Revocation of the lead keeps the board identity, destroys its disposable replacement key and releases its claim.
+
+A failed publication leaves public progress metadata and reports completed steps.
+Retry with a fresh plan and confirmation.
+If the fingerprint changed, the plan lists old/current fingerprints and each pending destination.
+After a failed `upgrade --rekey`, boards stay stopped.
+The output gives their reasons and exact start commands.
+Complete a fresh key retry, then start the boards explicitly.
+
+A failed fixed credential notice raises a red owner call.
+A later successful notice for that operation and participant clears the call.
+
+After a build change, upgrade posts the build IDs and changes for the lead to each restarted board's `lead` inbox.
+It asks the lead to read the Malak skill again.
 Restart each lead chat's watcher after its board restarts.
-If upgrade reports changed reminder hooks, restart existing Claude Code chats
-or review and approve the hooks in Codex `/hooks` or **Settings > Hooks**.
+If upgrade reports changed reminder hooks, restart existing Claude Code chats.
+Alternatively, review and approve the hooks in Codex `/hooks` or **Settings > Hooks**.
 `malak board status` shows the served version and build.
 
-If an upgrade is interrupted, run it again against the same target. It
-finishes pending agent refreshes and restarts boards that still serve an
-older build.
+If an upgrade stops before completion, run it again against the same target. It completes pending agent refreshes and restarts boards that still serve an older build.
 
-Run `malak uninstall` to stop the boards, list where their data lives and
-remove the installed agent integration. Uninstall looks for Cargo in the
-binary's install root first, then on `PATH`. After Cargo removes the binary,
-uninstall removes symlinks on `PATH` that pointed to it. If the binary or a
-symlink needs manual removal, the last line gives the exact `rm` command.
-At a terminal, choose whether to delete the listed board data, review the plan,
-then type `uninstall`. The default keeps the data. A seated caller is refused.
-Uninstall shows each board's configuration, state and socket folders, with
-counts for worker seats and demo workspaces. The deletion preview lists
-the roots to be removed and the exact paths that stay, with reasons. A
-seat written outside the board folders remains there. Find seats written
-with `--out` by hand; selecting a Seat through `MALAK_SEAT` cannot authorise
-uninstall.
+Run `malak uninstall` to stop the boards, list their data locations and remove the installed agent integration.
+Uninstall searches for Cargo in the binary's install root first, then on `PATH`.
+After Cargo removes the binary, uninstall removes symlinks on `PATH` that pointed to it.
+If the binary or a symlink needs manual removal, the last line gives the exact `rm` command.
 
-Uninstall, including `--dry-run`, requires typed terminal confirmation. `--yes`
-remains accepted for compatibility and grants no authority. Use `--delete-data`
-to include data deletion, and `--verbose` to see individual seats and managed
-paths. Board starts with existing state and stops of running boards also require
-typed terminal owner confirmation. A brand-new board with no state starts
-without a prompt for an unseated owner.
+At a terminal, choose whether to delete the listed board data.
+Review the plan, then type `uninstall`.
+The default keeps the data.
+Uninstall refuses a seated caller.
+
+Uninstall shows each board's configuration, state and socket folders, and counts for worker seats and demo workspaces.
+The deletion preview lists the roots to remove and the exact paths that stay, with reasons.
+A seat outside the board folders stays there.
+Find seats written with `--out` manually.
+A Seat selected through `MALAK_SEAT` cannot authorise uninstall.
+
+Uninstall requires typed terminal confirmation, including with `--dry-run`.
+Malak still accepts `--yes` for compatibility, but it grants no authority.
+Use `--delete-data` to include data deletion.
+Use `--verbose` to see individual seats and managed paths.
+Starts of boards with existing state and stops of active boards also require typed terminal owner confirmation.
+An unseated owner can start a new board with no state without a prompt.
 
 ## Hooks
 
@@ -278,6 +305,6 @@ Claude Code or Codex directly. For a separately launched agent, see
 
 ---
 
-Keep seat files private. An agent running under the owner's OS account can
-sign itself onto the owner's other boards because the owner door trusts that
-account. Use separate OS accounts to keep agents apart.
+Keep seat files private.
+An agent under the owner's OS account can sign itself onto the owner's other boards because the owner door trusts that account.
+Use separate OS accounts to isolate agents.

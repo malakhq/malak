@@ -1,11 +1,11 @@
 # Malak command examples
 
-Use `malak COMMAND help` or `malak COMMAND --help` to see the command's
-arguments and example. For a nested command, use `malak help board start`.
+Use `malak COMMAND help` or `malak COMMAND --help` to see the command's arguments and example.
+For a nested command, use `malak help board start`.
 
-Run each example from a fresh scratch directory with a disposable default
-board. Put Malak and Python 3.11 or later on your PATH, then open an
-isolated shell:
+Run each example from a fresh scratch directory with a disposable default board.
+Put Malak and Python 3.11 or later on your PATH.
+Then open an isolated shell:
 
 ```sh
 scratch=$(mktemp -d "$HOME/malak-example.XXXXXX") &&
@@ -15,20 +15,19 @@ scratch=$(mktemp -d "$HOME/malak-example.XXXXXX") &&
 )
 ```
 
-In that shell, run `malak board start --detach` before the example unless
-the example is for `board start` or needs no board. Use a new scratch
-shell for each example so message positions and participant names start
-fresh. If the board is still running, stop it with `malak board stop`
-before leaving. For live examples that ask for a second terminal, use
-the same scratch directory and environment there. The five-worker demo
-also requires Claude Code on your PATH and signed in within the scratch
-environment.
+In that shell, run `malak board start --detach` before the example unless it is for `board start` or needs no board.
+Use a new scratch shell for each example to reset message positions and participant names.
+If the board still runs, stop it with `malak board stop` before you exit.
+For live examples with a second terminal, use the same scratch directory and environment there.
+The five-worker demo also requires Claude Code on your PATH and signed in within the scratch environment.
 
 ## `malak send`
 
-Give a nonempty body as an argument, or pass `-` to read it from standard input.
-Inbox addresses accept `to/NAME` or `to/ID`; names resolve to the active
-participant. An unknown inbox is refused with the nearest match.
+Give a nonempty body as an argument.
+Alternatively, pass `-` to read it from standard input.
+Inbox addresses accept `to/NAME` or `to/ID`.
+Names resolve to the active participant.
+Malak refuses an unknown inbox and gives the nearest match.
 
 ```sh
 # Send two notes to lead and read them back. to/lead is the same inbox.
@@ -67,9 +66,10 @@ malak send lead "Ready for review."
 malak read --ack lead
 ```
 
-Use `--ack` for notices and reports. For a task, run plain `malak read` and
-`malak ack` once the work is done: an acknowledged task is not shown again
-after a crash.
+Use `--ack` for notices and reports.
+For a task, run plain `malak read`.
+Run `malak ack` after the work is complete.
+An acknowledged task does not appear again after a crash.
 
 ## `malak get`
 
@@ -121,10 +121,11 @@ export MALAK_BOARD_HOME="${MALAK_BOARD_HOME:-$HOME/.malak}"
 malak board start --detach
 ```
 
-`MALAK_BOARD_HOME` defaults to `~/.malak`. Set it to an absolute private
-directory to keep test boards out of the shared inventory, and keep it set
-for later board commands. It selects the inventory, not the configuration;
-use `--config` or a private `XDG_CONFIG_HOME` for the test's config.
+`MALAK_BOARD_HOME` defaults to `~/.malak`.
+Set it to an absolute private directory to exclude test boards from the shared inventory.
+Keep it set for later board commands.
+It selects the inventory, not the configuration.
+Use `--config` or a private `XDG_CONFIG_HOME` for the test's config.
 
 ## `malak board status`
 
@@ -157,11 +158,12 @@ malak board stop --all
 malak upgrade --path . --dry-run
 ```
 
-The plan shows the current and target versions, each board to restart and its
-connected workers. Cargo produces the local build ID during installation.
-Run `malak upgrade` to install the latest release tag and restart running
-boards. With any running board, type `upgrade` at the terminal prompt. With no
-running boards, an unseated owner needs no prompt. `--yes` grants no authority.
+The plan shows current and target versions, each board to restart and its connected workers.
+Cargo produces the local build ID during installation.
+Run `malak upgrade` to install the latest release tag and restart active boards.
+If any board runs, type `upgrade` at the terminal prompt.
+If no boards run, an unseated owner needs no prompt.
+`--yes` grants no authority.
 
 ## `malak uninstall`
 
@@ -172,9 +174,8 @@ malak uninstall --dry-run --delete-data
 malak uninstall --dry-run --delete-data --verbose
 ```
 
-The short deletion preview shows one block per board, followed by `Will delete`
-and, when applicable, `Will keep`. This board has a notes file in its socket
-folder.
+The short deletion preview shows one block per board, then `Will delete` and, if applicable, `Will keep`.
+This board has a notes file in its socket folder.
 
 ```text
 Board data for lanes
@@ -228,9 +229,9 @@ malak enrol alice --grant lead:send --out alice.key
 malak reissue alice --grant lead:send --out alice-new.key --session "$$"
 ```
 
-Fresh `enrol` never revives an ended or released participant. `reissue` keeps
-the participant ID, compares its current key fingerprint and replaces its
-complete grant before issuing the new key and optional session binding.
+Fresh `enrol` never revives an ended or released participant.
+`reissue` keeps the participant ID and compares its current key fingerprint.
+It replaces the complete grant before it issues the new key and optional session binding.
 Supply `--fingerprint` to require a previously observed fingerprint.
 
 ## `malak release`
@@ -287,11 +288,11 @@ malak tail --channel lead
 
 ## `malak recover`
 
-Offline session bindings still apply after clearing `MALAK_SEAT`. If stored
-claims are unknown, an unseated owner can use `malak recover --claims-unknown`
-or `malak board start --claims-unknown` and type the board name at a terminal.
-The audited override relies on same-user trust and refuses selected or proven
-bound seats. It does not bypass journal or store checks.
+Offline session bindings still apply after you clear `MALAK_SEAT`.
+For unknown stored claims, an unseated owner can use `malak recover --claims-unknown` or `malak board start --claims-unknown`.
+Type the board name at a terminal.
+The audited override depends on same-user trust and refuses selected or proven bound seats.
+It does not bypass journal or store checks.
 
 ```sh
 # Inspect the stopped Markdown board for damaged channels.
@@ -313,8 +314,8 @@ printf '%s\n' '{"event":"session_start","session":"example"}' | MALAK_HOOK_INBOX
 
 ## `malak mcp`
 
-An MCP client starts this command and talks to it over stdio. Here standard
-input is closed, so the server starts as the lead and stops at once.
+An MCP client starts this command and uses stdio to communicate with it.
+This example closes standard input, so the server starts as the lead and stops immediately.
 
 ```sh
 # Serve the lead's Seat over stdio; set MALAK_SEAT to serve a worker's Seat.
@@ -331,16 +332,17 @@ export MALAK_BOARD_HOME="${MALAK_BOARD_HOME:-$HOME/.malak}"
 env -u MALAK_SEAT malak mailbox
 ```
 
-The live mailbox discovers boards only in the selected inventory and its
-immediate board folders. With an explicit `MALAK_BOARD_HOME`, the usual
-default config is discovered automatically only when it is inside that
-root. A config explicitly registered by `board start` can live elsewhere.
-Global Calls and Pulse counts remain visible when you select a board.
-Clashing board names show an eight-digit ID suffix. Qualified links use
-the full board ID; unique name-only links remain supported. `--board` also
-accepts a full ID or a unique prefix of at least eight hex digits.
-An explicit `--board` or `--config` opens only that board, warns that other
-boards' calls are not shown, and creates no readers on them.
+The live mailbox discovers boards only in the selected inventory and its immediate board folders.
+With an explicit `MALAK_BOARD_HOME`, automatic discovery includes the usual default config only if it is inside that root.
+A config explicitly registered by `board start` can be elsewhere.
+Global Calls and Pulse counts stay visible during board selection.
+
+Board names that conflict show an eight-digit ID suffix.
+Qualified links use the full board ID.
+Unique name-only links still work.
+`--board` also accepts a full ID or a unique prefix of at least eight hex digits.
+An explicit `--board` or `--config` opens only that board and creates no readers on other boards.
+It warns that other boards' calls are not shown.
 
 ## `malak mailbox --plain`
 
@@ -438,9 +440,9 @@ malak recipe agents-md
 
 ## `malak recipe answer`
 
-Giving only a position prefers an open question on `questions`, then looks
-on `lead`. The receipt names the channel. Use `answer lead 1` to choose
-`lead` explicitly.
+With only a position, the recipe first checks for an open question on `questions`, then checks `lead`.
+The receipt names the channel.
+Use `answer lead 1` to select `lead` explicitly.
 
 ```sh
 # As the lead with your own seat loaded, answer questions #1 and read it.
@@ -480,8 +482,8 @@ malak recipe demo claude "Name five different fruits."
 ```
 
 Run the printed mailbox command in a second terminal to watch the demo.
-The demo prints the result and removes its board before returning. Pass
-`--keep` to retain the board, logs and outcome file.
+The demo prints the result and removes its board before it returns.
+Pass `--keep` to keep the board, logs and outcome file.
 
 ## `malak recipe forward`
 
@@ -570,8 +572,8 @@ malak recipe worker-start builder --no-watcher --brief brief.txt --detach -- pri
 malak recipe await builder
 ```
 
-The launch output includes commands to follow the logs, wait for the report,
-revoke the enrolment, and send `SIGTERM` to the worker's process group.
+The launch output includes commands to follow the logs, wait for the report, and revoke the enrolment.
+It also includes a command to send `SIGTERM` to the worker's process group.
 
 ## `malak recipe workers`
 
@@ -616,8 +618,10 @@ malak read lead
 
 ## `malak calls`
 
-The default levels and delivery are configurable: red is shown within one watcher
-tick, orange is listed, and blue appears in the digest or with `--all`.
+The default levels and delivery are configurable.
+Red appears within one watcher tick.
+Orange appears in the list.
+Blue appears in the digest or with `--all`.
 
 ```sh
 # Raise a question, then read proposed and effective levels.
@@ -640,9 +644,10 @@ malak calls
 
 ## `malak recipe calls level`
 
-On an organisation with an active top lead on `top`, and an open question #1
-on `malak`, the top lead can raise or lower its effective level. The proposal
-and every original stay visible. Run this as that top lead's session.
+This organisation has an active top lead on `top` and an open question #1 on `malak`.
+The top lead can raise or lower its effective level.
+The proposal and each original stay visible.
+Run this from that top lead's session.
 
 ```sh
 # Lower a call while keeping its lead's proposal visible.
@@ -652,8 +657,8 @@ malak --board top calls
 
 ## `malak recipe calls merge`
 
-With two raised questions #1 and #2 on the current board, merge them by their
-immutable four-part source links. Each original still needs its lead's record.
+Use the immutable four-part source links to merge raised questions #1 and #2 on the current board.
+Each original still needs its lead's record.
 
 ```sh
 # Merge two questions that ask the same thing.
@@ -664,9 +669,9 @@ malak calls --all
 
 ## `malak recipe calls decide`
 
-On an organisation with an active top lead on `top`, and an open call for
-question #1 on `malak`, decide it as that top lead. Its lead records the returned
-link with `recipe answer POSITION --decision BOARD calls CREATION POSITION`.
+This organisation has an active top lead on `top` and an open call for question #1 on `malak`.
+Decide it as that top lead.
+Its lead records the returned link with `recipe answer POSITION --decision BOARD calls CREATION POSITION`.
 
 ```sh
 # Decide what the top lead knows; the topic is only a hint.
@@ -676,8 +681,9 @@ malak --board top calls
 
 ## `malak recipe calls relay`
 
-With the same organisation and call as above, relay the owner's actual words
-as the top lead. The record always identifies the relay.
+Use the same organisation and call as above.
+Relay the owner's actual words as the top lead.
+The record always identifies the relay.
 
 ```sh
 # Relay an owner answer with its source attribution.
