@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 mod guests;
+pub(in crate::cli) mod inventory;
 mod notice;
 pub(super) use guests::changelog;
 pub(super) mod rekey;

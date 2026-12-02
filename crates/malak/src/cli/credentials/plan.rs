@@ -6,10 +6,7 @@ use crate::cli::{
 use malak::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, path::PathBuf};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Plan {
@@ -168,7 +165,7 @@ impl Plan {
                 let status = if board.running {
                     owner_commands::status(&mut owner_for_board_quiet(settings)?.0, &[])?
                 } else {
-                    offline_status(&settings.state)?
+                    offline_status(settings, upgrading)?
                 };
                 if board.running && !upgrading && status["credential_notice_supported"] != true {
                     board.unknown = Some("older board: rotate after it is upgraded".into());
@@ -505,8 +502,13 @@ impl Plan {
     }
 }
 
-fn offline_status(state: &Path) -> Result<Value, Error> {
-    let participants = malak_core::inspect_participants(state)?.into_iter().map(|person| {
+fn offline_status(settings: &config::Board, upgrading: bool) -> Result<Value, Error> {
+    let people = if upgrading {
+        crate::cli::upgrade::inventory::participants(settings)?
+    } else {
+        malak_core::inspect_participants(&settings.state)?
+    };
+    let participants = people.into_iter().map(|person| {
         let claim = person.claim.as_ref().map(|claim| json!({"state":claim.state.as_str(),"session":{"pid":claim.session.process.identity.pid,"start_time":claim.session.process.identity.start_time,"program":claim.session.process.program,"folder":claim.session.folder}}));
         json!({"id":person.id.as_str(),"name":person.name.as_str(),"revoked":person.revoked,"fingerprint":person.fingerprint,"connections":0,"claim":claim})
     }).collect::<Vec<_>>();

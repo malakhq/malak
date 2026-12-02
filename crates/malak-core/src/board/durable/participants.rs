@@ -2,7 +2,7 @@
 
 use crate::{Error, ParticipantId, ParticipantStatus, authority::Authority, journal_entry::Change};
 use malak_journal::ReadOnlyJournal;
-use std::path::Path;
+use std::{num::NonZeroUsize, path::Path, time::Duration};
 
 /// Inspect saved participants without claiming or changing board state.
 ///
@@ -13,17 +13,26 @@ use std::path::Path;
 /// return an error and must not be treated as an empty inventory. A successful
 /// snapshot can become stale immediately and grants no authority to mutate it.
 pub fn inspect_participants(state: impl AsRef<Path>) -> Result<Vec<ParticipantStatus>, Error> {
-    let journal = ReadOnlyJournal::inspect(state)
-        .map_err(|error| Error::unavailable(format!("participant inventory unknown: {error}")))?;
+    let journal = ReadOnlyJournal::inspect(state).map_err(unknown)?;
+    snapshot(&journal)
+}
+
+/// Inspect saved participants, retrying only concurrent journal changes.
+///
+/// `attempts` includes the first read; `delay` separates failed changing reads.
+/// Incomplete or invalid snapshots fail immediately. Inspection remains
+/// read-only and takes no custody. A successful result can become stale.
+pub fn inspect_participants_with_retry(
+    state: impl AsRef<Path>,
+    attempts: NonZeroUsize,
+    delay: Duration,
+) -> Result<Vec<ParticipantStatus>, Error> {
+    let journal = ReadOnlyJournal::inspect_with_retry(state, attempts, delay).map_err(unknown)?;
     snapshot(&journal)
 }
 
 pub(super) fn snapshot(journal: &ReadOnlyJournal) -> Result<Vec<ParticipantStatus>, Error> {
-    let entries = || {
-        journal
-            .accepted_entries()
-            .map_err(|error| Error::unavailable(format!("participant inventory unknown: {error}")))
-    };
+    let entries = || journal.accepted_entries().map_err(unknown);
     let (mut authority, first_run, local) = super::start::participant_prefix(entries()?)?;
     let mut mechanism = None;
     for (_, bytes) in entries()?.filter(|(at, _)| at.sequence > first_run) {
@@ -153,4 +162,8 @@ pub(super) fn apply(
 
 fn invalid() -> Error {
     Error::unavailable("invalid saved participant inventory")
+}
+
+fn unknown(error: std::io::Error) -> Error {
+    Error::unavailable(format!("participant inventory unknown: {error}"))
 }

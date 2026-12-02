@@ -10,6 +10,21 @@ Run `malak upgrade` to apply it.
 The owner must type terminal confirmation for an upgrade while boards run.
 Worker launchers retry their final reports for up to 60 seconds while the board is unreachable.
 
+If the journal changes while upgrade reads the participant inventory, upgrade
+reads a new snapshot. It makes up to five attempts, with 100 ms between attempts.
+If the journal keeps changing, upgrade reports the last reason and attempt count.
+An incomplete or damaged journal stops upgrade on the first attempt.
+Set these values in each board's configuration file:
+
+```toml
+[board.upgrade]
+inventory_attempts = 5
+inventory_retry_delay_ms = 100
+```
+
+`inventory_attempts` includes the first read and must be at least one.
+`inventory_retry_delay_ms` can be zero.
+
 Malak no longer supports guest messaging.
 Upgrade revokes positively recorded guest seats and keeps their past messages under normal retention.
 Participants whose grants only resemble old guests keep access.

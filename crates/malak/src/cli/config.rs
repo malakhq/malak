@@ -46,6 +46,8 @@ pub(super) struct Board {
     pub mailbox: super::mailbox::reader::Options,
     #[serde(default)]
     pub rail_sync: super::org::lifecycle::Options,
+    #[serde(default)]
+    pub upgrade: super::upgrade::inventory::Options,
 }
 
 #[derive(Deserialize)]
