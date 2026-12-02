@@ -7,7 +7,7 @@ use super::{
     now_ms, owner_commands, owner_for_board, plain, render, status, stuck,
 };
 use crate::cli::{
-    client_transport::link_failed,
+    client_transport::{attachment_lost, link_failed},
     config::{Config, io_error},
     org::inbox,
     participant::{check_preview_board, message_block},
@@ -87,18 +87,19 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
     // Attach the original preview Seat before advertising readiness.
     // The auxiliary calls read must not widen the gap before that attachment.
     let mut _registration = plain::register_lead_watcher(&settings);
-    if snapshot(&failure, || print_orders(&config, &shown, &mut output))?
-        || snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))?
+    if snapshot(&failure, || print_orders(&config, &shown, &mut output))? == Some(true)
+        || snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))? == Some(true)
     {
         return Ok(());
     }
-    if snapshot(&failure, || view.catch_up(&initial, &shown, &mut output))? {
+    let mut resuming = match snapshot(&failure, || view.catch_up(&initial, &shown, &mut output))? {
+        Some(true) => return Ok(()),
+        Some(false) => false,
+        None => true,
+    };
+    if snapshot(&failure, || print_org(&config, &shown, &mut output))? == Some(true) {
         return Ok(());
     }
-    if snapshot(&failure, || print_org(&config, &shown, &mut output))? {
-        return Ok(());
-    }
-    let mut resuming = false;
     let mut next_refresh = Instant::now() + REFRESH;
     let mut next_due = None;
     loop {
@@ -119,18 +120,23 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
                     Ok(())
                 })?;
             }
-            if snapshot(&failure, || print_orders(&config, &shown, &mut output))? {
+            if snapshot(&failure, || print_orders(&config, &shown, &mut output))? == Some(true) {
                 return Ok(());
             }
             if let Some(snapshot) = live_status(&mut reader, false, &settings)? {
                 if resuming {
                     let mut reconnected = View::open(&config, &snapshot, started);
-                    if reconnected.catch_up(&snapshot, &shown, &mut output)? {
-                        return Ok(());
+                    match self::snapshot(&failure, || {
+                        reconnected.catch_up(&snapshot, &shown, &mut output)
+                    })? {
+                        Some(true) => return Ok(()),
+                        Some(false) => {
+                            view = reconnected;
+                            _registration = plain::register_lead_watcher(&settings);
+                            resuming = false;
+                        }
+                        None => {}
                     }
-                    view = reconnected;
-                    _registration = plain::register_lead_watcher(&settings);
-                    resuming = false;
                 } else if snapshot.run == view.model.run {
                     view.model.update(snapshot.clone());
                     match view.print_waiting(&shown, &snapshot, &mut output) {
@@ -141,10 +147,10 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
                     }
                 }
             }
-            if snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))? {
+            if snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))? == Some(true) {
                 return Ok(());
             }
-            if snapshot(&failure, || print_org(&config, &shown, &mut output))? {
+            if snapshot(&failure, || print_org(&config, &shown, &mut output))? == Some(true) {
                 return Ok(());
             }
             next_refresh = Instant::now() + REFRESH;
@@ -159,11 +165,13 @@ pub(in crate::cli) fn run(config: Option<PathBuf>, timeout: Option<u32>) -> Resu
                 check_tail(&failure)?;
                 if event.channel.as_deref() == Some("orders")
                     && snapshot(&failure, || print_orders(&config, &shown, &mut output))?
+                        == Some(true)
                 {
                     return Ok(());
                 }
                 if event.channel.as_deref() == Some("calls")
                     && snapshot(&failure, || Ok(print_calls(&config, &shown, &mut output)))?
+                        == Some(true)
                 {
                     return Ok(());
                 }
@@ -220,15 +228,18 @@ fn check_tail(failure: &OnceLock<Error>) -> Result<(), Error> {
     failure.get().cloned().map_or(Ok(()), Err)
 }
 
-/// A finished tail owns the diagnostic, even if an auxiliary read also failed.
+/// Lost attachments defer a snapshot; only the tail ends the reconnect window.
 fn snapshot<T>(
     failure: &OnceLock<Error>,
     read: impl FnOnce() -> Result<T, Error>,
-) -> Result<T, Error> {
+) -> Result<Option<T>, Error> {
     check_tail(failure)?;
     let result = read();
     check_tail(failure)?;
-    result
+    match result {
+        Err(error) if attachment_lost(&error) => Ok(None),
+        result => result.map(Some),
+    }
 }
 
 fn print_calls(config: &Option<PathBuf>, store: &Store, output: &mut impl Write) -> bool {

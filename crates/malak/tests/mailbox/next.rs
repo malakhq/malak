@@ -276,6 +276,25 @@ fn next_survives_a_graceful_board_restart() {
 }
 
 #[test]
+fn next_survives_a_restart_longer_than_the_snapshot_attempt() {
+    let mut board = Board::start();
+    let (id, worker) = board.enrol("reviewer");
+    board.run(&["grant", &id, "lead:send"]);
+    board.send(&format!("to/{id}"), "task", "Pending worker task");
+    let (mut watcher, lines) = start(&board);
+
+    board.run(&["board", "stop"]);
+    board.process.wait().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    board.process = launch_board(board.root.path());
+    send_report(&board, &worker, "After delayed restart");
+
+    let message = block_with(&lines, "reviewer sent a report to lead #1");
+    assert!(message.contains("After delayed restart"), "{message}");
+    assert!(watcher.0.wait().unwrap().success());
+}
+
+#[test]
 fn next_times_out_without_printing_acknowledged_mail_or_historical_orders() {
     let board = Board::start();
     let old = board.send("lead", "note", "Acknowledged mail");

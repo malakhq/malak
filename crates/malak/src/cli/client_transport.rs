@@ -39,6 +39,14 @@ pub(super) fn link_failed(error: &Error) -> bool {
     .any(|prefix| reason.starts_with(prefix))
 }
 
+/// A link drop or an attachment closed before its cause could be learned.
+pub(super) fn attachment_lost(error: &Error) -> bool {
+    link_failed(error)
+        || error
+            .to_string()
+            .contains("the board closed the attachment")
+}
+
 // Keep this distinction at link I/O boundaries. A board can use the same
 // worker timeout wording for a store call in an authenticated ERR reply.
 pub(super) fn link_io_error(error: Error) -> Error {
