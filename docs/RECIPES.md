@@ -1161,7 +1161,7 @@ Each tool's registered command names it with `--tool claude` or `--tool codex`.
 This selects the event's reply format.
 
 Before a tool call starts work outside the board, the lead's reminder adds one line with the `worker-start` form.
-This applies to Claude Code's `Agent` or `Task` tool and Bash commands with `codex exec` or `durative exec`.
+This applies to Claude Code's `Agent` or `Task` tool and Bash commands with `codex exec`.
 Workers, subagents and chats without the board's lead role see nothing.
 
 The lead's reminder also handles question-tool calls. On Claude Code it uses

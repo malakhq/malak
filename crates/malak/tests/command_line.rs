@@ -574,7 +574,7 @@ fn json_message_includes_empty_text_for_an_empty_body() {
 fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
     let board = Fixture::new();
     let (inbox, sender) = board.enrol("sender");
-    let registry = board.socket.path().join(".malak/durative");
+    let registry = board.socket.path().join(".malak/example");
     std::fs::create_dir_all(&registry).unwrap();
     std::fs::copy(&board.config, registry.join("board.toml")).unwrap();
     let receipt = call(&sender, &["send", "--json", "lead", "sender question"]);
@@ -590,7 +590,7 @@ fn a_named_board_reply_with_piped_text_requires_a_trailing_dash() {
         ])
         .args([
             "--board",
-            "durative",
+            "example",
             "send",
             "--reply-to",
             "lead",

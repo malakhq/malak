@@ -216,7 +216,6 @@ const SUPPORT: &[Script] = &[
     script!("adapter_claude.py"),
     script!("adapter_codex.py"),
     script!("adapter_codex_notice.py"),
-    script!("adapter_durative.py"),
     script!("adapter_generic.py"),
     script!("adapters.py"),
     script!("agent_settings.py"),

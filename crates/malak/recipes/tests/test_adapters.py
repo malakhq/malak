@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 RECIPES = Path(__file__).resolve().parents[1]
-NAMES = re.compile(r"claude|codex|sonnet|opus|haiku|gpt|anthropic|openai|gemini|durative", re.IGNORECASE)
+NAMES = re.compile(r"claude|codex|sonnet|opus|haiku|gpt|anthropic|openai|gemini", re.IGNORECASE)
 
 # A third tool, written as one adapter table and nothing else. Its payloads carry
 # `acme_event` and `acme_session`, its replies are `{"acme": {"say": TEXT}}`, and
@@ -90,7 +90,7 @@ class NoToolNamesTests(unittest.TestCase):
     def test_the_adapters_are_where_the_names_live(self):
         for path in RECIPES.glob("adapter_*.py"):
             self.assertTrue(path.name in {"adapter_claude.py", "adapter_codex.py", "adapter_codex_notice.py",
-                                          "adapter_durative.py", "adapter_generic.py"}, path.name)
+                                          "adapter_generic.py"}, path.name)
 
 
 class ThirdToolTests(unittest.TestCase):
@@ -122,6 +122,10 @@ class ThirdToolTests(unittest.TestCase):
         self.assertTrue(command.endswith("recipe observe --reminder --tool acme-agent"), command)
         skill = (self.home / ".acme/skills/malak/SKILL.md").read_text()
         self.assertIn("Acme Agent", skill)
+        self.assertIn("Sonnet lane:", skill)
+        self.assertIn("Codex lane:", skill)
+        self.assertIn("For other commands,\n  tell the worker", skill)
+        self.assertNotIn("{{", skill)
 
     def test_a_payload_is_recognised_and_answered_in_the_tools_reply_format(self):
         found = self.python(

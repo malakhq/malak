@@ -4,6 +4,8 @@ Add new entries at the top.
 Start each line with its date.
 Keep existing lines stable so upgrades can find the previous build's place in the list.
 
+- 2026-12-03 · Remove the Durative adapter and sandbox worker example. The delegation reminder still covers Claude Code's Agent/Task tools and `codex exec`, but no longer treats `durative exec` as an agent launch. Workers need access to the board's Unix socket and their own seat file.
+
 - 2026-12-03 · Malak 0.1.3 release.
 
 - 2026-11-30 · Coordinate with other org leads on the top board's `peers` channel, using your own seat: `malak --board TOP send peers '@LABEL your note'`. Mentions use full roster labels; `@all` broadcasts, replies notify the parent author, and unaddressed notes stay quiet. Read and acknowledge pointer notices in your home `lead` inbox. Defaults are 20 posts per lead per hour and one unanswered-mention reminder after two hours; nudged notes stay on the chief's pulse until answered. Client checks enforce peer conventions; raw wire clients retain the ordinary board call limits.

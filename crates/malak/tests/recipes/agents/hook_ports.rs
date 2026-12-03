@@ -150,10 +150,6 @@ fn the_lead_is_shown_the_worker_start_form_before_delegating_outside_the_board()
             bash("cd work && codex exec -m gpt-5.4 'Survey'"),
             "-- <your agent command>` (e.g. codex exec ...)",
         ),
-        (
-            bash("durative exec abc -- codex exec 'Survey'"),
-            "-- <your agent command>` (e.g. durative exec ID -- codex exec ...)",
-        ),
     ] {
         let line =
             worker_start_line(&reminder(&board, call.clone())).unwrap_or_else(|| panic!("{call}"));
@@ -179,9 +175,7 @@ fn the_lead_hears_nothing_for_other_tools_or_for_worker_start_itself() {
         bash("echo codex exec"),
         bash("grep -r 'codex exec' ."),
         bash("malak --board malak recipe worker-start w --brief b.md -- codex exec 'Survey'"),
-        bash(
-            "malak --board malak recipe worker-start w --brief b.md -- durative exec abc -- codex exec 'Survey'",
-        ),
+        bash("sandbox-runner exec abc -- codex exec 'Survey'"),
     ] {
         assert_eq!(reminder(&board, call.clone()), "", "{call}");
     }
