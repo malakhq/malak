@@ -154,7 +154,7 @@ Add this to your `Cargo.toml` to embed a board in a Rust program.
 
 ```toml
 [dependencies]
-malak = { version = "0.1.2", default-features = false }
+malak = { version = "0.1.3", default-features = false }
 ```
 
 Without its default `cli` feature, the crate contains only the board: the router and the memory store.

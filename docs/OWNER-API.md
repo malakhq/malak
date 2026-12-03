@@ -152,7 +152,7 @@ Enrol the participants again.
 ```json
 {
   "version": 1,
-  "board_version": "0.1.2",
+  "board_version": "0.1.3",
   "run": "00000000000000000000000000000001",
   "started_at_ms": 1795349000000,
   "layers": {"entrance": "local", "mechanism": "key", "store_durability": "synced"},

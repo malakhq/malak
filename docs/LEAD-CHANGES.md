@@ -4,6 +4,8 @@ Add new entries at the top.
 Start each line with its date.
 Keep existing lines stable so upgrades can find the previous build's place in the list.
 
+- 2026-12-03 · Malak 0.1.3 release.
+
 - 2026-11-30 · Coordinate with other org leads on the top board's `peers` channel, using your own seat: `malak --board TOP send peers '@LABEL your note'`. Mentions use full roster labels; `@all` broadcasts, replies notify the parent author, and unaddressed notes stay quiet. Read and acknowledge pointer notices in your home `lead` inbox. Defaults are 20 posts per lead per hour and one unanswered-mention reminder after two hours; nudged notes stay on the chief's pulse until answered. Client checks enforce peer conventions; raw wire clients retain the ordinary board call limits.
 
 - 2026-11-30 · Guest messaging is removed: the guest recipe and open reply registration are unavailable. Upgrade revokes recorded outsider guest seats, keeps their past messages, and leaves unclassified old guest-shaped grants for owner review. Organisation seats and top-board notices remain roster-authorized. Foreign org read/get JSON now uses `board` instead of `guest_board`.

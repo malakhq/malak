@@ -166,7 +166,7 @@ def reload_hooks():
             try:
                 app = AppServer(process)
                 app.call("initialize", {
-                    "clientInfo": {"name": "malak", "version": "0.1.2"},
+                    "clientInfo": {"name": "malak", "version": "0.1.3"},
                     "capabilities": {"experimentalApi": True},
                 })
                 app.send({"method": "initialized"})
@@ -199,7 +199,7 @@ def notify_open(delivered, save, notice=NOTICE):
             try:
                 app = AppServer(process)
                 app.call("initialize", {
-                    "clientInfo": {"name": "malak", "version": "0.1.2"},
+                    "clientInfo": {"name": "malak", "version": "0.1.3"},
                     "capabilities": {"experimentalApi": True},
                 })
                 app.send({"method": "initialized"})
