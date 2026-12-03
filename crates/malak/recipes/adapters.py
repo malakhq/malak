@@ -93,11 +93,10 @@ class Adapter:
     skill_loop: Optional[str] = None
     skill_background: Optional[str] = None
     skill_lanes: tuple = ()
-    # How the skill names the tool's own way of starting work outside the board, the
-    # label of its worker-start lane, and why a lane without native hooks has none.
+    # How the skill names the tool's own way of starting work outside the board and
+    # the label of its worker-start lane.
     skill_delegation: Optional[str] = None
     lane_label: Optional[str] = None
-    skill_no_hooks: Optional[str] = None
 
     # The demo: `demo_command(sockets, sandbox, lead, trust)` returns the command.
     demo_command: Optional[Callable] = None
@@ -235,7 +234,6 @@ def render_skill(text):
         "delegation": join_words((a.skill_delegation for a in everyone if a.skill_delegation), "and"),
         "lanes": "\n".join(line for a in everyone for line in a.skill_lanes),
         "native_lanes": join_words((a.lane_label for a in everyone if a.hook_arguments and a.lane_label), "and"),
-        "no_hook_lanes": " ".join(a.skill_no_hooks for a in everyone if a.skill_no_hooks),
         "names": names(),
     }
     for key, value in blocks.items():

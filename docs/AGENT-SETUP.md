@@ -173,6 +173,7 @@ malak --board "$board" ack --creation CREATION lead POSITION
 `worker-start` and `queue` refuse if no lead watcher runs on that board.
 Scripts and tests can pass `--no-watcher`.
 `worker-start --brief FILE` posts a task to the worker's inbox.
+Workers need access to the board's Unix socket and their own seat file.
 Claude Code and Codex hooks deliver it at session start.
 The command's prompt does not need to repeat the brief.
 Use a short shell worker to read the inbox explicitly and post a report as a delivery check.

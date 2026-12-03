@@ -26,6 +26,7 @@
 - Let Claude Code workers use Malak without extra setup. #62.
 - Accept participant names as inbox addresses. #65.
 - Let workers launched through wrappers use their bound seats. #110.
+- Remove the Durative adapter and sandbox worker example. #125.
 
 ### MCP
 

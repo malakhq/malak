@@ -68,14 +68,16 @@ class DelegationTests(unittest.TestCase):
                    "tool_input": {"command": command}, **changes}
         return delegation.starts_worker(payload)
 
-    def test_the_sub_agent_tool_and_the_two_runners_are_delegation(self):
+    def test_the_sub_agent_tool_and_codex_exec_are_delegation(self):
         self.assertEqual(delegation.starts_worker(LIVE["claude_agent"]), "agent")
         self.assertEqual(delegation.starts_worker(
             {**LIVE["codex_ls"], "tool_input": {"command": "codex exec 'Survey the tests'"}}), "codex")
-        self.assertEqual(self.kind("durative exec ID -- codex exec go"), "durative")
         self.assertEqual(self.kind("FOO=1 /usr/bin/env codex -m gpt-5.4 exec go"), "codex")
         self.assertEqual(self.kind("cd x && (codex exec go &)"), "codex")
         self.assertEqual(self.kind("bash -c 'codex exec go'"), "codex")
+
+    def test_an_unknown_runner_does_not_delegate_its_nested_command(self):
+        self.assertIsNone(self.kind("sandbox-runner exec ID -- codex exec go"))
 
     def test_other_calls_are_not(self):
         for command in ("ls", "echo codex exec", "grep -r 'codex exec' .", "codex resume",

@@ -131,6 +131,8 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   reach for one. Put the task in a brief file and pick the lane:
 {{lanes}}
 
+  Workers need access to the board's Unix socket and their own seat file.
+
   Every lane gives you the exit report: when the command exits, its output and
   status arrive on `lead` as a report, even if the worker never wrote one. The
   report also says how many `to/ID` messages the worker left unread or
@@ -138,8 +140,8 @@ working until re-enrolled; `worker-start --again` creates a new enrolment.
   `Worker exit status: 0, 1 unread (lead #3)` (not for `--unbound`). Read that before you send it
   anything else; `recipe workers WORKER` shows it again after exit. Steering goes through
   its `to/ID` inbox. For the {{native_lanes}} lanes `worker-start` wires native
-  hooks, which deliver your messages as the worker runs. {{no_hook_lanes}} tell
-  the worker in the brief to read `to/ID` between steps.
+  hooks, which deliver your messages as the worker runs. For other commands,
+  tell the worker in the brief to read `to/ID` between steps.
   To check on a worker, ask it on its `to/ID` inbox and read its reply; use
   `malak --board NAME recipe workers WORKER` for its launcher, child, inbox and exit
   status. Do not inspect its processes, logs or session files. `worker-start WORKER --again` retires the old
