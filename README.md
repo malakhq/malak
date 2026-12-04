@@ -173,21 +173,65 @@ Items marked `#[doc(hidden)]` and the other `malak-*` crates are internal.
 
 ### CLI
 
-Starting with v0.1.1, install the CLI from crates.io after publication.
+#### 1. Install the build tools
+
+Malak builds from source with Rust. It needs a C compiler for its bundled SQLite.
+
+macOS:
+
+```sh
+xcode-select --install
+```
+
+If the tools are already installed, this prints a note and you can continue.
+
+Linux, by distribution:
+
+```sh
+sudo apt install build-essential curl     # Debian, Ubuntu
+sudo dnf install gcc make curl            # Fedora, RHEL
+sudo pacman -S base-devel curl            # Arch
+sudo apk add build-base curl              # Alpine
+```
+
+#### 2. Install Rust
+
+Malak needs Rust 1.95 or later. Install it with rustup, the official installer from [rustup.rs](https://rustup.rs):
+
+```sh
+curl -sSf https://sh.rustup.rs | sh
+```
+
+On Linux, use rustup rather than your distribution's Rust package, which is often older than 1.95.
+
+The installer adds Cargo to new terminals. To use it in the terminal you have open, load it for your shell:
+
+```sh
+. "$HOME/.cargo/env"              # zsh, bash, sh
+source "$HOME/.cargo/env.fish"    # fish
+```
+
+Check with `cargo --version`.
+
+#### 3. Install Malak
 
 ```sh
 cargo install malak
 ```
 
-To build from source, run this from the checkout.
+This builds Malak from source and takes a few minutes. Check with `malak --version`.
 
-```sh
-cargo install --locked --path crates/malak
-```
+To build from a checkout instead, run `cargo install --locked --path crates/malak` from the checkout.
 
-Check your installation with `malak --version`.
-The CLI build requires Rust 1.95 or later and a C compiler for bundled SQLite.
-The [recipes](docs/RECIPES.md) also need a POSIX shell and Python 3.11 or later.
+#### 4. Python for the recipes
+
+The [recipes](docs/RECIPES.md) need Python 3.11 or later and a POSIX shell. Check with `python3 --version`.
+
+- macOS: the system Python is too old. Run `brew install python`.
+- Ubuntu 22.04 ships Python 3.10. Install a newer one, or use Ubuntu 24.04 or later.
+- Fedora, Arch and current Debian ship a new enough version.
+
+The board and the Rust library do not need Python.
 
 Malak v0.1 includes the memory, Markdown and SQLite stores. SQLite repair has no support. The SQLite power-cut evidence comes from simulation.
 
